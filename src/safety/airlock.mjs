@@ -1,0 +1,145 @@
+import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
+import { isLoopbackUrl, validateBaseUrl } from "./ssrf.mjs";
+
+function normalizeModeToken(value) {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.trim().toLowerCase().replace(/-/g, "_");
+}
+
+/**
+ * Deterministically evaluates Layer-1 privacy, secret-egress, adapter, and budget airlock rules (G12).
+ * Blocks non-loopback/cloud egress when privacy_mode or confidentialityTier is local_only/confidential,
+ * when secretDetected triggers block_cloud_on_secret, or when paid spend violates opt-in / max_cost_usd.
+ *
+ * @param {{
+ *   targetUrl?: string,
+ *   locality?: "local" | "cloud" | "adapter",
+ *   costTier?: "free" | "low" | "frontier",
+ *   estimatedCostUsd?: number,
+ *   confidentialityTier?: "public" | "internal" | "confidential" | "local_only" | "local-only",
+ *   secretDetected?: boolean,
+ *   config?: object
+ * }} params
+ * @returns {{ allowed: boolean, reason: string | null, code: string | null }}
+ */
+export function evaluateAirlock({
+  targetUrl,
+  locality,
+  costTier = "free",
+  estimatedCostUsd = 0,
+  confidentialityTier = "internal",
+  secretDetected = false,
+  config,
+} = {}) {
+  const cfg = config ?? DEFAULT_CONFIG;
+  const privacyMode = normalizeModeToken(cfg.privacy_mode ?? DEFAULT_CONFIG.privacy_mode);
+  const confTier = normalizeModeToken(confidentialityTier || "internal");
+  const blockCloudOnSecret = cfg.block_cloud_on_secret !== false;
+  const cloudSpendOptIn = Boolean(cfg.cloud_spend_opt_in);
+  const maxCostUsd =
+    typeof cfg.max_cost_usd === "number" && Number.isFinite(cfg.max_cost_usd)
+      ? cfg.max_cost_usd
+      : DEFAULT_CONFIG.max_cost_usd;
+
+  const hasUrl = typeof targetUrl === "string" && targetUrl.trim().length > 0;
+  const urlIsLoopback = hasUrl ? isLoopbackUrl(targetUrl) : false;
+
+  if (!locality && !hasUrl) {
+    return {
+      allowed: false,
+      reason: "Airlock requires either a targetUrl or an explicit locality.",
+      code: "INVALID_TARGET",
+    };
+  }
+
+  const effectiveLocality = locality || (urlIsLoopback ? "local" : "cloud");
+  const isExternalEgress = effectiveLocality !== "local" || (hasUrl && !urlIsLoopback);
+
+  // 1. Privacy Airlock: local_only / confidential workloads never leave loopback
+  if (isExternalEgress) {
+    if (privacyMode === "local_only" || privacyMode === "confidential") {
+      return {
+        allowed: false,
+        reason: `External egress blocked by privacy_mode="${cfg.privacy_mode ?? "local-only"}".`,
+        code: "PRIVACY_AIRLOCK_BLOCKED",
+      };
+    }
+    if (confTier === "local_only" || confTier === "confidential") {
+      return {
+        allowed: false,
+        reason: `External egress blocked by confidentialityTier="${confidentialityTier}".`,
+        code: "PRIVACY_AIRLOCK_BLOCKED",
+      };
+    }
+  }
+
+  // 2. Secret-Detection Egress Block (G12)
+  if (isExternalEgress && Boolean(secretDetected) && blockCloudOnSecret) {
+    return {
+      allowed: false,
+      reason:
+        "External egress blocked because sensitive content or secrets were detected (block_cloud_on_secret=true).",
+      code: "SECRET_EGRESS_BLOCKED",
+    };
+  }
+
+  // 3. External Adapter Gate
+  if (effectiveLocality === "adapter" && cfg.allow_adapters === false) {
+    return {
+      allowed: false,
+      reason: "Compute adapter dispatch blocked because allow_adapters is false.",
+      code: "ADAPTERS_DISABLED",
+    };
+  }
+
+  // 4. Paid Spend Opt-In & Hard Budget Cap
+  const numericCost = Number(estimatedCostUsd);
+  if (!Number.isFinite(numericCost) || numericCost < 0) {
+    return {
+      allowed: false,
+      reason: `Invalid estimatedCostUsd: "${estimatedCostUsd}".`,
+      code: "INVALID_COST_ESTIMATE",
+    };
+  }
+
+  const normalizedCostTier = typeof costTier === "string" ? costTier.trim().toLowerCase() : "free";
+  const isPaidRequest = normalizedCostTier !== "free" || numericCost > 0;
+
+  if ((isPaidRequest || effectiveLocality === "cloud") && !cloudSpendOptIn) {
+    return {
+      allowed: false,
+      reason: "Cloud or paid spend is blocked until cloud_spend_opt_in is explicitly enabled.",
+      code: "CLOUD_SPEND_OPT_IN_REQUIRED",
+    };
+  }
+
+  if (numericCost > maxCostUsd || (normalizedCostTier !== "free" && maxCostUsd <= 0)) {
+    return {
+      allowed: false,
+      reason: `Estimated cost ($${numericCost.toFixed(4)}, tier="${normalizedCostTier}") exceeds max_cost_usd ($${maxCostUsd.toFixed(4)}).`,
+      code: "BUDGET_CAP_EXCEEDED",
+    };
+  }
+
+  // 5. SSRF & Protocol Verification on targetUrl when provided
+  if (hasUrl) {
+    const urlCheck = validateBaseUrl(targetUrl, {
+      allowLoopback: !isExternalEgress || urlIsLoopback,
+    });
+    if (!urlCheck.ok) {
+      return {
+        allowed: false,
+        reason: urlCheck.reason ?? "Invalid target URL.",
+        code: "SSRF_BLOCKED",
+      };
+    }
+  }
+
+  return {
+    allowed: true,
+    reason: null,
+    code: null,
+  };
+}

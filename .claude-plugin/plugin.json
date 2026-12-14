@@ -1,0 +1,31 @@
+{
+  "name": "fusion-bridge",
+  "version": "2.0.0",
+  "description": "Zero-dependency cross-OS task offload, cross-model critique, and compute routing MCP bridge for Claude Code and other MCP hosts.",
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "local-llm",
+    "cross-model-critique",
+    "task-routing",
+    "ollama",
+    "llama-cpp",
+    "compute-adapters"
+  ],
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/bin/fusion-bridge.mjs"
+      ]
+    }
+  },
+  "skills": [
+    "skills/cross-critique/SKILL.md",
+    "skills/fusion-offload/SKILL.md"
+  ],
+  "agents": [
+    "agents/repo-scout.md",
+    "agents/test-runner.md"
+  ]
+}

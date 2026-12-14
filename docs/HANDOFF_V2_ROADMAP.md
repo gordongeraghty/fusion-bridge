@@ -1,0 +1,50 @@
+> [!IMPORTANT]
+> **Superseded for `v2.0` Vision & Scope:** See [`docs/VISION_V2.md`](VISION_V2.md) for the aligned `v2.0` product vision, architecture, MCP tool surface, and distribution model. This document is retained as the historical `G1`–`G12` security, architecture, and portability audit reference.
+
+# Fusion Bridge v2.0 — Research Findings & Hardening Roadmap
+
+This document summarizes the empirical findings and static security, architecture, and portability audit (`G1`–`G12`) conducted during the transition from `fusion-bridge` `v1.4.0` to the standalone, cross-platform `v2.0` release.
+
+## Audit Scope & Empirical Basis
+
+- **Static Security & Portability Audit (`G1`–`G12`):** Reviewed secret redaction coverage, URL/redirect handling, prompt-injection boundaries, protocol error caching, queue bounds, and cross-OS assumptions.
+- **Local & Multi-GPU Benchmarks:** Evaluated local inference stacks alongside multi-GPU remote runs using structured JSON critique schemas, calibration metrics, and adversarial refutation lenses.
+- **Release Portability Checks:** Audited skills, subagent prompts, manifests, and examples to guarantee standalone operation across Windows, macOS, and Linux without external plugin dependencies.
+
+## `G1`–`G12` Hardening Gap Table
+
+| Gap ID | Priority | Summary | Target `v2.0` Resolution |
+| :--- | :--- | :--- | :--- |
+| `G1` | P0 | Adaptive local-first routing vs. static parallel broadcast | Capability & tier router (`src/router/`) |
+| `G2` | P0 | Structured JSON critique schema & built-in arbitration | `fusion_critique` structured schema & arbitrator (`src/tools/critique.mjs`) |
+| `G3` | P1 | Expanded secret redaction (DB URIs, JWT, Stripe, Slack, HF) | Deterministic redactor (`src/safety/redact.mjs`) |
+| `G4` | P1 | Smart context packing (source/security hunks over lockfiles) | Context packer (`src/router/pack.mjs`) |
+| `G5` | P1 | Reasoning-token exhaustion & `400` fallback handling | Provider error recovery & escalation ladder (`src/providers/`) |
+| `G6` | P0 | Cross-OS portability (no OS-shell, NVIDIA-only, or external plugin lock-in) | Cross-OS discovery (`src/discovery/`), `agents/`, and standalone `skills/` |
+| `G7` | P0 | SSRF validation on all base URLs + `redirect: "error"` | Unified URL validator & fetch policy (`src/safety/ssrf.mjs`) |
+| `G8` | P0 | Two-way indirect prompt-injection fencing & error sanitization | Randomized boundary fencing (`src/safety/fence.mjs`) |
+| `G9` | P1 | Prevent negative-cache poisoning on `AbortError` + bound request queue | Provider cache guard & bounded queue (`src/providers/`, `src/router/queue.mjs`) |
+| `G10` | P1 | Token-budget & reasoning-model parameter guards | Provider parameter guards (`src/providers/`) |
+| `G11` | P1 | Strict `inputSchema` validation + progress notifications | MCP server validator & streaming progress (`src/mcp/`) |
+| `G12` | P1 | Block cloud forwarding when secrets or confidential markers trigger | Privacy airlock gate (`src/safety/airlock.mjs`) |
+
+## Prioritized Gaps (`G1`–`G12`) for Public `v2.0` Release
+
+### P0 Blockers (Must Fix Before Public Release)
+1. **`G6` — Cross-Platform & Standalone Portability**:
+   - Remove hardcoded Windows-only shell assumptions from `agents/repo-scout.md` and `agents/test-runner.md` so macOS, Linux, and Windows users all work out of the box.
+   - Remove external local/third-party plugin dependencies from `skills/cross-critique/SKILL.md` in favor of `fusion_critique`'s built-in structured arbitrator and adversarial lenses.
+   - Support NVIDIA, Apple Silicon, AMD, and CPU-only hosts cleanly in hardware/GPU readiness checks.
+2. **`G7` — SSRF & HTTP Redirect Bypass**:
+   - Validate local and remote base URLs uniformly (requiring HTTPS for non-loopback targets) and set `redirect: "error"` on all `fetch()` calls so `302`/`307` redirects cannot pivot to loopback or cloud metadata IPs.
+3. **`G8` — Two-Way Indirect Prompt Injection**:
+   - Wrap untrusted diffs and payloads in randomized boundary tags and sanitize external model outputs + HTTP error bodies before returning them to the host agent.
+4. **`G1` & `G2` — Adaptive Routing & Built-in Structured Arbitration**:
+   - Route routine, clean, or secret-bearing workloads locally (`$0.00`) instead of static parallel broadcast.
+   - Enforce a structured JSON critique schema (`VERIFIED` / `VERIFIED_WITH_CAVEATS` / `REFUTED`) and built-in arbitration to eliminate raw-union false positives.
+
+### P1 / Major Hardening Items
+- **`G3` & `G12` — Redaction & Privacy Routing**: Expand secret regexes (DB URIs, JWT `eyJ...`, Stripe `sk_live_`, Slack `xoxb-`, Hugging Face `hf_`, OpenAI `sk-...`, GitHub `ghp_`/`github_pat_`, AWS `AKIA...`, Google `AIza...`, Bearer tokens) and block cloud forwarding outright when secrets or confidential markers are detected.
+- **`G4` — Smart Context Packing**: Prioritize source and security-relevant hunks over lockfiles/generated assets instead of naive prefix slicing at `40,000` chars.
+- **`G5` & `G10` — Token Budget & Reasoning Fallback**: Handle reasoning-token exhaustion (`num_predict` / `4096`) and reasoning-model `400` parameter errors gracefully without silent quota waste.
+- **`G9` & `G11` — Protocol Resilience & Streaming**: Fix negative-cache poisoning on `AbortError`, bound concurrent/queued requests, validate `inputSchema` types strictly, and stream MCP progress notifications.

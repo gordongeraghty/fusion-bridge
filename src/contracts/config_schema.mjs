@@ -1,0 +1,984 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { validateAdapterDefinition } from "./adapter_contract.mjs";
+
+export const CONFIG_SCHEMA_VERSION = 1;
+
+export const PRIVACY_MODES = Object.freeze(["local-only", "hybrid", "cloud"]);
+
+function deepFreeze(obj) {
+  if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
+    return obj;
+  }
+  Object.freeze(obj);
+  for (const value of Object.values(obj)) {
+    deepFreeze(value);
+  }
+  return obj;
+}
+
+function deepClone(value) {
+  return structuredClone(value);
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isValidHttpUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.hostname.length > 0
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const STARTER_PRESETS = deepFreeze({
+  "local-only": {
+    privacy_mode: "local-only",
+    cloud_spend_opt_in: false,
+    max_cost_usd: 0.0,
+    allow_adapters: false,
+    escalation_enabled: false,
+    description:
+      "Air-gapped $0.00 local inference only; blocks paid cloud APIs and external compute adapters.",
+  },
+  "budget-hybrid": {
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 0.5,
+    allow_adapters: false,
+    escalation_enabled: true,
+    description:
+      "Local-first routing with controlled cheap-first escalation to low-cost or frontier cloud APIs.",
+  },
+  "cloud-multi-model": {
+    privacy_mode: "cloud",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 2.0,
+    allow_adapters: false,
+    escalation_enabled: true,
+    description:
+      "Multi-provider cloud routing and cross-family critique for machines without local GPU headroom.",
+  },
+  "research-multicloud": {
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 5.0,
+    allow_adapters: true,
+    escalation_enabled: true,
+    description:
+      "Local + cloud routing with pluggable CLI/HTTP external GPU and research compute adapters enabled.",
+  },
+});
+
+export const DEFAULT_CONFIG = deepFreeze({
+  schema_version: 1,
+  active_preset: "local-only",
+  privacy_mode: "local-only",
+  cloud_spend_opt_in: false,
+  max_cost_usd: 0.0,
+  block_cloud_on_secret: true,
+  redact_always: false,
+  min_free_vram_mib: 4096,
+  max_gpu_util_pct: 85,
+  timeout_ms: 150000,
+  max_escalations: 2,
+  local_backends: [
+    {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      auto_manage: false,
+      idle_stop_ms: 900000,
+      num_ctx: 65536,
+      llama_server_exe: "llama-server",
+      llama_models_preset: "",
+      llama_models_max: 1,
+      fast_model: "gemma4-26b",
+      deep_model: "qwen3.8-27b",
+    },
+    {
+      id: "ollama",
+      backend: "ollama",
+      base_url: "http://127.0.0.1:11434/v1",
+      enabled: true,
+      auto_manage: false,
+      idle_stop_ms: 900000,
+      num_ctx: 32768,
+      fast_model: "",
+      deep_model: "",
+    },
+  ],
+  cloud_providers: {
+    openai: {
+      enabled: false,
+      base_url: "https://api.openai.com/v1",
+      model: "gpt-4.1-mini",
+      frontier_model: "gpt-4.1",
+      api_key_env: "OPENAI_API_KEY",
+    },
+    anthropic: {
+      enabled: false,
+      base_url: "https://api.anthropic.com/v1",
+      model: "claude-3-5-haiku-latest",
+      frontier_model: "claude-sonnet-4-20250514",
+      api_key_env: "ANTHROPIC_API_KEY",
+    },
+    gemini: {
+      enabled: false,
+      base_url: "https://generativelanguage.googleapis.com/v1beta",
+      model: "gemini-2.5-flash",
+      frontier_model: "gemini-2.5-pro",
+      api_key_env: "GEMINI_API_KEY",
+    },
+  },
+  custom_presets: {},
+  adapters: [],
+});
+
+export function getConfigDir(env = process.env) {
+  return env?.FUSION_CONFIG_DIR || path.join(os.homedir(), ".config", "fusion-bridge");
+}
+
+export function getConfigPath(env = process.env) {
+  return env?.FUSION_CONFIG_PATH || path.join(getConfigDir(env), "config.json");
+}
+
+export function getLegacyEnvPath(env = process.env) {
+  return (
+    env?.FUSION_LEGACY_ENV_PATH ||
+    path.join(os.homedir(), ".gemini", "config", "fusion-bridge.env")
+  );
+}
+
+function validatePresetDefinition(presetName, def, errors) {
+  if (!isPlainObject(def)) {
+    errors.push(`Custom preset "${presetName}" must be a plain object.`);
+    return null;
+  }
+
+  const base = STARTER_PRESETS["local-only"];
+  const normalized = {
+    privacy_mode: def.privacy_mode ?? base.privacy_mode,
+    cloud_spend_opt_in: def.cloud_spend_opt_in ?? base.cloud_spend_opt_in,
+    max_cost_usd: def.max_cost_usd ?? base.max_cost_usd,
+    allow_adapters: def.allow_adapters ?? base.allow_adapters,
+    escalation_enabled: def.escalation_enabled ?? base.escalation_enabled,
+    description: def.description ?? "",
+  };
+
+  if (
+    typeof normalized.privacy_mode !== "string" ||
+    !PRIVACY_MODES.includes(normalized.privacy_mode)
+  ) {
+    errors.push(
+      `Custom preset "${presetName}" has invalid privacy_mode "${normalized.privacy_mode}".`
+    );
+  }
+  if (typeof normalized.cloud_spend_opt_in !== "boolean") {
+    errors.push(`Custom preset "${presetName}" cloud_spend_opt_in must be a boolean.`);
+  }
+  if (
+    typeof normalized.max_cost_usd !== "number" ||
+    !Number.isFinite(normalized.max_cost_usd) ||
+    normalized.max_cost_usd < 0
+  ) {
+    errors.push(`Custom preset "${presetName}" max_cost_usd must be a non-negative number.`);
+  }
+  if (typeof normalized.allow_adapters !== "boolean") {
+    errors.push(`Custom preset "${presetName}" allow_adapters must be a boolean.`);
+  }
+  if (typeof normalized.escalation_enabled !== "boolean") {
+    errors.push(`Custom preset "${presetName}" escalation_enabled must be a boolean.`);
+  }
+  if (typeof normalized.description !== "string") {
+    errors.push(`Custom preset "${presetName}" description must be a string.`);
+  }
+
+  return normalized;
+}
+
+function validateLocalBackends(rawBackends, errors) {
+  if (rawBackends === undefined) {
+    return deepClone(DEFAULT_CONFIG.local_backends);
+  }
+  if (!Array.isArray(rawBackends)) {
+    errors.push('"local_backends" must be an array.');
+    return deepClone(DEFAULT_CONFIG.local_backends);
+  }
+
+  const seenIds = new Set();
+  const normalized = [];
+
+  for (let i = 0; i < rawBackends.length; i += 1) {
+    const item = rawBackends[i];
+    const label = `local_backends[${i}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${label} must be a plain object.`);
+      continue;
+    }
+
+    if (typeof item.id !== "string" || item.id.trim().length === 0) {
+      errors.push(`${label}.id must be a non-empty string.`);
+      continue;
+    }
+    const id = item.id.trim();
+    if (seenIds.has(id)) {
+      errors.push(`Duplicate local_backends id "${id}".`);
+    }
+    seenIds.add(id);
+
+    if (typeof item.backend !== "string" || item.backend.trim().length === 0) {
+      errors.push(`${label}.backend must be a non-empty string.`);
+    }
+    if (!isValidHttpUrl(item.base_url)) {
+      errors.push(`${label}.base_url must be a valid http:// or https:// URL.`);
+    }
+
+    const enabled = item.enabled ?? true;
+    const autoManage = item.auto_manage ?? false;
+    const idleStopMs = item.idle_stop_ms ?? 900000;
+    const numCtx = item.num_ctx ?? 32768;
+    const fastModel = item.fast_model ?? "";
+    const deepModel = item.deep_model ?? "";
+
+    if (typeof enabled !== "boolean") {
+      errors.push(`${label}.enabled must be a boolean.`);
+    }
+    if (typeof autoManage !== "boolean") {
+      errors.push(`${label}.auto_manage must be a boolean.`);
+    }
+    if (typeof idleStopMs !== "number" || !Number.isFinite(idleStopMs) || idleStopMs < 0) {
+      errors.push(`${label}.idle_stop_ms must be a non-negative number.`);
+    }
+    if (typeof numCtx !== "number" || !Number.isInteger(numCtx) || numCtx <= 0) {
+      errors.push(`${label}.num_ctx must be a positive integer.`);
+    }
+    if (typeof fastModel !== "string") {
+      errors.push(`${label}.fast_model must be a string.`);
+    }
+    if (typeof deepModel !== "string") {
+      errors.push(`${label}.deep_model must be a string.`);
+    }
+
+    const entry = {
+      id,
+      backend: typeof item.backend === "string" ? item.backend.trim() : "",
+      base_url: typeof item.base_url === "string" ? item.base_url.trim() : "",
+      enabled,
+      auto_manage: autoManage,
+      idle_stop_ms: idleStopMs,
+      num_ctx: numCtx,
+      fast_model: fastModel,
+      deep_model: deepModel,
+    };
+
+    if (item.llama_server_exe !== undefined || entry.backend === "llama-server") {
+      const exe = item.llama_server_exe ?? "llama-server";
+      if (typeof exe !== "string" || exe.trim().length === 0) {
+        errors.push(`${label}.llama_server_exe must be a non-empty string.`);
+      }
+      entry.llama_server_exe = typeof exe === "string" ? exe.trim() : "llama-server";
+    }
+    if (item.llama_models_preset !== undefined || entry.backend === "llama-server") {
+      const presetPath = item.llama_models_preset ?? "";
+      if (typeof presetPath !== "string") {
+        errors.push(`${label}.llama_models_preset must be a string.`);
+      }
+      entry.llama_models_preset = typeof presetPath === "string" ? presetPath : "";
+    }
+    if (item.llama_models_max !== undefined || entry.backend === "llama-server") {
+      const modelsMax = item.llama_models_max ?? 1;
+      if (typeof modelsMax !== "number" || !Number.isInteger(modelsMax) || modelsMax < 1) {
+        errors.push(`${label}.llama_models_max must be a positive integer.`);
+      }
+      entry.llama_models_max = modelsMax;
+    }
+
+    normalized.push(entry);
+  }
+
+  return normalized;
+}
+
+function validateCloudProviders(rawProviders, errors) {
+  const defaults = deepClone(DEFAULT_CONFIG.cloud_providers);
+  if (rawProviders === undefined) {
+    return defaults;
+  }
+  if (!isPlainObject(rawProviders)) {
+    errors.push('"cloud_providers" must be a plain object.');
+    return defaults;
+  }
+
+  const providerNames = new Set([...Object.keys(defaults), ...Object.keys(rawProviders)]);
+  const normalized = {};
+
+  for (const name of providerNames) {
+    const base = defaults[name] || {
+      enabled: false,
+      base_url: "",
+      model: "",
+      frontier_model: "",
+      api_key_env: `${name.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}_API_KEY`,
+    };
+    const rawEntry = rawProviders[name];
+    if (rawEntry === undefined) {
+      normalized[name] = base;
+      continue;
+    }
+    if (!isPlainObject(rawEntry)) {
+      errors.push(`cloud_providers.${name} must be a plain object.`);
+      continue;
+    }
+    if ("api_key" in rawEntry) {
+      errors.push(
+        `cloud_providers.${name}.api_key is forbidden; store secrets in environment variables via api_key_env.`
+      );
+    }
+
+    const merged = {
+      enabled: rawEntry.enabled ?? base.enabled,
+      base_url: rawEntry.base_url ?? base.base_url,
+      model: rawEntry.model ?? base.model,
+      frontier_model: rawEntry.frontier_model ?? base.frontier_model,
+      api_key_env: rawEntry.api_key_env ?? base.api_key_env,
+    };
+
+    if (typeof merged.enabled !== "boolean") {
+      errors.push(`cloud_providers.${name}.enabled must be a boolean.`);
+    }
+    if (!isValidHttpUrl(merged.base_url)) {
+      errors.push(`cloud_providers.${name}.base_url must be a valid http:// or https:// URL.`);
+    }
+    if (typeof merged.model !== "string" || (merged.enabled && merged.model.trim().length === 0)) {
+      errors.push(`cloud_providers.${name}.model must be a non-empty string when enabled.`);
+    }
+    if (typeof merged.frontier_model !== "string") {
+      errors.push(`cloud_providers.${name}.frontier_model must be a string.`);
+    }
+    if (
+      typeof merged.api_key_env !== "string" ||
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(merged.api_key_env)
+    ) {
+      errors.push(
+        `cloud_providers.${name}.api_key_env must be a valid environment variable identifier.`
+      );
+    }
+
+    normalized[name] = {
+      enabled: merged.enabled,
+      base_url: typeof merged.base_url === "string" ? merged.base_url.trim() : "",
+      model: typeof merged.model === "string" ? merged.model.trim() : "",
+      frontier_model:
+        typeof merged.frontier_model === "string" ? merged.frontier_model.trim() : "",
+      api_key_env: typeof merged.api_key_env === "string" ? merged.api_key_env : "",
+    };
+  }
+
+  return normalized;
+}
+
+/**
+ * Validates and normalizes a v2.0 configuration object.
+ * Merges starter/custom preset defaults + explicit user overrides.
+ * @param {unknown} raw
+ * @returns {{ ok: boolean, errors: string[], config: object }}
+ */
+export function validateConfig(raw = {}) {
+  const errors = [];
+  const fallbackConfig = {
+    ...deepClone(DEFAULT_CONFIG),
+    allow_adapters: STARTER_PRESETS["local-only"].allow_adapters,
+    escalation_enabled: STARTER_PRESETS["local-only"].escalation_enabled,
+  };
+
+  if (!isPlainObject(raw)) {
+    return {
+      ok: false,
+      errors: ["Configuration root must be a plain object."],
+      config: fallbackConfig,
+    };
+  }
+
+  const schemaVersion = raw.schema_version ?? CONFIG_SCHEMA_VERSION;
+  if (schemaVersion !== CONFIG_SCHEMA_VERSION) {
+    errors.push(`"schema_version" must be ${CONFIG_SCHEMA_VERSION}.`);
+  }
+
+  const normalizedCustomPresets = {};
+  if (raw.custom_presets !== undefined) {
+    if (!isPlainObject(raw.custom_presets)) {
+      errors.push('"custom_presets" must be a plain object.');
+    } else {
+      for (const [presetName, presetDef] of Object.entries(raw.custom_presets)) {
+        if (presetName.trim().length === 0) {
+          errors.push("Custom preset name must be non-empty.");
+          continue;
+        }
+        const validatedPreset = validatePresetDefinition(presetName, presetDef, errors);
+        if (validatedPreset) {
+          normalizedCustomPresets[presetName] = validatedPreset;
+        }
+      }
+    }
+  }
+
+  const activePreset = raw.active_preset ?? DEFAULT_CONFIG.active_preset;
+  if (typeof activePreset !== "string" || activePreset.trim().length === 0) {
+    errors.push('"active_preset" must be a non-empty string.');
+  }
+
+  const resolvedPreset =
+    (typeof activePreset === "string" &&
+      (Object.hasOwn(normalizedCustomPresets, activePreset)
+        ? normalizedCustomPresets[activePreset]
+        : Object.hasOwn(STARTER_PRESETS, activePreset)
+          ? STARTER_PRESETS[activePreset]
+          : null)) ||
+    null;
+
+  if (typeof activePreset === "string" && activePreset.trim().length > 0 && !resolvedPreset) {
+    errors.push(
+      `Unknown active_preset "${activePreset}". Must match a starter preset or custom_presets entry.`
+    );
+  }
+
+  const presetBase = resolvedPreset || STARTER_PRESETS["local-only"];
+
+  const privacyMode = raw.privacy_mode ?? presetBase.privacy_mode;
+  const cloudSpendOptIn = raw.cloud_spend_opt_in ?? presetBase.cloud_spend_opt_in;
+  const maxCostUsd = raw.max_cost_usd ?? presetBase.max_cost_usd;
+  const allowAdapters = raw.allow_adapters ?? presetBase.allow_adapters;
+  const escalationEnabled = raw.escalation_enabled ?? presetBase.escalation_enabled;
+  const blockCloudOnSecret = raw.block_cloud_on_secret ?? DEFAULT_CONFIG.block_cloud_on_secret;
+  const redactAlways = raw.redact_always ?? DEFAULT_CONFIG.redact_always;
+  const minFreeVramMib = raw.min_free_vram_mib ?? DEFAULT_CONFIG.min_free_vram_mib;
+  const maxGpuUtilPct = raw.max_gpu_util_pct ?? DEFAULT_CONFIG.max_gpu_util_pct;
+  const timeoutMs = raw.timeout_ms ?? DEFAULT_CONFIG.timeout_ms;
+  const maxEscalations = raw.max_escalations ?? DEFAULT_CONFIG.max_escalations;
+
+  if (typeof privacyMode !== "string" || !PRIVACY_MODES.includes(privacyMode)) {
+    errors.push(`"privacy_mode" must be one of: ${PRIVACY_MODES.join(", ")}.`);
+  }
+  if (typeof cloudSpendOptIn !== "boolean") {
+    errors.push('"cloud_spend_opt_in" must be a boolean.');
+  }
+  if (typeof maxCostUsd !== "number" || !Number.isFinite(maxCostUsd) || maxCostUsd < 0) {
+    errors.push('"max_cost_usd" must be a finite non-negative number.');
+  }
+  if (typeof allowAdapters !== "boolean") {
+    errors.push('"allow_adapters" must be a boolean.');
+  }
+  if (typeof escalationEnabled !== "boolean") {
+    errors.push('"escalation_enabled" must be a boolean.');
+  }
+  if (typeof blockCloudOnSecret !== "boolean") {
+    errors.push('"block_cloud_on_secret" must be a boolean.');
+  }
+  if (typeof redactAlways !== "boolean") {
+    errors.push('"redact_always" must be a boolean.');
+  }
+  if (
+    typeof minFreeVramMib !== "number" ||
+    !Number.isFinite(minFreeVramMib) ||
+    minFreeVramMib < 0
+  ) {
+    errors.push('"min_free_vram_mib" must be a finite non-negative number.');
+  }
+  if (
+    typeof maxGpuUtilPct !== "number" ||
+    !Number.isFinite(maxGpuUtilPct) ||
+    maxGpuUtilPct <= 0 ||
+    maxGpuUtilPct > 100
+  ) {
+    errors.push('"max_gpu_util_pct" must be a number in (0, 100].');
+  }
+  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    errors.push('"timeout_ms" must be a finite positive number.');
+  }
+  if (
+    typeof maxEscalations !== "number" ||
+    !Number.isInteger(maxEscalations) ||
+    maxEscalations < 0 ||
+    maxEscalations > 10
+  ) {
+    errors.push('"max_escalations" must be an integer between 0 and 10.');
+  }
+
+  const localBackends = validateLocalBackends(raw.local_backends, errors);
+  const cloudProviders = validateCloudProviders(raw.cloud_providers, errors);
+
+  const normalizedAdapters = [];
+  if (raw.adapters !== undefined) {
+    if (!Array.isArray(raw.adapters)) {
+      errors.push('"adapters" must be an array.');
+    } else {
+      const seenAdapterIds = new Set();
+      for (let i = 0; i < raw.adapters.length; i += 1) {
+        const res = validateAdapterDefinition(raw.adapters[i]);
+        if (!res.ok) {
+          for (const err of res.errors) {
+            errors.push(`adapters[${i}]: ${err}`);
+          }
+        } else if (res.adapter) {
+          if (seenAdapterIds.has(res.adapter.id)) {
+            errors.push(`Duplicate adapter id "${res.adapter.id}".`);
+          }
+          seenAdapterIds.add(res.adapter.id);
+          normalizedAdapters.push(res.adapter);
+        }
+      }
+    }
+  }
+
+  const config = {
+    schema_version: CONFIG_SCHEMA_VERSION,
+    active_preset: typeof activePreset === "string" ? activePreset : DEFAULT_CONFIG.active_preset,
+    privacy_mode: privacyMode,
+    cloud_spend_opt_in: cloudSpendOptIn,
+    max_cost_usd: maxCostUsd,
+    allow_adapters: allowAdapters,
+    escalation_enabled: escalationEnabled,
+    block_cloud_on_secret: blockCloudOnSecret,
+    redact_always: redactAlways,
+    min_free_vram_mib: minFreeVramMib,
+    max_gpu_util_pct: maxGpuUtilPct,
+    timeout_ms: timeoutMs,
+    max_escalations: maxEscalations,
+    local_backends: localBackends,
+    cloud_providers: cloudProviders,
+    custom_presets: normalizedCustomPresets,
+    adapters: normalizedAdapters,
+  };
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    config,
+  };
+}
+
+function parseEnvContent(text) {
+  const vars = {};
+  const lines = text.split(/\r?\n/);
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0 || trimmed.startsWith("#")) {
+      continue;
+    }
+    const withoutExport = trimmed.startsWith("export ")
+      ? trimmed.slice("export ".length).trim()
+      : trimmed;
+    const eqIdx = withoutExport.indexOf("=");
+    if (eqIdx <= 0) {
+      continue;
+    }
+
+    const key = withoutExport.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+      continue;
+    }
+
+    let value = withoutExport.slice(eqIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    } else {
+      const commentIdx = value.search(/\s+#/);
+      if (commentIdx !== -1) {
+        value = value.slice(0, commentIdx).trim();
+      }
+    }
+
+    vars[key] = value;
+  }
+
+  return vars;
+}
+
+function parseEnvBoolean(raw) {
+  const normalized = raw.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) {
+    return true;
+  }
+  if (["0", "false", "no", "off"].includes(normalized)) {
+    return false;
+  }
+  return raw;
+}
+
+function parseEnvNumber(raw, integerOnly = false) {
+  const num = Number(raw.trim());
+  if (!Number.isFinite(num)) {
+    return raw;
+  }
+  if (integerOnly && !Number.isInteger(num)) {
+    return raw;
+  }
+  return num;
+}
+
+function mapFusionEnvToPartialConfig(envMap) {
+  const partial = {};
+  if (!isPlainObject(envMap)) {
+    return partial;
+  }
+
+  const getNonEmpty = (key) => {
+    const val = envMap[key];
+    return typeof val === "string" && val.trim().length > 0 ? val.trim() : undefined;
+  };
+
+  const preset = getNonEmpty("FUSION_ACTIVE_PRESET") ?? getNonEmpty("FUSION_PRESET");
+  if (preset !== undefined) {
+    partial.active_preset = preset;
+  }
+
+  const privacyMode = getNonEmpty("FUSION_PRIVACY_MODE");
+  if (privacyMode !== undefined) {
+    partial.privacy_mode = privacyMode;
+  }
+
+  const boolMappings = [
+    ["FUSION_CLOUD_SPEND_OPT_IN", "cloud_spend_opt_in"],
+    ["FUSION_ALLOW_ADAPTERS", "allow_adapters"],
+    ["FUSION_ESCALATION_ENABLED", "escalation_enabled"],
+    ["FUSION_BLOCK_CLOUD_ON_SECRET", "block_cloud_on_secret"],
+    ["FUSION_REDACT_ALWAYS", "redact_always"],
+  ];
+  for (const [envKey, propKey] of boolMappings) {
+    const raw = getNonEmpty(envKey);
+    if (raw !== undefined) {
+      partial[propKey] = parseEnvBoolean(raw);
+    }
+  }
+
+  const numMappings = [
+    ["FUSION_MAX_COST_USD", "max_cost_usd", false],
+    ["FUSION_MIN_FREE_VRAM_MIB", "min_free_vram_mib", false],
+    ["FUSION_MAX_GPU_UTIL_PCT", "max_gpu_util_pct", false],
+    ["FUSION_TIMEOUT_MS", "timeout_ms", false],
+    ["FUSION_MAX_ESCALATIONS", "max_escalations", true],
+  ];
+  for (const [envKey, propKey, integerOnly] of numMappings) {
+    const raw = getNonEmpty(envKey);
+    if (raw !== undefined) {
+      partial[propKey] = parseEnvNumber(raw, integerOnly);
+    }
+  }
+
+  const backendOverrides = {};
+  const ensureBackend = (id) => {
+    if (!backendOverrides[id]) {
+      backendOverrides[id] = {};
+    }
+    return backendOverrides[id];
+  };
+
+  const rawExplicitBackend = getNonEmpty("FUSION_BACKEND") ?? getNonEmpty("FUSION_LOCAL_BACKEND");
+  const explicitBackend = rawExplicitBackend?.toLowerCase();
+  const genericUrl = getNonEmpty("FUSION_LOCAL_BASE_URL") ?? getNonEmpty("FUSION_BASE_URL");
+  const primaryBackendId =
+    explicitBackend === "ollama" ||
+    ((explicitBackend === undefined || explicitBackend === "auto") &&
+      genericUrl?.includes(":11434"))
+      ? "ollama"
+      : "llama-server";
+
+  if (explicitBackend === "ollama" || explicitBackend === "llama-server") {
+    ensureBackend(explicitBackend).enabled = true;
+  }
+  const genericEnabled = getNonEmpty("FUSION_LOCAL_ENABLED");
+  if (genericEnabled !== undefined) {
+    ensureBackend(primaryBackendId).enabled = parseEnvBoolean(genericEnabled);
+  }
+  if (genericUrl !== undefined) {
+    ensureBackend(primaryBackendId).base_url = genericUrl;
+  }
+  const genericModel = getNonEmpty("FUSION_LOCAL_MODEL");
+  const genericFast =
+    getNonEmpty("FUSION_FAST_MODEL") ?? getNonEmpty("FUSION_LOCAL_FAST_MODEL") ?? genericModel;
+  if (genericFast !== undefined) {
+    ensureBackend(primaryBackendId).fast_model = genericFast;
+  }
+  const genericDeep =
+    getNonEmpty("FUSION_DEEP_MODEL") ?? getNonEmpty("FUSION_LOCAL_DEEP_MODEL") ?? genericModel;
+  if (genericDeep !== undefined) {
+    ensureBackend(primaryBackendId).deep_model = genericDeep;
+  }
+  const genericCtx = getNonEmpty("FUSION_NUM_CTX") ?? getNonEmpty("FUSION_LOCAL_NUM_CTX");
+  if (genericCtx !== undefined) {
+    ensureBackend(primaryBackendId).num_ctx = parseEnvNumber(genericCtx, true);
+  }
+  const genericAutoManage =
+    getNonEmpty("FUSION_AUTO_MANAGE") ?? getNonEmpty("FUSION_LOCAL_AUTO_MANAGE");
+  if (genericAutoManage !== undefined) {
+    ensureBackend(primaryBackendId).auto_manage = parseEnvBoolean(genericAutoManage);
+  }
+  const genericIdleStop =
+    getNonEmpty("FUSION_IDLE_STOP_MS") ?? getNonEmpty("FUSION_LOCAL_IDLE_STOP_MS");
+  if (genericIdleStop !== undefined) {
+    ensureBackend(primaryBackendId).idle_stop_ms = parseEnvNumber(genericIdleStop, false);
+  }
+
+  // llama-server specific overrides
+  const llamaUrl =
+    getNonEmpty("FUSION_LLAMA_BASE_URL") ?? getNonEmpty("FUSION_LLAMA_SERVER_URL");
+  if (llamaUrl !== undefined) {
+    ensureBackend("llama-server").base_url = llamaUrl;
+  }
+  const llamaEnabled = getNonEmpty("FUSION_LLAMA_ENABLED");
+  if (llamaEnabled !== undefined) {
+    ensureBackend("llama-server").enabled = parseEnvBoolean(llamaEnabled);
+  }
+  const llamaExe = getNonEmpty("FUSION_LLAMA_SERVER_EXE") ?? getNonEmpty("LLAMA_SERVER_EXE");
+  if (llamaExe !== undefined) {
+    ensureBackend("llama-server").llama_server_exe = llamaExe;
+  }
+  if (typeof envMap.FUSION_LLAMA_MODELS_PRESET === "string") {
+    ensureBackend("llama-server").llama_models_preset = envMap.FUSION_LLAMA_MODELS_PRESET.trim();
+  }
+  const llamaMax = getNonEmpty("FUSION_LLAMA_MODELS_MAX");
+  if (llamaMax !== undefined) {
+    ensureBackend("llama-server").llama_models_max = parseEnvNumber(llamaMax, true);
+  }
+  const llamaFast = getNonEmpty("FUSION_LLAMA_FAST_MODEL");
+  if (llamaFast !== undefined) {
+    ensureBackend("llama-server").fast_model = llamaFast;
+  }
+  const llamaDeep = getNonEmpty("FUSION_LLAMA_DEEP_MODEL");
+  if (llamaDeep !== undefined) {
+    ensureBackend("llama-server").deep_model = llamaDeep;
+  }
+  const llamaCtx = getNonEmpty("FUSION_LLAMA_NUM_CTX");
+  if (llamaCtx !== undefined) {
+    ensureBackend("llama-server").num_ctx = parseEnvNumber(llamaCtx, true);
+  }
+  const llamaAutoManage = getNonEmpty("FUSION_LLAMA_AUTO_MANAGE");
+  if (llamaAutoManage !== undefined) {
+    ensureBackend("llama-server").auto_manage = parseEnvBoolean(llamaAutoManage);
+  }
+  const llamaIdleStop = getNonEmpty("FUSION_LLAMA_IDLE_STOP_MS");
+  if (llamaIdleStop !== undefined) {
+    ensureBackend("llama-server").idle_stop_ms = parseEnvNumber(llamaIdleStop, false);
+  }
+
+  // ollama specific overrides
+  const ollamaUrl = getNonEmpty("FUSION_OLLAMA_BASE_URL") ?? getNonEmpty("FUSION_OLLAMA_URL");
+  if (ollamaUrl !== undefined) {
+    ensureBackend("ollama").base_url = ollamaUrl;
+  }
+  const ollamaEnabled = getNonEmpty("FUSION_OLLAMA_ENABLED");
+  if (ollamaEnabled !== undefined) {
+    ensureBackend("ollama").enabled = parseEnvBoolean(ollamaEnabled);
+  }
+  const ollamaFast =
+    getNonEmpty("FUSION_OLLAMA_FAST_MODEL") ?? getNonEmpty("FUSION_OLLAMA_MODEL");
+  if (ollamaFast !== undefined) {
+    ensureBackend("ollama").fast_model = ollamaFast;
+  }
+  const ollamaDeep = getNonEmpty("FUSION_OLLAMA_DEEP_MODEL");
+  if (ollamaDeep !== undefined) {
+    ensureBackend("ollama").deep_model = ollamaDeep;
+  }
+  const ollamaCtx = getNonEmpty("FUSION_OLLAMA_NUM_CTX");
+  if (ollamaCtx !== undefined) {
+    ensureBackend("ollama").num_ctx = parseEnvNumber(ollamaCtx, true);
+  }
+  const ollamaAutoManage = getNonEmpty("FUSION_OLLAMA_AUTO_MANAGE");
+  if (ollamaAutoManage !== undefined) {
+    ensureBackend("ollama").auto_manage = parseEnvBoolean(ollamaAutoManage);
+  }
+  const ollamaIdleStop = getNonEmpty("FUSION_OLLAMA_IDLE_STOP_MS");
+  if (ollamaIdleStop !== undefined) {
+    ensureBackend("ollama").idle_stop_ms = parseEnvNumber(ollamaIdleStop, false);
+  }
+
+  if (Object.keys(backendOverrides).length > 0) {
+    partial._backend_overrides = backendOverrides;
+  }
+
+  // Cloud provider overrides (never reads or copies raw API secret values)
+  const cloudOverrides = {};
+  for (const provider of ["openai", "anthropic", "gemini"]) {
+    const prefix = `FUSION_${provider.toUpperCase()}_`;
+    const enabled = getNonEmpty(`${prefix}ENABLED`);
+    const baseUrl =
+      getNonEmpty(`${prefix}BASE_URL`) ??
+      (provider === "openai" ? getNonEmpty("OPENAI_BASE_URL") : undefined);
+    const model = getNonEmpty(`${prefix}MODEL`);
+    const frontierModel = getNonEmpty(`${prefix}FRONTIER_MODEL`);
+    const fallbackModel =
+      provider === "openai" ? getNonEmpty("FUSION_OPENAI_FALLBACK_MODEL") : undefined;
+
+    let resolvedModel = model;
+    let resolvedFrontierModel = frontierModel;
+    if (fallbackModel !== undefined) {
+      if (resolvedFrontierModel === undefined && resolvedModel !== undefined) {
+        resolvedFrontierModel = resolvedModel;
+        resolvedModel = fallbackModel;
+      } else if (resolvedModel === undefined) {
+        resolvedModel = fallbackModel;
+      }
+    }
+
+    if (
+      enabled !== undefined ||
+      baseUrl !== undefined ||
+      resolvedModel !== undefined ||
+      resolvedFrontierModel !== undefined
+    ) {
+      cloudOverrides[provider] = {};
+      if (enabled !== undefined) {
+        cloudOverrides[provider].enabled = parseEnvBoolean(enabled);
+      }
+      if (baseUrl !== undefined) {
+        cloudOverrides[provider].base_url = baseUrl;
+      }
+      if (resolvedModel !== undefined) {
+        cloudOverrides[provider].model = resolvedModel;
+      }
+      if (resolvedFrontierModel !== undefined) {
+        cloudOverrides[provider].frontier_model = resolvedFrontierModel;
+      }
+    }
+  }
+
+  if (Object.keys(cloudOverrides).length > 0) {
+    partial.cloud_providers = cloudOverrides;
+  }
+
+  return partial;
+}
+
+function applyBackendOverridesToBackends(baseBackends, backendOverrides) {
+  const list = Array.isArray(baseBackends)
+    ? deepClone(baseBackends)
+    : deepClone(DEFAULT_CONFIG.local_backends);
+
+  for (const [id, patch] of Object.entries(backendOverrides)) {
+    const idx = list.findIndex((item) => isPlainObject(item) && item.id === id);
+    if (idx !== -1) {
+      list[idx] = { ...list[idx], ...patch };
+    } else {
+      const defEntry = DEFAULT_CONFIG.local_backends.find((b) => b.id === id) || {
+        id,
+        backend: id,
+        base_url: "http://127.0.0.1:8080/v1",
+        enabled: true,
+        auto_manage: false,
+        idle_stop_ms: 900000,
+        num_ctx: 32768,
+        fast_model: "",
+        deep_model: "",
+      };
+      list.push({ ...deepClone(defEntry), ...patch });
+    }
+  }
+
+  return list;
+}
+
+function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
+  const { _backend_overrides: backendOverrides, cloud_providers: cloudPatch, ...rest } =
+    mappedPartial;
+  const result = baseConfig ? { ...deepClone(baseConfig), ...rest } : { ...rest };
+
+  if (backendOverrides) {
+    result.local_backends = applyBackendOverridesToBackends(
+      baseConfig?.local_backends,
+      backendOverrides
+    );
+  }
+
+  if (cloudPatch) {
+    const mergedProviders = isPlainObject(baseConfig?.cloud_providers)
+      ? deepClone(baseConfig.cloud_providers)
+      : {};
+    for (const [provider, patch] of Object.entries(cloudPatch)) {
+      mergedProviders[provider] = {
+        ...(isPlainObject(mergedProviders[provider]) ? mergedProviders[provider] : {}),
+        ...patch,
+      };
+    }
+    result.cloud_providers = mergedProviders;
+  }
+
+  return result;
+}
+
+/**
+ * Parses a legacy v1 `.env` file safely if present and maps recognized FUSION_* keys
+ * to a v2.0 partial configuration object. Never copies API secret values into config.
+ * @param {string} envFilePath
+ * @returns {object}
+ */
+export function loadLegacyEnvConfig(envFilePath) {
+  if (typeof envFilePath !== "string" || envFilePath.trim().length === 0) {
+    return {};
+  }
+  if (!fs.existsSync(envFilePath)) {
+    return {};
+  }
+
+  const content = fs.readFileSync(envFilePath, "utf8");
+  const parsedVars = parseEnvContent(content);
+  const mapped = mapFusionEnvToPartialConfig(parsedVars);
+  return finalizePartialEnvConfig(mapped);
+}
+
+/**
+ * Loads config.json if present (else legacy .env if present, else DEFAULT_CONFIG),
+ * overlays FUSION_* environment overrides, validates, and returns normalized config.
+ * Never writes to disk.
+ * @param {{ configPath?: string, env?: Record<string, string | undefined>, legacyEnvPath?: string }} options
+ * @returns {object}
+ */
+export function loadConfig(options = {}) {
+  const env = options.env ?? process.env;
+  const configPath = options.configPath ?? getConfigPath(env);
+  const legacyEnvPath = options.legacyEnvPath ?? getLegacyEnvPath(env);
+
+  let baseRaw = {};
+  if (typeof configPath === "string" && configPath.length > 0 && fs.existsSync(configPath)) {
+    const rawText = fs.readFileSync(configPath, "utf8");
+    try {
+      baseRaw = JSON.parse(rawText);
+    } catch (err) {
+      throw new Error(`Failed to parse config JSON at "${configPath}": ${err.message}`);
+    }
+    if (!isPlainObject(baseRaw)) {
+      throw new Error(`Invalid Fusion Bridge configuration at "${configPath}": root must be an object.`);
+    }
+  } else if (
+    typeof legacyEnvPath === "string" &&
+    legacyEnvPath.length > 0 &&
+    fs.existsSync(legacyEnvPath)
+  ) {
+    baseRaw = loadLegacyEnvConfig(legacyEnvPath);
+  }
+
+  const envMapped = mapFusionEnvToPartialConfig(env);
+  const mergedRaw = finalizePartialEnvConfig(envMapped, baseRaw);
+
+  const validation = validateConfig(mergedRaw);
+  if (!validation.ok) {
+    throw new Error(`Invalid Fusion Bridge configuration: ${validation.errors.join(" ")}`);
+  }
+
+  return validation.config;
+}

@@ -1,0 +1,388 @@
+import readline from "node:readline";
+import { loadConfig } from "../contracts/config_schema.mjs";
+import {
+  buildProvenanceEnvelope,
+  getRegisteredTools,
+  validateToolArguments,
+} from "../contracts/tool_schemas.mjs";
+import { createLedger } from "../observability/ledger.mjs";
+import { defaultLocalManager } from "../providers/local_manager.mjs";
+import { createRequestQueue } from "../router/queue.mjs";
+import { runCritiqueTool } from "../tools/critique.mjs";
+import { runDelegateTool } from "../tools/delegate.mjs";
+import { runDispatchTool } from "../tools/dispatch.mjs";
+import { runFanoutTool } from "../tools/fanout.mjs";
+import { runStatusTool } from "../tools/status.mjs";
+
+export const MCP_PROTOCOL_VERSION = "2024-11-05";
+export const MCP_SERVER_INFO = Object.freeze({
+  name: "fusion-bridge",
+  version: "2.0.0",
+});
+
+/**
+ * Creates a testable MCP JSON-RPC protocol handler with strict schema validation,
+ * cancellation propagation, progress notifications, bounded concurrency, and provenance envelopes.
+ */
+export function createMcpServer(options = {}) {
+  const env = options.env || process.env;
+  const configPath = options.configPath;
+  const staticConfig = options.config || null;
+  const getConfigFn =
+    typeof options.getConfig === "function"
+      ? options.getConfig
+      : () => (staticConfig ? staticConfig : loadConfig({ env, configPath }));
+
+  const ledger = options.ledger || createLedger({ env, configDir: options.configDir });
+  const localManager = options.localManager || defaultLocalManager;
+  const deps = options.deps || {};
+  const candidates = options.candidates || null;
+  const hardware = options.hardware || null;
+  const discoveredEndpoints = options.discoveredEndpoints || null;
+  const cloudEnvKeys = options.cloudEnvKeys || null;
+
+  const requestQueue = createRequestQueue({
+    maxConcurrency: options.maxConcurrency ?? 4,
+    maxQueueSize: options.maxQueueSize ?? 32,
+  });
+
+  const activeControllers = new Map();
+  const sendMessage =
+    typeof options.send === "function"
+      ? options.send
+      : (msg) => {
+          process.stdout.write(`${JSON.stringify(msg)}\n`);
+        };
+
+  function resolveConfig() {
+    return getConfigFn();
+  }
+
+  function getTools() {
+    return getRegisteredTools(resolveConfig());
+  }
+
+  function buildProgressEmitter(progressToken, signal) {
+    if (progressToken === undefined || progressToken === null) {
+      return null;
+    }
+    return ({ progress, total, message }) => {
+      if (signal?.aborted) return;
+      sendMessage({
+        jsonrpc: "2.0",
+        method: "notifications/progress",
+        params: {
+          progressToken,
+          progress: Number(progress ?? 0),
+          ...(total !== undefined ? { total: Number(total) } : {}),
+          ...(message ? { message: String(message) } : {}),
+        },
+      });
+    };
+  }
+
+  async function dispatchTool(toolName, toolArgs, { signal, onProgress }) {
+    const config = resolveConfig();
+    const runtime = {
+      config,
+      ledger,
+      localManager,
+      env,
+      signal,
+      onProgress,
+      deps,
+      ...(candidates ? { candidates } : {}),
+      ...(hardware ? { hardware } : {}),
+      ...(discoveredEndpoints ? { discoveredEndpoints } : {}),
+      ...(cloudEnvKeys ? { cloudEnvKeys } : {}),
+    };
+
+    switch (toolName) {
+      case "fusion_status":
+        return runStatusTool(toolArgs, runtime);
+      case "fusion_delegate":
+        return runDelegateTool(toolArgs, runtime);
+      case "fusion_critique":
+        return runCritiqueTool(toolArgs, runtime);
+      case "fusion_fanout":
+        return runFanoutTool(toolArgs, runtime);
+      case "fusion_dispatch":
+        return runDispatchTool(toolArgs, runtime);
+      default: {
+        const err = new Error(`Unknown tool: ${toolName}`);
+        err.jsonRpcCode = -32601;
+        throw err;
+      }
+    }
+  }
+
+  function formatToolResponse(payload, isError = false) {
+    const withProvenance =
+      payload && typeof payload === "object" && payload.provenance
+        ? payload
+        : {
+            ...(payload && typeof payload === "object" ? payload : { value: payload }),
+            provenance: buildProvenanceEnvelope({}),
+          };
+
+    return {
+      isError: Boolean(isError),
+      content: [{ type: "text", text: JSON.stringify(withProvenance, null, 2) }],
+      structuredContent: withProvenance,
+    };
+  }
+
+  /**
+   * Handles a single JSON-RPC 2.0 request or notification object.
+   * Returns the response object (for tests) and also emits it via `options.send` when `emit` is true.
+   */
+  async function handleMessage(req, { emit = true } = {}) {
+    if (!req || typeof req !== "object") {
+      return null;
+    }
+
+    const reply = (msg) => {
+      if (emit) sendMessage(msg);
+      return msg;
+    };
+
+    if (req.method === "notifications/cancelled") {
+      const reqId = req.params?.requestId;
+      if (reqId !== undefined && reqId !== null) {
+        const controller = activeControllers.get(reqId);
+        if (controller) {
+          controller.abort(new Error(req.params?.reason || "Cancelled by client"));
+          activeControllers.delete(reqId);
+        }
+      }
+      return null;
+    }
+
+    if (req.method === "notifications/initialized") {
+      return null;
+    }
+
+    // Notifications without id do not receive a JSON-RPC response
+    if (req.id === undefined || req.id === null) {
+      return null;
+    }
+
+    const reqController = new AbortController();
+    activeControllers.set(req.id, reqController);
+
+    try {
+      if (req.method === "initialize") {
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            protocolVersion: MCP_PROTOCOL_VERSION,
+            capabilities: { tools: {} },
+            serverInfo: MCP_SERVER_INFO,
+          },
+        });
+      }
+
+      if (req.method === "ping") {
+        return reply({ jsonrpc: "2.0", id: req.id, result: {} });
+      }
+
+      if (req.method === "tools/list") {
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: { tools: getTools() },
+        });
+      }
+
+      if (req.method === "tools/call") {
+        const toolName = req.params?.name;
+        const toolArgs = req.params?.arguments ?? {};
+        const registered = getTools();
+
+        if (!registered.some((t) => t.name === toolName)) {
+          return reply({
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32601,
+              message: `Tool "${String(toolName)}" is not registered or not enabled.`,
+            },
+          });
+        }
+
+        const validation = validateToolArguments(toolName, toolArgs);
+        if (!validation.ok) {
+          return reply({
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32602,
+              message: `Invalid arguments for ${toolName}: ${validation.errors.join(" ")}`,
+              data: { errors: validation.errors },
+            },
+          });
+        }
+
+        const progressToken = req.params?._meta?.progressToken;
+        const onProgress = buildProgressEmitter(progressToken, reqController.signal);
+        const startedAt = Date.now();
+
+        try {
+          const toolOutput = await requestQueue.enqueue(
+            () =>
+              dispatchTool(toolName, toolArgs, {
+                signal: reqController.signal,
+                onProgress,
+              }),
+            { signal: reqController.signal }
+          );
+
+          if (reqController.signal.aborted) {
+            return null;
+          }
+
+          return reply({
+            jsonrpc: "2.0",
+            id: req.id,
+            result: formatToolResponse(toolOutput, toolOutput?.ok === false),
+          });
+        } catch (err) {
+          if (reqController.signal.aborted) {
+            return null;
+          }
+          if (typeof err?.jsonRpcCode === "number") {
+            return reply({
+              jsonrpc: "2.0",
+              id: req.id,
+              error: { code: err.jsonRpcCode, message: err.message },
+            });
+          }
+
+          const errorPayload = {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            code: err?.code || "TOOL_EXECUTION_ERROR",
+            provenance: buildProvenanceEnvelope({
+              backend_used: "none",
+              model_used: "none",
+              locality: "local",
+              tier: "fast",
+              escalated: false,
+              escalation_chain: Array.isArray(err?.escalation_chain) ? err.escalation_chain : [],
+              redactions_applied: 0,
+              secret_detected: Boolean(err?.secretDetected),
+              estimated_cost_usd: 0,
+              latency_ms: Date.now() - startedAt,
+            }),
+          };
+
+          return reply({
+            jsonrpc: "2.0",
+            id: req.id,
+            result: formatToolResponse(errorPayload, true),
+          });
+        }
+      }
+
+      return reply({
+        jsonrpc: "2.0",
+        id: req.id,
+        error: { code: -32601, message: `Method not supported: ${req.method}` },
+      });
+    } catch (err) {
+      if (!reqController.signal.aborted) {
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32000,
+            message: err instanceof Error ? err.message : String(err),
+          },
+        });
+      }
+      return null;
+    } finally {
+      activeControllers.delete(req.id);
+    }
+  }
+
+  function shutdown() {
+    for (const controller of activeControllers.values()) {
+      controller.abort(new Error("Server shutting down"));
+    }
+    activeControllers.clear();
+    if (localManager && typeof localManager.stopAllSync === "function") {
+      localManager.stopAllSync();
+    }
+  }
+
+  return {
+    handleMessage,
+    getTools,
+    shutdown,
+    context: {
+      ledger,
+      localManager,
+      requestQueue,
+      activeControllers,
+    },
+  };
+}
+
+/**
+ * Starts the Fusion Bridge v2.0 stdio MCP server and wires clean shutdown hooks.
+ */
+export function startMcpServer(options = {}) {
+  const input = options.input || process.stdin;
+  const output = options.output || process.stdout;
+  const registerSignals = options.registerSignals !== false;
+
+  const server = createMcpServer({
+    ...options,
+    send:
+      options.send ||
+      ((msg) => {
+        output.write(`${JSON.stringify(msg)}\n`);
+      }),
+  });
+
+  const rl = readline.createInterface({ input, terminal: false });
+
+  rl.on("line", (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return;
+    }
+    void server.handleMessage(parsed, { emit: true });
+  });
+
+  rl.on("close", () => {
+    server.shutdown();
+  });
+
+  if (registerSignals) {
+    const onTerminate = () => {
+      server.shutdown();
+      process.exit(0);
+    };
+    process.once("SIGINT", onTerminate);
+    process.once("SIGTERM", onTerminate);
+    process.once("exit", () => {
+      server.shutdown();
+    });
+  }
+
+  return {
+    server,
+    rl,
+    close() {
+      rl.close();
+      server.shutdown();
+    },
+  };
+}

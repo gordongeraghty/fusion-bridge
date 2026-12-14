@@ -1,0 +1,55 @@
+{
+  "name": "fusion-bridge",
+  "version": "2.0.0",
+  "description": "Zero-dependency cross-OS task, critique, and compute routing MCP bridge",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gordongeraghty/fusion-bridge.git"
+  },
+  "homepage": "https://github.com/gordongeraghty/fusion-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/gordongeraghty/fusion-bridge/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "llm-router",
+    "cross-model-critique",
+    "llama-cpp",
+    "ollama"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "fusion-bridge": "./bin/fusion-bridge.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "scripts/",
+    "skills/",
+    "agents/",
+    "adapters/examples/",
+    "recipes/",
+    "examples/",
+    "assets/",
+    "docs/",
+    "plugin.json",
+    ".claude-plugin/",
+    "mcp_config.json",
+    "AGENTS.md",
+    "README.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "fusion-bridge.env.example"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "doctor": "node bin/fusion-bridge.mjs doctor",
+    "doctor:offline": "node bin/fusion-bridge.mjs doctor --offline"
+  },
+  "dependencies": {}
+}

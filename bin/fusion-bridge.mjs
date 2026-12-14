@@ -1,0 +1,339 @@
+#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { runDoctor } from "../src/cli/doctor.mjs";
+import { runInit } from "../src/cli/init.mjs";
+import { loadConfig } from "../src/contracts/config_schema.mjs";
+import { getRegisteredTools } from "../src/contracts/tool_schemas.mjs";
+import { startMcpServer } from "../src/mcp/server.mjs";
+import { checkForUpdates } from "../src/observability/update_check.mjs";
+import { runStatusTool } from "../src/tools/status.mjs";
+
+const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status"]);
+
+function readPackageVersion() {
+  try {
+    const pkgPath = fileURLToPath(new URL("../package.json", import.meta.url));
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    if (typeof parsed?.version === "string" && parsed.version.length > 0) {
+      return parsed.version;
+    }
+  } catch {
+    // Fallback to frozen v2.0.0 version string
+  }
+  return "2.0.0";
+}
+
+export const CLI_VERSION = readPackageVersion();
+
+export function formatHelpText() {
+  return [
+    `fusion-bridge v${CLI_VERSION} — Zero-dependency task, critique, and compute routing MCP bridge`,
+    "",
+    "Usage:",
+    "  fusion-bridge [command] [options]",
+    "",
+    "Commands:",
+    "  serve            Start local stdio MCP server (default)",
+    "  init             Run optional interactive machine scan and config setup",
+    "  doctor           Run Layer-1 safety, schema, parser, and reachability self-tests",
+    "  status           Print active preset, policy state, hardware, tools, and update notice",
+    "",
+    "Options:",
+    "  --config <path>      Override path to config.json",
+    "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
+    "  --non-interactive    Run init without interactive prompts (alias: -y, --yes)",
+    "  --overwrite          Allow init to overwrite existing custom config fields",
+    "  --offline            Skip network/endpoint/update probes during doctor/status/init",
+    "  --refresh            Force live endpoint/adapter probe during status",
+    "  --json               Emit machine-readable JSON output for status/doctor/init",
+    "  -v, --version        Print fusion-bridge version and exit",
+    "  -h, --help           Show this help message and exit",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Parses CLI arguments for bin/fusion-bridge.mjs.
+ * @param {string[]} [argv]
+ */
+export function parseCliArgs(argv = process.argv.slice(2)) {
+  const flags = {
+    version: false,
+    help: false,
+    offline: false,
+    json: false,
+    nonInteractive: false,
+    overwrite: false,
+    refresh: false,
+    preset: null,
+    configPath: null,
+  };
+  const positionals = [];
+  const unknownFlags = [];
+  const missingValueFlags = [];
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--version" || arg === "-v") {
+      flags.version = true;
+    } else if (arg === "--help" || arg === "-h") {
+      flags.help = true;
+    } else if (arg === "--offline") {
+      flags.offline = true;
+    } else if (arg === "--json") {
+      flags.json = true;
+    } else if (arg === "--non-interactive" || arg === "--yes" || arg === "-y") {
+      flags.nonInteractive = true;
+    } else if (arg === "--overwrite") {
+      flags.overwrite = true;
+    } else if (arg === "--refresh") {
+      flags.refresh = true;
+    } else if (arg === "--preset") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        missingValueFlags.push("--preset");
+      } else {
+        flags.preset = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--preset=")) {
+      const val = arg.slice("--preset=".length);
+      if (!val) {
+        missingValueFlags.push("--preset");
+      } else {
+        flags.preset = val;
+      }
+    } else if (arg === "--config") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        missingValueFlags.push("--config");
+      } else {
+        flags.configPath = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--config=")) {
+      const val = arg.slice("--config=".length);
+      if (!val) {
+        missingValueFlags.push("--config");
+      } else {
+        flags.configPath = val;
+      }
+    } else if (arg.startsWith("-")) {
+      unknownFlags.push(arg);
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const firstPositional = positionals[0];
+  if (firstPositional === "help") {
+    flags.help = true;
+  }
+
+  const command = firstPositional && firstPositional !== "help" ? firstPositional : "serve";
+  return { command, flags, positionals, unknownFlags, missingValueFlags };
+}
+
+function formatStatusText(summary) {
+  const lines = [
+    `fusion-bridge v${summary.version} | preset=${summary.active_preset} | privacy=${summary.privacy_mode} | tools=${summary.registered_tools.join(",")}`,
+    `Cloud spend: opt_in=${summary.cloud_spend_opt_in} | max_cost_usd=$${summary.max_cost_usd} | adapters=${summary.allow_adapters}`,
+  ];
+  if (summary.hardware) {
+    const hw = summary.hardware;
+    const accel =
+      hw.accelerator && hw.accelerator !== "cpu-only"
+        ? `${hw.accelerator} (${hw.free_vram_mib}/${hw.total_vram_mib} MiB VRAM free)`
+        : `cpu-only (${hw.free_ram_mib}/${hw.total_ram_mib} MiB RAM free)`;
+    lines.push(`Hardware: ${hw.platform}/${hw.arch} | ${hw.cpu_cores} cores | ${accel}`);
+  }
+  if (summary.update_check?.notice) {
+    lines.push(`Notice: ${summary.update_check.notice}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Executes the Fusion Bridge CLI dispatcher.
+ * @param {string[]} [argv]
+ * @param {{
+ *   stdin?: NodeJS.ReadableStream,
+ *   stdout?: NodeJS.WritableStream,
+ *   stderr?: NodeJS.WritableStream,
+ *   env?: Record<string, string | undefined>,
+ *   deps?: object
+ * }} [io]
+ * @returns {Promise<number>} Exit code
+ */
+export async function runCli(argv = process.argv.slice(2), io = {}) {
+  const stdin = io.stdin ?? process.stdin;
+  const stdout = io.stdout ?? process.stdout;
+  const stderr = io.stderr ?? process.stderr;
+  const env = io.env ?? process.env;
+  const deps = io.deps ?? {};
+
+  const { command, flags, unknownFlags, missingValueFlags } = parseCliArgs(argv);
+
+  if (flags.help) {
+    stdout.write(formatHelpText());
+    return 0;
+  }
+
+  if (flags.version) {
+    stdout.write(`fusion-bridge ${CLI_VERSION}\n`);
+    return 0;
+  }
+
+  if (missingValueFlags.length > 0) {
+    stderr.write(
+      `Missing value for option(s): ${missingValueFlags.join(", ")}. Run "fusion-bridge --help" for usage.\n`
+    );
+    return 1;
+  }
+
+  if (unknownFlags.length > 0) {
+    stderr.write(
+      `Unknown option(s): ${unknownFlags.join(", ")}. Run "fusion-bridge --help" for usage.\n`
+    );
+    return 1;
+  }
+
+  if (!SUPPORTED_COMMANDS.has(command)) {
+    stderr.write(`Unknown command: "${command}". Run "fusion-bridge --help" for usage.\n`);
+    return 1;
+  }
+
+  const configPath = flags.configPath ? path.resolve(flags.configPath) : undefined;
+
+  if (command === "doctor") {
+    const result = await runDoctor({
+      offline: flags.offline,
+      json: flags.json,
+      configPath,
+      version: CLI_VERSION,
+      env,
+      stdout,
+      stderr,
+      deps,
+    });
+    return result.exitCode;
+  }
+
+  if (command === "init") {
+    const result = await runInit({
+      nonInteractive: flags.nonInteractive,
+      preset: flags.preset ?? undefined,
+      configPath,
+      overwrite: flags.overwrite,
+      offline: flags.offline,
+      json: flags.json,
+      env,
+      stdin,
+      stdout,
+      stderr,
+      deps,
+    });
+    return result.exitCode;
+  }
+
+  if (command === "status") {
+    const activeConfig = loadConfig({ env, ...(configPath ? { configPath } : {}) });
+    const tools = getRegisteredTools(activeConfig).map((t) => t.name);
+    const offline = flags.offline || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
+
+    const statusDeps = {
+      ...deps,
+      ...(offline
+        ? {
+            probeLocalEndpoints: async () => [],
+            checkForUpdates: async () =>
+              checkForUpdates({
+                config: activeConfig,
+                currentVersion: CLI_VERSION,
+                env,
+                offline: true,
+              }),
+          }
+        : {
+            checkForUpdates:
+              deps.checkForUpdates ??
+              (async () =>
+                checkForUpdates({
+                  config: activeConfig,
+                  currentVersion: CLI_VERSION,
+                  env,
+                  offline: false,
+                })),
+          }),
+    };
+
+    const statusPayload = await runStatusTool(
+      { refresh: flags.refresh, include_hints: true },
+      { config: activeConfig, env, deps: statusDeps }
+    );
+
+    const summary = {
+      version: CLI_VERSION,
+      schema_version: activeConfig.schema_version,
+      active_preset: activeConfig.active_preset,
+      privacy_mode: activeConfig.privacy_mode,
+      cloud_spend_opt_in: activeConfig.cloud_spend_opt_in,
+      max_cost_usd: activeConfig.max_cost_usd,
+      allow_adapters: activeConfig.allow_adapters,
+      registered_tools: tools,
+      hardware: statusPayload.hardware,
+      local_endpoints: statusPayload.local_endpoints,
+      cloud_keys_present: statusPayload.cloud_keys_present,
+      adapters: statusPayload.adapters,
+      ...(statusPayload.update_check ? { update_check: statusPayload.update_check } : {}),
+    };
+
+    if (flags.json) {
+      stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    } else {
+      stdout.write(formatStatusText(summary));
+    }
+    return 0;
+  }
+
+  // Default: serve — clean stdio JSON-RPC MCP server (zero non-JSON-RPC output to stdout)
+  loadConfig({ env, ...(configPath ? { configPath } : {}) });
+  const handle = startMcpServer({
+    env,
+    ...(configPath ? { configPath } : {}),
+    input: stdin,
+    output: stdout,
+    deps,
+    registerSignals: io.registerSignals ?? true,
+  });
+
+  await new Promise((resolve) => {
+    handle.rl.once("close", resolve);
+  });
+  return 0;
+}
+
+function safeRealpath(targetPath) {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+}
+
+const isMainModule =
+  Boolean(process.argv[1]) &&
+  safeRealpath(process.argv[1]) === safeRealpath(fileURLToPath(import.meta.url));
+
+if (isMainModule) {
+  runCli(process.argv.slice(2))
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((err) => {
+      process.stderr.write(`fusion-bridge error: ${err?.message || String(err)}\n`);
+      process.exitCode = 1;
+    });
+}

@@ -1,0 +1,293 @@
+import net from "node:net";
+
+const BLOCKED_METADATA_HOSTNAMES = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+  "instance-data",
+  "instance-data.ec2.internal",
+]);
+
+function normalizeHostname(rawHostname) {
+  if (typeof rawHostname !== "string") {
+    return "";
+  }
+  let host = rawHostname.trim().toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
+  while (host.endsWith(".")) {
+    host = host.slice(0, -1);
+  }
+  const zoneIdx = host.indexOf("%");
+  if (zoneIdx !== -1) {
+    host = host.slice(0, zoneIdx);
+  }
+  return host;
+}
+
+function parseIpv4Octets(host) {
+  if (net.isIPv4(host)) {
+    const parts = host.split(".").map((part) => Number(part));
+    if (parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
+      return parts;
+    }
+  }
+  return null;
+}
+
+function parseIpv6Hextets(host) {
+  if (!net.isIPv6(host)) {
+    return null;
+  }
+
+  let working = host;
+  // Convert trailing dotted-quad IPv4 inside IPv6 (e.g. ::ffff:169.254.169.254) into two hex groups
+  const lastColon = working.lastIndexOf(":");
+  if (lastColon !== -1 && working.slice(lastColon + 1).includes(".")) {
+    const ipv4Part = working.slice(lastColon + 1);
+    const octets = parseIpv4Octets(ipv4Part);
+    if (!octets) {
+      return null;
+    }
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const doubleColonParts = working.split("::");
+  if (doubleColonParts.length > 2) {
+    return null;
+  }
+
+  const head = doubleColonParts[0] ? doubleColonParts[0].split(":") : [];
+  const tail =
+    doubleColonParts.length === 2 && doubleColonParts[1] ? doubleColonParts[1].split(":") : [];
+  const missing = 8 - (head.length + tail.length);
+  if ((doubleColonParts.length === 1 && missing !== 0) || missing < 0) {
+    return null;
+  }
+
+  const full = [...head, ...Array(missing).fill("0"), ...tail];
+  if (full.length !== 8) {
+    return null;
+  }
+
+  const hextets = full.map((h) => Number.parseInt(h, 16));
+  if (hextets.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) {
+    return null;
+  }
+  return hextets;
+}
+
+function isMetadataOrPrivateIpv4Octets([a, b, c]) {
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a === 10) return true; // 10.0.0.0/8 RFC 1918
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT + 100.100.100.200 metadata
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local + 169.254.169.254 IMDS
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC 1918
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC 1918
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF reserved
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 benchmark
+  if (a >= 224) return true; // Multicast & reserved
+  return false;
+}
+
+function isLoopbackHost(rawHostname) {
+  const host = normalizeHostname(rawHostname);
+  if (!host) {
+    return false;
+  }
+  if (host === "localhost") {
+    return true;
+  }
+  const v4 = parseIpv4Octets(host);
+  if (v4) {
+    return v4[0] === 127;
+  }
+  const v6 = parseIpv6Hextets(host);
+  if (v6) {
+    return (
+      v6[0] === 0 &&
+      v6[1] === 0 &&
+      v6[2] === 0 &&
+      v6[3] === 0 &&
+      v6[4] === 0 &&
+      v6[5] === 0 &&
+      v6[6] === 0 &&
+      v6[7] === 1
+    );
+  }
+  return false;
+}
+
+/**
+ * Checks whether a URL targets a local loopback interface (localhost, 127.0.0.0/8, [::1]).
+ * @param {string | URL} rawUrl
+ * @returns {boolean}
+ */
+export function isLoopbackUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = rawUrl instanceof URL ? rawUrl : new URL(String(rawUrl).trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return false;
+  }
+  return isLoopbackHost(parsed.hostname);
+}
+
+/**
+ * Checks whether a hostname is a cloud metadata endpoint or private/link-local/reserved IP.
+ * Covers 169.254.169.254, 100.100.100.200, fd00:ec2::254, metadata.google.internal, RFC1918, ULA, and link-local ranges.
+ * @param {string} hostname
+ * @returns {boolean}
+ */
+export function isMetadataOrPrivateIp(hostname) {
+  if (typeof hostname !== "string" || hostname.trim().length === 0) {
+    return false;
+  }
+
+  let candidate = hostname.trim();
+  if (candidate.includes("://")) {
+    try {
+      candidate = new URL(candidate).hostname;
+    } catch {
+      // keep raw candidate
+    }
+  }
+
+  const host = normalizeHostname(candidate);
+  if (!host) {
+    return false;
+  }
+
+  if (BLOCKED_METADATA_HOSTNAMES.has(host) || host.endsWith(".google.internal")) {
+    return true;
+  }
+
+  // Try canonicalizing non-standard numeric/hex IPv4 strings via URL parser if not plain hostname
+  let v4 = parseIpv4Octets(host);
+  if (!v4 && /^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}$/i.test(host)) {
+    try {
+      const canonicalHost = normalizeHostname(new URL(`http://${host}`).hostname);
+      v4 = parseIpv4Octets(canonicalHost);
+    } catch {
+      // ignore invalid numeric host
+    }
+  }
+  if (v4) {
+    return isMetadataOrPrivateIpv4Octets(v4);
+  }
+
+  const v6 = parseIpv6Hextets(host);
+  if (v6) {
+    const allZero = v6.every((h) => h === 0);
+    if (allZero) return true; // :: unspecified
+
+    // IPv4-mapped IPv6 (::ffff:a.b.c.d) or IPv4-compatible IPv6
+    const isIpv4Mapped =
+      v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0xffff;
+    if (isIpv4Mapped) {
+      const mappedOctets = [(v6[6] >> 8) & 0xff, v6[6] & 0xff, (v6[7] >> 8) & 0xff, v6[7] & 0xff];
+      // Block mapped loopback smuggling as well as private/metadata IPv4
+      return mappedOctets[0] === 127 || isMetadataOrPrivateIpv4Octets(mappedOctets);
+    }
+
+    if ((v6[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 Unique Local (includes fd00:ec2::254)
+    if ((v6[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
+    if ((v6[0] & 0xff00) === 0xff00) return true; // ff00::/8 Multicast
+  }
+
+  return false;
+}
+
+/**
+ * Validates both local and remote base URLs against SSRF, scheme, credential, and metadata rules.
+ * Requires https: for non-loopback URLs unless options.allowHttp === true.
+ * @param {string | URL} rawUrl
+ * @param {{ allowLoopback?: boolean, allowHttp?: boolean, allowPrivateNetwork?: boolean, throwOnError?: boolean }} options
+ * @returns {{ ok: boolean, url?: URL, reason?: string }}
+ */
+export function validateBaseUrl(rawUrl, options = {}) {
+  const fail = (reason) => {
+    if (options.throwOnError) {
+      const err = new Error(reason);
+      err.code = "SSRF_BLOCKED";
+      throw err;
+    }
+    return { ok: false, reason };
+  };
+
+  if (typeof rawUrl !== "string" && !(rawUrl instanceof URL)) {
+    return fail("URL must be a non-empty string or URL instance.");
+  }
+  const rawStr = rawUrl instanceof URL ? rawUrl.toString() : rawUrl.trim();
+  if (rawStr.length === 0) {
+    return fail("URL cannot be empty.");
+  }
+
+  let parsed;
+  try {
+    parsed = rawUrl instanceof URL ? new URL(rawUrl.toString()) : new URL(rawStr);
+  } catch {
+    return fail(`Invalid URL: "${rawStr}".`);
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return fail(`Unsupported URL protocol "${parsed.protocol}"; only http: and https: are allowed.`);
+  }
+
+  if (parsed.username || parsed.password) {
+    return fail("Embedded credentials in URLs are forbidden.");
+  }
+
+  const loopback = isLoopbackHost(parsed.hostname);
+  if (loopback) {
+    if (options.allowLoopback === false) {
+      return fail(`Loopback target "${parsed.hostname}" is not allowed for remote endpoints.`);
+    }
+    return { ok: true, url: parsed };
+  }
+
+  if (!options.allowPrivateNetwork && isMetadataOrPrivateIp(parsed.hostname)) {
+    return fail(`Blocked metadata or private network address "${parsed.hostname}".`);
+  }
+
+  if (parsed.protocol !== "https:" && !options.allowHttp) {
+    return fail(
+      `Refusing non-HTTPS remote URL "${rawStr}". Remote endpoints must use https://.`
+    );
+  }
+
+  return { ok: true, url: parsed };
+}
+
+/**
+ * SSRF-hardened fetch wrapper enforcing validateBaseUrl and redirect: "error" on every request (G7).
+ * @param {string | URL} url
+ * @param {RequestInit} fetchOptions
+ * @param {{ allowLoopback?: boolean, allowHttp?: boolean, allowPrivateNetwork?: boolean, fetchImpl?: typeof fetch }} ssrfOptions
+ * @returns {Promise<Response>}
+ */
+export async function safeFetch(url, fetchOptions = {}, ssrfOptions = {}) {
+  const validation = validateBaseUrl(url, { ...ssrfOptions, throwOnError: false });
+  if (!validation.ok) {
+    const err = new Error(`SSRF guard blocked request: ${validation.reason}`);
+    err.code = "SSRF_BLOCKED";
+    throw err;
+  }
+
+  const fetchImpl = ssrfOptions.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("No fetch implementation available.");
+  }
+
+  const requestUrl = typeof url === "string" ? url.trim() : validation.url.toString();
+  return fetchImpl(requestUrl, {
+    ...fetchOptions,
+    redirect: "error",
+  });
+}

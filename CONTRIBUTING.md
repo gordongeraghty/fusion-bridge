@@ -1,0 +1,83 @@
+# Contributing to `fusion-bridge`
+
+Thank you for helping make `fusion-bridge` a fast, safe, zero-dependency, cross-platform MCP routing bridge.
+
+---
+
+## Core Design Principles
+
+Before opening a PR, keep these non-negotiable architectural rules in mind:
+
+1. **Zero Runtime Dependencies in Core (`src/`, `bin/`):** Pure Node.js 18+ ESM using built-in modules only. Never add npm runtime dependencies or vendor SDKs to core.
+2. **Cross-OS Portability (Windows, macOS, Linux):** Never hardcode platform-specific shells, home directories, or local model paths in core code, skills, agents, or examples.
+3. **Layer-1 Safety Is Deterministic:** Secret redaction, privacy airlocks, SSRF checks, budget caps, path-traversal guards, and prompt-injection fencing must always run in deterministic code—never delegate safety decisions to an LLM.
+4. **Public Repo Hygiene:** Never commit secrets, personal paths, private repository links, or external personal plugin dependencies.
+
+---
+
+## Local Development & Verification
+
+```bash
+# Run the full Node.js built-in test suite
+npm test
+
+# Run the offline self-test (no network calls)
+npm run doctor:offline
+
+# Run the full live doctor self-test
+npm run doctor
+```
+
+Make sure all JSON manifests (`package.json`, `plugin.json`, `.claude-plugin/plugin.json`, `mcp_config.json`) parse cleanly and all tests pass before submitting a PR.
+
+---
+
+## Adding a Community Compute Adapter (`probe` / `route` / `dispatch`)
+
+External compute backends (Modal, RunPod, Colab, Kaggle, Slurm, local media pipelines, etc.) plug into `fusion-bridge` without modifying core.
+
+### Supported Transports
+
+1. **CLI JSON Adapter (`stdin` -> `stdout`):** Any executable (Python, Bash, Go, Rust, Node, etc.). Start from [adapters/examples/cli_adapter_template.py](adapters/examples/cli_adapter_template.py).
+2. **HTTP JSON Adapter (`POST` to configured `url` with `operation` in JSON body; `/probe`, `/route`, `/dispatch` also supported):** Any local loopback or HTTPS service. Start from [adapters/examples/http_adapter_template.mjs](adapters/examples/http_adapter_template.mjs).
+
+### Required Adapter Contract
+
+Every adapter receives a JSON request envelope (`schema_version: 1`, `request_id`, `operation`, `confidentiality_tier`, `timeout_ms`, `payload`), returns a JSON response envelope (`schema_version: 1`, `ok`, `status`, `result`, `error`, `metadata`), and implements three `operation` values:
+
+- **`probe`**: Return readiness (`available: boolean`), supported `modalities` (e.g., `["compute"]`, `["audio"]`), `locality: "adapter"`, `cost_tier` (`"free" | "low" | "frontier"`), and optional hardware/queue capacity metadata.
+- **`route`**: Accept a job specification (`task`, `requirements`, `max_cost_usd`, `constraints`) and return a routing estimate (`eligible`, `estimated_cost_usd`, `estimated_latency_s`, `target`, `reason`) without executing the job.
+- **`dispatch`**: Execute or enqueue the job, strictly respecting `dry_run: true` and `max_cost_usd`. Return structured JSON containing `status` (`"completed" | "queued" | "rejected" | "error"`), `job_id`, `output`, `usage`, and `provenance`.
+
+Register adapters in `~/.config/fusion-bridge/config.json` with `active_preset` (such as `"research-multicloud"`), `url` + optional `headers` for HTTP adapters, and `capabilities: { modalities, cost_tier }` (see [adapters/examples/README.md](adapters/examples/README.md)).
+
+### Adapter Checklist
+
+- [ ] Read full contract details in [adapters/examples/README.md](adapters/examples/README.md).
+- [ ] Emit pure JSON on `stdout` (CLI) or `application/json` (HTTP); send diagnostics to `stderr`.
+- [ ] Never hardcode API keys or echo secrets in stdout, stderr, or HTTP responses.
+- [ ] Enforce `max_cost_usd` and support `dry_run: true` for safe `doctor` checks.
+- [ ] Bind example HTTP servers to `127.0.0.1` by default (never expose unauthenticated `0.0.0.0` listeners).
+- [ ] Document setup and smoke-test steps in a concise README alongside your adapter.
+
+---
+
+## Adding a Community Recipe or Skill
+
+Workflow recipes live under [recipes/](recipes/README.md) and reusable host skills live under `skills/<skill-name>/SKILL.md`.
+
+### Recipe / Skill Checklist
+
+- [ ] Works across macOS, Linux, and Windows (no OS-locked shell syntax or hardcoded local model paths).
+- [ ] Uses standard `fusion-bridge` MCP tools (`fusion_status`, `fusion_delegate`, `fusion_critique`, `fusion_fanout`, or `fusion_dispatch`) and built-in presets.
+- [ ] Reminds host agents to verify provenance (`verification_needed: true`) against workspace files and real test commands.
+- [ ] Has zero dependencies on private repositories or external local-only plugins.
+
+---
+
+## Pull Request Checklist
+
+1. Keep PRs focused on one clear change (bug fix, adapter example, recipe, or scoped feature).
+2. Include unit tests for any core `src/` or `bin/` change (`npm test`).
+3. Verify `npm run doctor:offline` passes cleanly.
+4. Describe what changed, what was tested, and what is explicitly out of scope in the PR description.

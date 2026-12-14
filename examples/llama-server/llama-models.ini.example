@@ -1,0 +1,25 @@
+; ~/.config/fusion-bridge/llama-models.ini
+; Dual-Model Local Router Preset for llama.cpp (`llama-server --port 8080 --models-preset`)
+; Fusion Bridge v2.0 example: fast MoE daily driver + deep dense coding/critique model.
+; Update each `model =` path to point to your local GGUF weights on macOS, Linux, or Windows
+; (or point directly to an existing Ollama GGUF blob under ~/.ollama/models/blobs/sha256-...).
+
+[*]
+flash-attn = on
+cache-type-k = q8_0
+cache-type-v = q8_0
+parallel = 1
+jinja = on
+
+[gemma4-26b]
+; Fast Interactive MoE Daily Driver (~25.2B total / 3.8B active)
+model = /path/to/models/google_gemma-4-26B-A4B-it-Q4_K_M.gguf
+ctx-size = 65536
+n-gpu-layers = 99
+cpu-moe = true
+
+[qwen3.8-27b]
+; Deep Dense Coding, Architecture & Adversarial Critic (~27.8B dense)
+model = /path/to/models/Qwen3.8-27B-UD-IQ4_XS.gguf
+ctx-size = 65536
+n-gpu-layers = auto

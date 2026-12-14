@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/bin/fusion-bridge.mjs"
+      ]
+    }
+  }
+}

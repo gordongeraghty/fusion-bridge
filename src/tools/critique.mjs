@@ -1,0 +1,646 @@
+import {
+  buildProvenanceEnvelope,
+  CRITIQUE_VERDICTS,
+  REFUTATION_LENSES,
+} from "../contracts/tool_schemas.mjs";
+import { routeAndExecute } from "../router/capability_router.mjs";
+
+const LENS_INSTRUCTIONS = {
+  correctness:
+    "Focus on logic bugs, broken invariants, edge-case crashes, race conditions, wrong types, and missing error handling.",
+  security:
+    "Focus on injection flaws, SSRF, path traversal, secret/credential leaks, auth/policy bypasses, unsafe shell/process spawning, and untrusted input handling.",
+  hallucination:
+    "Focus on fabricated APIs, nonexistent imports/flags/config keys, unverified claims, and assertions not backed by the provided artifact or context.",
+  scope_drift:
+    "Focus on unintended modifications, out-of-scope refactors, missing required deliverables, and deviations from stated constraints or contracts.",
+};
+
+const VALID_SEVERITIES = new Set(["P0", "P1", "P2"]);
+
+function buildCritiqueSystemPrompt(lenses) {
+  const activeLenses =
+    Array.isArray(lenses) && lenses.length > 0 ? lenses : ["correctness", "security"];
+
+  const lensLines = activeLenses.map((l) => `- ${l}: ${LENS_INSTRUCTIONS[l] || l}`).join("\n");
+
+  return [
+    "You are an adversarial staff-level refutation critic inside a multi-model verification harness.",
+    "Try to refute the supplied artifact using ONLY the active lenses below and concrete evidence from the supplied text.",
+    "Active Refutation Lenses:",
+    lensLines,
+    "",
+    "Respond with STRICT JSON ONLY (no markdown prose outside JSON) matching this exact schema:",
+    "{",
+    '  "verdict": "VERIFIED" | "VERIFIED_WITH_CAVEATS" | "REFUTED",',
+    '  "summary": "One concise sentence summarizing the outcome.",',
+    '  "findings": [',
+    "    {",
+    '      "severity": "P0" | "P1" | "P2",',
+    `      "lens": "${activeLenses.join('" | "')}",`,
+    '      "location": "file:line or symbol name",',
+    '      "claim": "Specific defect or refutation claim",',
+    '      "evidence": "Direct citation or quote from the artifact",',
+    '      "patch_guidance": "Minimal concrete fix"',
+    "    }",
+    "  ]",
+    "}",
+    "Rules:",
+    "- Default to VERIFIED when no concrete defect is proven. Report a finding ONLY when you can cite a concrete symbol, file:line, or verbatim code span from the artifact that causes a real bug, security flaw, hallucination, or scope violation; never invent hypothetical caller bugs or missing external context.",
+    "- Use REFUTED if any P0 critical defect, security vulnerability, or factual refutation is found.",
+    "- Use VERIFIED_WITH_CAVEATS if only P1/P2 issues or unverified assumptions remain.",
+    "- Use VERIFIED only when no defects are found under the active lenses.",
+  ].join("\n");
+}
+
+function extractJsonCandidate(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) return null;
+
+  // Prefer fenced ```json ... ``` block if present
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch && fenceMatch[1]) {
+    return fenceMatch[1].trim();
+  }
+
+  // Otherwise locate outermost JSON object braces
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return trimmed.slice(firstBrace, lastBrace + 1);
+  }
+  return trimmed;
+}
+
+/**
+ * Parses and validates structured JSON critique output (G2).
+ */
+export function parseCritiqueVerdict(rawText, activeLenses = ["correctness"]) {
+  const candidate = extractJsonCandidate(rawText);
+  if (!candidate) {
+    return { valid: false, reason: "Empty critique response.", parsed: null };
+  }
+
+  let obj;
+  try {
+    obj = JSON.parse(candidate);
+  } catch (err) {
+    return { valid: false, reason: `Invalid JSON: ${err.message}`, parsed: null };
+  }
+
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+    return { valid: false, reason: "Critique JSON root must be an object.", parsed: null };
+  }
+
+  const verdict = typeof obj.verdict === "string" ? obj.verdict.trim().toUpperCase() : "";
+  if (!CRITIQUE_VERDICTS.includes(verdict)) {
+    return {
+      valid: false,
+      reason: `Invalid verdict "${obj.verdict}". Expected one of: ${CRITIQUE_VERDICTS.join(", ")}.`,
+      parsed: null,
+    };
+  }
+
+  if (!Array.isArray(obj.findings)) {
+    return { valid: false, reason: 'Critique JSON "findings" must be an array.', parsed: null };
+  }
+
+  const defaultLens = activeLenses[0] || "correctness";
+  const normalizedFindings = [];
+  for (const item of obj.findings) {
+    if (!item || typeof item !== "object") continue;
+    const sev = typeof item.severity === "string" ? item.severity.trim().toUpperCase() : "P2";
+    const lens =
+      typeof item.lens === "string" && REFUTATION_LENSES.includes(item.lens.trim())
+        ? item.lens.trim()
+        : defaultLens;
+    normalizedFindings.push({
+      severity: VALID_SEVERITIES.has(sev) ? sev : "P2",
+      lens,
+      location: String(item.location ?? "unspecified").trim() || "unspecified",
+      claim: String(item.claim ?? item.description ?? "").trim(),
+      evidence: String(item.evidence ?? "").trim(),
+      patch_guidance: String(item.patch_guidance ?? item.fix ?? "").trim(),
+    });
+  }
+
+  // Enforce conservative verdict invariant: any P0 finding cannot be VERIFIED
+  let effectiveVerdict = verdict;
+  if (normalizedFindings.some((f) => f.severity === "P0")) {
+    effectiveVerdict = "REFUTED";
+  } else if (effectiveVerdict === "VERIFIED" && normalizedFindings.length > 0) {
+    effectiveVerdict = "VERIFIED_WITH_CAVEATS";
+  }
+
+  return {
+    valid: true,
+    reason: null,
+    parsed: {
+      verdict: effectiveVerdict,
+      summary: typeof obj.summary === "string" ? obj.summary.trim() : "",
+      findings: normalizedFindings,
+    },
+  };
+}
+
+const PLACEHOLDER_LOCATIONS = new Set([
+  "unspecified",
+  "unknown",
+  "none",
+  "n/a",
+  "global",
+  "general",
+  "critic-output",
+]);
+
+const ANCHOR_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "when",
+  "where",
+  "which",
+  "while",
+  "into",
+  "missing",
+  "unspecified",
+  "unknown",
+  "none",
+  "line",
+  "lines",
+  "file",
+  "files",
+  "code",
+  "artifact",
+  "diff",
+  "context",
+  "caller",
+  "callers",
+  "input",
+  "inputs",
+  "output",
+  "value",
+  "values",
+  "type",
+  "types",
+  "check",
+  "checks",
+  "error",
+  "errors",
+  "issue",
+  "bug",
+  "flaw",
+  "function",
+  "const",
+  "let",
+  "var",
+  "return",
+  "returns",
+  "async",
+  "await",
+  "export",
+  "import",
+  "default",
+  "class",
+  "new",
+  "throw",
+  "throws",
+  "try",
+  "catch",
+  "finally",
+  "true",
+  "false",
+  "null",
+  "undefined",
+  "typeof",
+  "instanceof",
+  "void",
+  "string",
+  "number",
+  "boolean",
+  "object",
+  "array",
+]);
+
+const IDENTIFIER_RE = /[A-Za-z_$][A-Za-z0-9_$]{2,}/g;
+const QUOTED_SPAN_RE = /`([^`]+)`|"([^"]+)"|'([^']+)'/g;
+
+function hasEvidenceAnchor(evidence, content, contentTokens) {
+  const trimmed = String(evidence || "").trim();
+  if (!trimmed) return false;
+
+  // (a1) Direct substring match for trimmed evidence (length >= 4)
+  if (trimmed.length >= 4 && content.includes(trimmed)) {
+    return true;
+  }
+
+  // (a2) Backtick or quote-delimited span (length >= 3) inside evidence appears in content
+  QUOTED_SPAN_RE.lastIndex = 0;
+  let qMatch;
+  while ((qMatch = QUOTED_SPAN_RE.exec(trimmed)) !== null) {
+    const span = String(qMatch[1] ?? qMatch[2] ?? qMatch[3] ?? "").trim();
+    if (span.length >= 3 && content.includes(span)) {
+      return true;
+    }
+  }
+
+  // (a3) Trimmed code clause/line (length >= 6) from evidence appears in content
+  const clauses = trimmed.split(/[\r\n;]+/);
+  for (const rawClause of clauses) {
+    const clause = rawClause.trim();
+    if (clause.length >= 6 && content.includes(clause)) {
+      return true;
+    }
+    const strippedDiff = clause.replace(/^[+-]\s*/, "").trim();
+    if (strippedDiff.length >= 6 && strippedDiff !== clause && content.includes(strippedDiff)) {
+      return true;
+    }
+  }
+
+  // (c) Identifier tokens (length >= 3, excluding generic prose & JS boilerplate stopwords)
+  const tokens = trimmed.match(IDENTIFIER_RE) || [];
+  for (const token of tokens) {
+    if (token.length < 3) continue;
+    if (ANCHOR_STOPWORDS.has(token.toLowerCase())) continue;
+    if (contentTokens.has(token)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function hasLocationAnchor(location, content, contentTokens) {
+  const raw = String(location || "").trim();
+  if (!raw || PLACEHOLDER_LOCATIONS.has(raw.toLowerCase())) {
+    return false;
+  }
+
+  // Strip trailing :line(:col)(-line(:col)) or #L...
+  const stripped = raw
+    .replace(/(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?|#L\d+(?:-L?\d+)?)$/i, "")
+    .trim();
+  if (!stripped || PLACEHOLDER_LOCATIONS.has(stripped.toLowerCase())) {
+    return false;
+  }
+
+  // Check relative file path or basename with extension (length >= 4)
+  const hasPathSep = /[\\/]/.test(stripped);
+  const baseSegment = stripped.split(/[\\/]/).pop() || "";
+  const hasFileExt = /\.[A-Za-z0-9]{1,10}$/.test(baseSegment);
+
+  if (hasPathSep || hasFileExt) {
+    if (stripped.length >= 4 && content.includes(stripped)) {
+      return true;
+    }
+    if (hasFileExt && baseSegment.length >= 4 && content.includes(baseSegment)) {
+      return true;
+    }
+    // Check if there is an explicit symbol suffix after file:symbol or file#symbol
+    const suffixMatch = stripped.match(/\.[A-Za-z0-9]{1,10}[:#](.+)$/);
+    if (suffixMatch && suffixMatch[1]) {
+      const symTokens = suffixMatch[1].match(IDENTIFIER_RE) || [];
+      for (const tok of symTokens) {
+        if (tok.length >= 3 && !ANCHOR_STOPWORDS.has(tok.toLowerCase()) && contentTokens.has(tok)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // Non-file location: check symbol identifier (length >= 3, not in stopwords)
+  const symTokens = stripped.match(IDENTIFIER_RE) || [];
+  for (const tok of symTokens) {
+    if (tok.length < 3) continue;
+    if (ANCHOR_STOPWORDS.has(tok.toLowerCase())) continue;
+    if (PLACEHOLDER_LOCATIONS.has(tok.toLowerCase())) continue;
+    if (contentTokens.has(tok)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Deterministic diff/artifact anchor verifier for critique findings.
+ * Annotates each finding with `anchored: boolean`.
+ */
+export function verifyFindingAnchors(findings = [], content = "") {
+  if (!Array.isArray(findings)) {
+    return [];
+  }
+
+  if (typeof content !== "string" || content.trim().length === 0) {
+    return findings.map((f) => ({
+      ...f,
+      anchored: typeof f?.anchored === "boolean" ? f.anchored : true,
+    }));
+  }
+
+  const contentTokens = new Set(content.match(IDENTIFIER_RE) || []);
+  return findings.map((f) => {
+    const anchored =
+      hasEvidenceAnchor(f?.evidence, content, contentTokens) ||
+      hasLocationAnchor(f?.location, content, contentTokens);
+    return {
+      ...f,
+      anchored,
+    };
+  });
+}
+
+function applyAnchorGatingToParsed(parsed, content = "") {
+  const hasContent = typeof content === "string" && content.trim().length > 0;
+  const rawFindings = Array.isArray(parsed?.findings) ? parsed.findings : [];
+  const anchoredFindings = hasContent
+    ? verifyFindingAnchors(rawFindings, content)
+    : rawFindings.map((f) => ({
+        ...f,
+        anchored: typeof f?.anchored === "boolean" ? f.anchored : true,
+      }));
+
+  const gatedFindings = anchoredFindings.map((f) => {
+    if (f.severity === "P0" && f.anchored === false) {
+      return {
+        ...f,
+        severity: "P1",
+        anchored: false,
+      };
+    }
+    return f;
+  });
+
+  let effectiveVerdict = parsed?.verdict || "VERIFIED_WITH_CAVEATS";
+  if (
+    effectiveVerdict === "REFUTED" &&
+    gatedFindings.length > 0 &&
+    !gatedFindings.some((f) => f.severity === "P0")
+  ) {
+    effectiveVerdict = "VERIFIED_WITH_CAVEATS";
+  }
+
+  return {
+    ...parsed,
+    verdict: effectiveVerdict,
+    findings: gatedFindings,
+  };
+}
+
+/**
+ * Deterministic conservative arbitration across one or more structured critic verdicts (G2).
+ */
+export function arbitrateCritiques(critics = [], options = {}) {
+  const content = typeof options?.content === "string" ? options.content : "";
+  const succeeded = critics.filter((c) => c && c.ok && c.parsed);
+  if (succeeded.length === 0) {
+    return {
+      verdict: "VERIFIED_WITH_CAVEATS",
+      agreement: "none",
+      summary: "No critic produced a valid structured verdict; manual verification required.",
+      findings: [],
+    };
+  }
+
+  const gatedCritics = succeeded.map((critic) => ({
+    ...critic,
+    parsed: applyAnchorGatingToParsed(critic.parsed, content),
+  }));
+
+  const allFindings = [];
+  const seenKeys = new Set();
+  for (const critic of gatedCritics) {
+    for (const f of critic.parsed.findings || []) {
+      const dedupeKey = `${f.severity}|${f.lens}|${String(f.location || "").toLowerCase()}|${String(f.claim || "").toLowerCase().slice(0, 80)}`;
+      if (!seenKeys.has(dedupeKey)) {
+        seenKeys.add(dedupeKey);
+        allFindings.push({
+          ...f,
+          reported_by: critic.backend_used || critic.model_used || "critic",
+        });
+      }
+    }
+  }
+
+  // Sort findings by severity P0 -> P1 -> P2
+  const sevOrder = { P0: 0, P1: 1, P2: 2 };
+  allFindings.sort((a, b) => (sevOrder[a.severity] ?? 3) - (sevOrder[b.severity] ?? 3));
+
+  const verdicts = gatedCritics.map((c) => c.parsed.verdict);
+  const uniqueVerdicts = new Set(verdicts);
+  const agreement =
+    gatedCritics.length === 1
+      ? "single"
+      : uniqueVerdicts.size === 1
+        ? "unanimous"
+        : "split";
+
+  let overallVerdict = "VERIFIED";
+  if (verdicts.includes("REFUTED") || allFindings.some((f) => f.severity === "P0")) {
+    overallVerdict = "REFUTED";
+  } else if (
+    verdicts.includes("VERIFIED_WITH_CAVEATS") ||
+    allFindings.length > 0 ||
+    agreement === "split"
+  ) {
+    overallVerdict = "VERIFIED_WITH_CAVEATS";
+  }
+
+  const summaryParts = gatedCritics
+    .map((c) => c.parsed.summary)
+    .filter(Boolean);
+
+  return {
+    verdict: overallVerdict,
+    agreement,
+    summary:
+      summaryParts[0] ||
+      `Arbitrated verdict ${overallVerdict} across ${gatedCritics.length} critic(s) with ${allFindings.length} finding(s).`,
+    findings: allFindings,
+  };
+}
+
+async function runSinglePoolCritique({
+  content,
+  context,
+  lenses,
+  targetLocality,
+  tier,
+  confidentiality,
+  escalate,
+  runtime,
+}) {
+  const systemPrompt = buildCritiqueSystemPrompt(lenses);
+  const task = `Critique the artifact under lenses [${lenses.join(", ")}] and return strict JSON.`;
+
+  const routed = await routeAndExecute(
+    {
+      toolName: "fusion_critique",
+      systemPrompt,
+      task,
+      content,
+      context,
+      modality: "text",
+      tier,
+      confidentiality,
+      escalate: Boolean(escalate),
+      targetLocality,
+      responseFormat: "json",
+      signal: runtime.signal,
+      onProgress: runtime.onProgress,
+      shouldEscalate: (res) => {
+        const parsed = parseCritiqueVerdict(res.text, lenses);
+        if (!parsed.valid) {
+          return { escalate: true, reason: `Malformed structured critique JSON: ${parsed.reason}` };
+        }
+        return { escalate: false };
+      },
+    },
+    runtime
+  );
+
+  const parsedCheck = parseCritiqueVerdict(routed.text, lenses);
+  if (parsedCheck.valid) {
+    const gatedParsed = applyAnchorGatingToParsed(parsedCheck.parsed, content);
+    return {
+      ok: true,
+      parse_fallback: false,
+      parsed: gatedParsed,
+      routed,
+      backend_used: routed.backend_used,
+      model_used: routed.model_used,
+      locality: routed.locality,
+      tier: routed.tier,
+    };
+  }
+
+  // Safe degradation: never silently treat unparseable output as VERIFIED
+  return {
+    ok: true,
+    parse_fallback: true,
+    parsed: {
+      verdict: "VERIFIED_WITH_CAVEATS",
+      summary: `Critic returned non-conforming JSON (${parsedCheck.reason}); raw output preserved as caveat.`,
+      findings: [
+        {
+          severity: "P2",
+          lens: lenses[0] || "correctness",
+          location: "critic-output",
+          claim: "Structured critique JSON parse failure; manual review required.",
+          evidence: String(routed.text || "").slice(0, 400),
+          patch_guidance: "Re-run with a deeper tier or escalate=true.",
+        },
+      ],
+    },
+    routed,
+    backend_used: routed.backend_used,
+    model_used: routed.model_used,
+    locality: routed.locality,
+    tier: routed.tier,
+  };
+}
+
+export async function runCritiqueTool(args = {}, runtime = {}) {
+  const {
+    content,
+    context = "",
+    lenses: rawLenses,
+    target = "auto",
+    tier = "deep",
+    confidentiality = "internal",
+    escalate = false,
+  } = args;
+
+  const lenses =
+    Array.isArray(rawLenses) && rawLenses.length > 0 ? rawLenses : ["correctness", "security"];
+
+  const startedAt = Date.now();
+  const pools = target === "both" ? ["local", "cloud"] : [target];
+
+  const poolResults = await Promise.all(
+    pools.map((poolLocality) =>
+      runSinglePoolCritique({
+        content,
+        context,
+        lenses,
+        targetLocality: poolLocality,
+        tier,
+        confidentiality,
+        escalate,
+        runtime,
+      }).catch((err) => ({
+        ok: false,
+        pool: poolLocality,
+        error: err instanceof Error ? err.message : String(err),
+        code: err?.code || "CRITIQUE_POOL_FAILED",
+      }))
+    )
+  );
+
+  const succeeded = poolResults.filter((r) => r.ok);
+  if (succeeded.length === 0) {
+    const errors = poolResults.map((r) => r.error).join("; ");
+    const err = new Error(`Critique failed across all requested pool(s): ${errors}`);
+    err.code = poolResults[0]?.code || "CRITIQUE_FAILED";
+    throw err;
+  }
+
+  const arbitrated = arbitrateCritiques(succeeded, { content });
+  const primary = succeeded[0].routed;
+  const totalCost = succeeded.reduce((acc, s) => acc + (s.routed?.estimated_cost_usd ?? 0), 0);
+  const totalRedactions = Math.max(
+    ...succeeded.map((s) => s.routed?.redactions_applied ?? 0),
+    0
+  );
+  const anySecret = succeeded.some((s) => Boolean(s.routed?.secret_detected));
+  const anyEscalated = succeeded.some((s) => Boolean(s.routed?.escalated));
+  const combinedChain = succeeded.flatMap((s) => s.routed?.escalation_chain || []);
+
+  const provenance = buildProvenanceEnvelope({
+    backend_used: succeeded.map((s) => s.backend_used).join("+"),
+    model_used: succeeded.map((s) => s.model_used).join("+"),
+    locality: succeeded.length > 1 ? "hybrid" : primary.locality,
+    tier: primary.tier,
+    escalated: anyEscalated,
+    escalation_chain: combinedChain,
+    redactions_applied: totalRedactions,
+    secret_detected: anySecret,
+    estimated_cost_usd: Number(totalCost.toFixed(6)),
+    latency_ms: Date.now() - startedAt,
+  });
+
+  return {
+    ok: true,
+    verdict: arbitrated.verdict,
+    agreement: arbitrated.agreement,
+    summary: arbitrated.summary,
+    lenses,
+    findings: arbitrated.findings,
+    per_critic: poolResults.map((r) =>
+      r.ok
+        ? {
+            ok: true,
+            backend_used: r.backend_used,
+            model_used: r.model_used,
+            locality: r.locality,
+            tier: r.tier,
+            verdict: r.parsed.verdict,
+            summary: r.parsed.summary,
+            findings_count: r.parsed.findings.length,
+            parse_fallback: r.parse_fallback,
+          }
+        : {
+            ok: false,
+            pool: r.pool,
+            error: r.error,
+            code: r.code,
+          }
+    ),
+    provenance,
+  };
+}

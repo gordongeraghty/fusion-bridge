@@ -1,0 +1,133 @@
+import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
+import { routeAndExecute } from "../router/capability_router.mjs";
+
+const UNCERTAIN_REFUSAL_MARKER = "[UNCERTAIN_REFUSAL]";
+
+function buildDelegateSystemPrompt({ accept, constraints, refuseIfUncertain }) {
+  const lines = [
+    "You are a bounded subtask worker inside a multi-model engineering bridge.",
+    "Execute the requested task accurately, concisely, and strictly within the provided inputs.",
+    "Do not invent files, symbols, APIs, or facts that are not supported by the provided content.",
+  ];
+
+  if (accept) {
+    lines.push(`\nAcceptance Criteria (must be satisfied):\n${accept}`);
+  }
+
+  if (Array.isArray(constraints) && constraints.length > 0) {
+    lines.push("\nHard Constraints:");
+    constraints.forEach((c, idx) => {
+      lines.push(`${idx + 1}. ${c}`);
+    });
+  }
+
+  if (refuseIfUncertain) {
+    lines.push(
+      `\nUncertainty Policy: If required evidence is missing, ambiguous, or you cannot verify the answer with high confidence, DO NOT guess. Start your response with ${UNCERTAIN_REFUSAL_MARKER} followed by a concise list of what is missing or uncertain.`
+    );
+  }
+
+  return lines.join("\n");
+}
+
+function detectRefusal(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) {
+    return { refused: true, reason: "Model returned an empty response." };
+  }
+  if (trimmed.includes(UNCERTAIN_REFUSAL_MARKER)) {
+    const after = trimmed.split(UNCERTAIN_REFUSAL_MARKER).slice(1).join(" ").trim();
+    return {
+      refused: true,
+      reason: after || "Model declined due to insufficient evidence or uncertainty.",
+    };
+  }
+  return { refused: false, reason: null };
+}
+
+export async function runDelegateTool(args = {}, runtime = {}) {
+  const {
+    task,
+    content = "",
+    context = "",
+    images = [],
+    modality,
+    tier = "auto",
+    confidentiality = "internal",
+    accept = "",
+    constraints = [],
+    refuse_if_uncertain = false,
+    escalate = false,
+    max_escalations,
+    max_cost_usd,
+    backend_id = null,
+    model = null,
+  } = args;
+
+  const systemPrompt = buildDelegateSystemPrompt({
+    accept,
+    constraints,
+    refuseIfUncertain: Boolean(refuse_if_uncertain),
+  });
+
+  const routed = await routeAndExecute(
+    {
+      toolName: "fusion_delegate",
+      systemPrompt,
+      task,
+      content,
+      context,
+      images,
+      modality: modality || (Array.isArray(images) && images.length > 0 ? "image" : "text"),
+      tier,
+      confidentiality,
+      escalate: Boolean(escalate),
+      maxEscalations: max_escalations,
+      maxCostUsd: max_cost_usd,
+      backendId: backend_id,
+      modelOverride: model,
+      signal: runtime.signal,
+      onProgress: runtime.onProgress,
+      shouldEscalate: (res) => {
+        const refusal = detectRefusal(res.text);
+        if (refusal.refused) {
+          return { escalate: true, reason: refusal.reason };
+        }
+        return { escalate: false };
+      },
+    },
+    runtime
+  );
+
+  const finalRefusal = detectRefusal(routed.text);
+
+  const provenance = buildProvenanceEnvelope({
+    backend_used: routed.backend_used,
+    model_used: routed.model_used,
+    locality: routed.locality,
+    tier: routed.tier,
+    escalated: routed.escalated,
+    escalation_chain: routed.escalation_chain,
+    redactions_applied: routed.redactions_applied,
+    secret_detected: routed.secret_detected,
+    estimated_cost_usd: routed.estimated_cost_usd,
+    latency_ms: routed.latency_ms,
+  });
+
+  return {
+    ok: true,
+    output: routed.text,
+    refused: finalRefusal.refused,
+    refusal_reason: finalRefusal.reason,
+    contract: {
+      accept: accept || null,
+      constraints: Array.isArray(constraints) ? constraints : [],
+      refuse_if_uncertain: Boolean(refuse_if_uncertain),
+    },
+    context_floor_bumped: routed.context_floor_bumped,
+    context_floor_reason: routed.context_floor_reason,
+    packed: routed.packed,
+    dropped_files: routed.dropped_files,
+    provenance,
+  };
+}

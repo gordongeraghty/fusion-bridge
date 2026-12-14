@@ -1,0 +1,964 @@
+import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
+import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
+import { callLlm, estimateRequestCostUsd } from "../providers/llm_client.mjs";
+import { defaultLocalManager, isLlamaServerBackend, isOllamaBackend } from "../providers/local_manager.mjs";
+import { evaluateAirlock } from "../safety/airlock.mjs";
+import { wrapUntrustedContent } from "../safety/fence.mjs";
+import { redactSensitiveContent } from "../safety/redact.mjs";
+import { isLoopbackUrl } from "../safety/ssrf.mjs";
+import { estimatePayloadTokens, packRequestContext } from "./pack.mjs";
+
+const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
+const COST_ORDER = { free: 0, low: 1, frontier: 2 };
+const VISION_MODEL_RE = /gemma4|llava|vision|vl|pixtral|minicpm-v|gpt-4|gpt-5|o[134]|claude-3|claude-4|claude-sonnet|claude-opus|gemini/i;
+
+function normalizeDiscoveredEndpoints(raw) {
+  if (Array.isArray(raw)) return raw;
+  if (raw && typeof raw === "object" && Array.isArray(raw.endpoints)) return raw.endpoints;
+  return [];
+}
+
+function isCloudKeyPresent(providerName, apiKeyEnv, cloudEnvKeys, env) {
+  if (apiKeyEnv && typeof env?.[apiKeyEnv] === "string" && env[apiKeyEnv].trim().length > 0) {
+    return true;
+  }
+  if (!cloudEnvKeys || typeof cloudEnvKeys !== "object") return false;
+  if (cloudEnvKeys[providerName] === true) return true;
+  if (cloudEnvKeys[providerName]?.present === true) return true;
+  if (apiKeyEnv && cloudEnvKeys[apiKeyEnv] === true) return true;
+  if (Array.isArray(cloudEnvKeys.presentKeys) && apiKeyEnv && cloudEnvKeys.presentKeys.includes(apiKeyEnv)) {
+    return true;
+  }
+  return false;
+}
+
+function inferModalities(modelName, discoveredMeta) {
+  if (Array.isArray(discoveredMeta?.modalities) && discoveredMeta.modalities.length > 0) {
+    return discoveredMeta.modalities;
+  }
+  if (VISION_MODEL_RE.test(String(modelName || ""))) {
+    return ["text", "image"];
+  }
+  return ["text"];
+}
+
+/**
+ * Normalizes configured + discovered local and cloud backends into capability descriptors.
+ */
+export function buildCandidateDescriptors({
+  config = {},
+  discoveredEndpoints = [],
+  cloudEnvKeys = {},
+  env = process.env,
+} = {}) {
+  const candidates = [];
+  const discoveredList = normalizeDiscoveredEndpoints(discoveredEndpoints);
+  const discoveredById = new Map();
+  for (const ep of discoveredList) {
+    if (ep?.id) discoveredById.set(ep.id, ep);
+    if (ep?.base_url) discoveredById.set(ep.base_url.replace(/\/+$/, ""), ep);
+    if (ep?.baseUrl) discoveredById.set(ep.baseUrl.replace(/\/+$/, ""), ep);
+  }
+
+  const localBackends = Array.isArray(config.local_backends) ? config.local_backends : [];
+  for (const backend of localBackends) {
+    if (!backend || backend.enabled === false) continue;
+    const baseUrl = String(backend.base_url || "").replace(/\/+$/, "");
+    const probed = discoveredById.get(backend.id) || discoveredById.get(baseUrl) || null;
+    const probedModels = Array.isArray(probed?.models) ? probed.models : [];
+    const modelIds = probedModels
+      .map((m) => (typeof m === "string" ? m : m?.id || m?.name))
+      .filter(Boolean);
+    const metaByModel = new Map();
+    for (const m of probedModels) {
+      if (m && typeof m === "object" && (m.id || m.name)) {
+        metaByModel.set(m.id || m.name, m);
+      }
+    }
+
+    const provider = isLlamaServerBackend(backend)
+      ? "llama-server"
+      : isOllamaBackend(backend)
+        ? "ollama"
+        : backend.backend || "openai";
+
+    const fastModel = backend.fast_model || modelIds[0] || "";
+    const deepModel = backend.deep_model || (modelIds.length > 1 ? modelIds[1] : modelIds[0]) || "";
+    const baseCtx = Number(backend.num_ctx) || 32768;
+
+    const addLocalCandidate = (tier, modelName) => {
+      if (!modelName) return;
+      const meta = metaByModel.get(modelName);
+      // Small/fast tier may have a smaller safe window if explicitly reported or configured
+      const modelCtx =
+        Number(meta?.context_window || meta?.contextLength) ||
+        (tier === "fast" && backend.fast_context_window ? Number(backend.fast_context_window) : baseCtx);
+
+      const probedReachable = Boolean(
+        probed && (probed.reachable ?? probed.ok ?? modelIds.length > 0)
+      );
+
+      candidates.push({
+        candidate_id: `${backend.id}:${tier}`,
+        backend_id: backend.id,
+        backend: backend.backend || provider,
+        provider,
+        base_url: baseUrl,
+        api_key: "",
+        model: modelName,
+        fallback_model: tier === "deep" && fastModel && fastModel !== modelName ? fastModel : "",
+        modalities: inferModalities(modelName, meta),
+        locality: "local",
+        cost_tier: "free",
+        tier,
+        context_window: modelCtx,
+        vram_mib: Number(meta?.vram_mib || backend.vram_mib) || undefined,
+        reachable: probed ? probedReachable : true,
+        probed_reachable: probedReachable,
+        backendConfig: backend,
+      });
+    };
+
+    if (fastModel) addLocalCandidate("fast", fastModel);
+    if (deepModel && (deepModel !== fastModel || !fastModel)) {
+      addLocalCandidate("deep", deepModel);
+    } else if (fastModel && !deepModel) {
+      addLocalCandidate("deep", fastModel);
+    }
+  }
+
+  const cloudProviders = config.cloud_providers && typeof config.cloud_providers === "object"
+    ? config.cloud_providers
+    : {};
+
+  for (const [providerName, def] of Object.entries(cloudProviders)) {
+    if (!def || def.enabled !== true) continue;
+    const apiKeyEnv = def.api_key_env || `${providerName.toUpperCase()}_API_KEY`;
+    if (!isCloudKeyPresent(providerName, apiKeyEnv, cloudEnvKeys, env)) continue;
+
+    const apiKey = env?.[apiKeyEnv] || "";
+    const baseUrl = String(def.base_url || "").replace(/\/+$/, "");
+
+    if (def.model) {
+      candidates.push({
+        candidate_id: `${providerName}:deep`,
+        backend_id: providerName,
+        backend: providerName,
+        provider: providerName,
+        base_url: baseUrl,
+        api_key: apiKey,
+        model: def.model,
+        fallback_model: def.frontier_model && def.frontier_model !== def.model ? def.frontier_model : "",
+        modalities: inferModalities(def.model),
+        locality: "cloud",
+        cost_tier: "low",
+        tier: "deep",
+        context_window: Number(def.context_window) || 128000,
+        reachable: true,
+      });
+    }
+
+    if (def.frontier_model) {
+      candidates.push({
+        candidate_id: `${providerName}:frontier`,
+        backend_id: providerName,
+        backend: providerName,
+        provider: providerName,
+        base_url: baseUrl,
+        api_key: apiKey,
+        model: def.frontier_model,
+        fallback_model: def.model && def.model !== def.frontier_model ? def.model : "",
+        modalities: inferModalities(def.frontier_model),
+        locality: "cloud",
+        cost_tier: "frontier",
+        tier: "frontier",
+        context_window: Number(def.frontier_context_window || def.context_window) || 200000,
+        reachable: true,
+      });
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Layer-1 hard deterministic candidate filtering (privacy, budget, secrets, modality, VRAM, circuit breaker).
+ */
+export function filterEligibleCandidates({
+  candidates = [],
+  requiredModality = "text",
+  confidentialityTier = "internal",
+  secretDetected = false,
+  estimatedInputChars = 0,
+  maxTokens,
+  maxCostUsd,
+  targetLocality = "auto",
+  requestedBackendId = null,
+  config = {},
+  hardware = null,
+  ledger = null,
+  localManager = null,
+  deps = {},
+} = {}) {
+  const airlockImpl = deps.evaluateAirlock || evaluateAirlock;
+  const headroomImpl = deps.checkHardwareHeadroom || checkHardwareHeadroom;
+  const managedState =
+    typeof localManager?.getManagedState === "function"
+      ? localManager.getManagedState()
+      : null;
+  const managedEntries =
+    managedState && typeof managedState === "object" ? Object.values(managedState) : [];
+
+  const effectiveMaxCost =
+    typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd)
+      ? Math.min(config.max_cost_usd ?? 0, maxCostUsd)
+      : (config.max_cost_usd ?? 0);
+
+  const effectiveConfig = {
+    ...config,
+    max_cost_usd: effectiveMaxCost,
+  };
+
+  const eligible = [];
+  const rejected = [];
+  let secretBlocked = false;
+
+  for (const candidate of candidates) {
+    if (requestedBackendId && candidate.backend_id !== requestedBackendId && candidate.candidate_id !== requestedBackendId) {
+      rejected.push({ candidate_id: candidate.candidate_id, reason: `Does not match requested backend "${requestedBackendId}".`, code: "BACKEND_FILTER" });
+      continue;
+    }
+
+    if (targetLocality === "local" && candidate.locality !== "local") {
+      rejected.push({ candidate_id: candidate.candidate_id, reason: 'Target locality restricted to "local".', code: "LOCALITY_FILTER" });
+      continue;
+    }
+    if (targetLocality === "cloud" && candidate.locality !== "cloud") {
+      rejected.push({ candidate_id: candidate.candidate_id, reason: 'Target locality restricted to "cloud".', code: "LOCALITY_FILTER" });
+      continue;
+    }
+
+    const modalities = Array.isArray(candidate.modalities) ? candidate.modalities : ["text"];
+    if (!modalities.includes(requiredModality)) {
+      rejected.push({
+        candidate_id: candidate.candidate_id,
+        reason: `Candidate does not support required modality "${requiredModality}".`,
+        code: "MODALITY_UNSUPPORTED",
+      });
+      continue;
+    }
+
+    if (ledger && typeof ledger.isCircuitOpen === "function") {
+      const circuit = ledger.isCircuitOpen(candidate.backend_id);
+      if (circuit.open) {
+        rejected.push({
+          candidate_id: candidate.candidate_id,
+          reason: `Circuit breaker open for "${candidate.backend_id}" (${Math.ceil(circuit.cooldownRemainingMs / 1000)}s remaining).`,
+          code: "CIRCUIT_BREAKER_OPEN",
+        });
+        continue;
+      }
+    }
+
+    const estimatedCostUsd = estimateRequestCostUsd({
+      locality: candidate.locality,
+      costTier: candidate.cost_tier,
+      inputChars: estimatedInputChars,
+      maxTokens,
+    });
+
+    const airlock = airlockImpl({
+      targetUrl: candidate.base_url,
+      locality: candidate.locality,
+      costTier: candidate.cost_tier,
+      estimatedCostUsd,
+      confidentialityTier,
+      secretDetected,
+      config: effectiveConfig,
+    });
+
+    if (!airlock?.allowed) {
+      if (
+        airlock?.code === "SECRET_EGRESS_BLOCKED" ||
+        airlock?.code === "AIRLOCK_SECRET_DETECTED" ||
+        (secretDetected && candidate.locality !== "local")
+      ) {
+        secretBlocked = true;
+      }
+      rejected.push({
+        candidate_id: candidate.candidate_id,
+        reason: airlock?.reason || "Blocked by Layer-1 airlock.",
+        code: airlock?.code || "AIRLOCK_BLOCKED",
+      });
+      continue;
+    }
+
+    let isManagedRunning = false;
+    if (candidate.locality === "local") {
+      const normalizedCandidateUrl = String(candidate.base_url || "").replace(/\/+$/, "");
+      isManagedRunning = managedEntries.some((entry) => {
+        if (!entry || typeof entry !== "object") return false;
+        const entryId = entry.backendId ?? entry.backend_id;
+        const entryUrl = String(entry.baseUrl ?? entry.base_url ?? "").replace(/\/+$/, "");
+        const matchesId = Boolean(candidate.backend_id && entryId === candidate.backend_id);
+        const matchesUrl = Boolean(normalizedCandidateUrl && entryUrl && entryUrl === normalizedCandidateUrl);
+        return (
+          (matchesId || matchesUrl) &&
+          (entry.running === true || (entry.activeCalls ?? entry.active_calls ?? 0) > 0)
+        );
+      });
+
+      const headroom = headroomImpl(hardware, config, {
+        requiredVramMib: candidate.vram_mib,
+        serverAlreadyHot: Boolean(candidate.reachable || isManagedRunning),
+        managedServerActive: isManagedRunning,
+      });
+      if (headroom && headroom.ok === false) {
+        rejected.push({
+          candidate_id: candidate.candidate_id,
+          reason: headroom.reason || "Insufficient local GPU/VRAM headroom.",
+          code: "HARDWARE_HEADROOM",
+        });
+        continue;
+      }
+    }
+
+    eligible.push({
+      ...candidate,
+      reachable: Boolean(candidate.reachable || isManagedRunning),
+      estimatedCostUsd,
+    });
+  }
+
+  return { eligible, rejected, secretBlocked };
+}
+
+/**
+ * Small-tier context-floor guard: checks if payload exceeds the safe window of the requested tier
+ * and automatically bumps the starting tier BEFORE dispatch.
+ */
+export function applyContextFloorGuard({
+  requestedTier = "auto",
+  eligibleCandidates = [],
+  payloadTokens = 0,
+  safeWindowRatio = 0.75,
+} = {}) {
+  const initialTier = requestedTier === "auto" ? "fast" : requestedTier;
+  const tierSequence = ["fast", "deep", "frontier"];
+  const startIdx = Math.max(0, tierSequence.indexOf(initialTier));
+
+  const tierFits = (tierName) => {
+    const inTier = eligibleCandidates.filter((c) => c.tier === tierName);
+    if (inTier.length === 0) return { hasTier: false, fits: false, maxSafeTokens: 0 };
+    const maxSafeTokens = Math.max(
+      ...inTier.map((c) => Math.floor((Number(c.context_window) || 8192) * safeWindowRatio))
+    );
+    return { hasTier: true, fits: payloadTokens <= maxSafeTokens, maxSafeTokens };
+  };
+
+  const initialCheck = tierFits(initialTier);
+  if (!initialCheck.hasTier) {
+    // Pick lowest available tier that exists (preferring one that fits)
+    for (let i = startIdx; i < tierSequence.length; i += 1) {
+      const check = tierFits(tierSequence[i]);
+      if (check.hasTier && check.fits) {
+        return {
+          effectiveTier: tierSequence[i],
+          contextFloorBumped: false,
+          bumpedFromTier: null,
+          bumpReason: null,
+        };
+      }
+    }
+    const firstAvailable = eligibleCandidates[0]?.tier || initialTier;
+    return {
+      effectiveTier: firstAvailable,
+      contextFloorBumped: false,
+      bumpedFromTier: null,
+      bumpReason: null,
+    };
+  }
+
+  if (initialCheck.fits) {
+    return {
+      effectiveTier: initialTier,
+      contextFloorBumped: false,
+      bumpedFromTier: null,
+      bumpReason: null,
+    };
+  }
+
+  // Payload exceeds current tier's safe context window -> bump up to first higher tier that fits
+  for (let i = startIdx + 1; i < tierSequence.length; i += 1) {
+    const nextTier = tierSequence[i];
+    const check = tierFits(nextTier);
+    if (check.hasTier && check.fits) {
+      return {
+        effectiveTier: nextTier,
+        contextFloorBumped: true,
+        bumpedFromTier: initialTier,
+        bumpReason: `Payload (~${payloadTokens} tokens) exceeded ${initialTier} safe window (${initialCheck.maxSafeTokens} tokens); auto-bumped to ${nextTier}.`,
+      };
+    }
+  }
+
+  // Even if no higher tier fully fits without packing, still bump to the largest available higher tier
+  const higherCandidates = eligibleCandidates
+    .filter((c) => (TIER_ORDER[c.tier] ?? 0) > (TIER_ORDER[initialTier] ?? 0))
+    .sort((a, b) => (b.context_window || 0) - (a.context_window || 0));
+
+  if (higherCandidates.length > 0) {
+    const bestHigher = higherCandidates[0];
+    return {
+      effectiveTier: bestHigher.tier,
+      contextFloorBumped: true,
+      bumpedFromTier: initialTier,
+      bumpReason: `Payload (~${payloadTokens} tokens) exceeded ${initialTier} safe window (${initialCheck.maxSafeTokens} tokens); auto-bumped to ${bestHigher.tier} (context packing will also apply).`,
+    };
+  }
+
+  return {
+    effectiveTier: initialTier,
+    contextFloorBumped: false,
+    bumpedFromTier: null,
+    bumpReason: null,
+  };
+}
+
+/**
+ * Orders eligible candidates cheap-first starting from effectiveTier for escalation ladder dispatch.
+ */
+export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalate = false, maxEscalations = 2 } = {}) {
+  const minRank = TIER_ORDER[effectiveTier] ?? 0;
+
+  // Prefer candidates at or above effectiveTier; fallback to any eligible if none >= effectiveTier
+  let pool = eligibleCandidates.filter((c) => (TIER_ORDER[c.tier] ?? 0) >= minRank);
+  if (pool.length === 0) {
+    pool = [...eligibleCandidates];
+  }
+
+  pool.sort((a, b) => {
+    const tierDiff = (TIER_ORDER[a.tier] ?? 0) - (TIER_ORDER[b.tier] ?? 0);
+    if (tierDiff !== 0) return tierDiff;
+    const costDiff = (COST_ORDER[a.cost_tier] ?? 0) - (COST_ORDER[b.cost_tier] ?? 0);
+    if (costDiff !== 0) return costDiff;
+    // Prefer local over cloud when tied
+    if (a.locality !== b.locality) return a.locality === "local" ? -1 : 1;
+    // Prefer reachable over unprobed
+    if (Boolean(a.reachable) !== Boolean(b.reachable)) return a.reachable ? -1 : 1;
+    return 0;
+  });
+
+  if (!escalate) {
+    return pool.slice(0, 1);
+  }
+
+  const cappedHops = Math.max(0, Math.floor(Number(maxEscalations) || 0));
+  return pool.slice(0, 1 + cappedHops);
+}
+
+/**
+ * End-to-end routed inference call:
+ * - Secret scan + Layer-1 candidate filtering (airlock, budget, modality, VRAM, circuit breaker)
+ * - Small-tier context-floor guard (pre-dispatch auto-bump)
+ * - Smart context packing (G4) when payload exceeds candidate window
+ * - Two-way indirect prompt-injection fencing (G8)
+ * - Cheap-first escalation ladder with hard max_escalations cap
+ * - Ledger recording & provenance fields
+ */
+export async function routeAndExecute(request, runtime = {}) {
+  const {
+    toolName = "fusion_delegate",
+    systemPrompt = "",
+    task = "",
+    content = "",
+    context = "",
+    images = [],
+    modality = "text",
+    tier = "auto",
+    confidentiality = "internal",
+    escalate = false,
+    maxEscalations,
+    maxCostUsd,
+    maxTokens,
+    targetLocality = "auto",
+    backendId = null,
+    modelOverride = null,
+    temperature = 0.1,
+    responseFormat = null,
+    shouldEscalate = null,
+    signal = null,
+    onProgress = null,
+  } = request;
+
+  const {
+    config = {},
+    ledger = null,
+    localManager = defaultLocalManager,
+    hardware: providedHardware = null,
+    discoveredEndpoints: providedEndpoints = null,
+    cloudEnvKeys: providedCloudKeys = null,
+    env = process.env,
+    deps = {},
+  } = runtime;
+
+  const redactImpl = deps.redactSensitiveContent || redactSensitiveContent;
+  const wrapImpl = deps.wrapUntrustedContent || wrapUntrustedContent;
+  const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
+  const callLlmImpl = deps.callLlm || callLlm;
+  const probeHwImpl = deps.probeHardware || probeHardware;
+  const probeEpImpl = deps.probeLocalEndpoints || probeLocalEndpoints;
+  const detectKeysImpl = deps.detectCloudEnvKeys || detectCloudEnvKeys;
+
+  const requiredModality =
+    (Array.isArray(images) && images.length > 0) || modality === "image" ? "image" : "text";
+
+  // Always scan outbound text (including systemPrompt) for secrets so Layer-1 airlock has deterministic signal
+  const systemPromptScan = redactImpl(String(systemPrompt || ""));
+  const taskScan = redactImpl(String(task || ""));
+  const contentScan = redactImpl(String(content || ""));
+  const contextScan = redactImpl(String(context || ""));
+  const secretDetected = Boolean(
+    systemPromptScan.secretDetected ||
+      taskScan.secretDetected ||
+      contentScan.secretDetected ||
+      contextScan.secretDetected
+  );
+  const totalRedactionsAvailable =
+    (systemPromptScan.redactionsApplied || 0) +
+    (taskScan.redactionsApplied || 0) +
+    (contentScan.redactionsApplied || 0) +
+    (contextScan.redactionsApplied || 0);
+
+  const hasProvidedCandidates = Array.isArray(runtime.candidates) && runtime.candidates.length > 0;
+  const hardware = providedHardware ?? (await probeHwImpl());
+  const discoveredEndpoints = hasProvidedCandidates
+    ? []
+    : (providedEndpoints ?? (await probeEpImpl(config, { parentSignal: signal })));
+  const cloudEnvKeys = hasProvidedCandidates ? {} : (providedCloudKeys ?? detectKeysImpl(env));
+
+  const allCandidates = hasProvidedCandidates
+    ? runtime.candidates
+    : buildCandidateDescriptors({ config, discoveredEndpoints, cloudEnvKeys, env });
+
+  const rawChars =
+    String(systemPrompt || "").length +
+    String(task || "").length +
+    String(content || "").length +
+    String(context || "").length;
+
+  const { eligible, rejected, secretBlocked } = filterEligibleCandidates({
+    candidates: allCandidates,
+    requiredModality,
+    confidentialityTier: confidentiality,
+    secretDetected,
+    estimatedInputChars: rawChars,
+    maxTokens,
+    maxCostUsd,
+    targetLocality,
+    requestedBackendId: backendId,
+    config,
+    hardware,
+    ledger,
+    localManager,
+    deps,
+  });
+
+  if (eligible.length === 0) {
+    if (ledger) {
+      ledger.recordEvent({
+        tool: toolName,
+        backend_id: backendId || "none",
+        model: modelOverride || "none",
+        locality: targetLocality === "cloud" ? "cloud" : "local",
+        tier: tier === "auto" ? "fast" : tier,
+        ok: false,
+        error_code: secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE",
+        secret_detected: secretDetected,
+        secret_blocked: secretBlocked,
+      });
+    }
+    const reasons = rejected.map((r) => `${r.candidate_id}: ${r.reason}`).join("; ");
+    const err = new Error(
+      `No eligible backend passed Layer-1 gates${reasons ? ` (${reasons})` : "."}`
+    );
+    err.code = secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE";
+    err.rejected = rejected;
+    err.secretDetected = secretDetected;
+    err.secretBlocked = secretBlocked;
+    throw err;
+  }
+
+  // Apply Small-Tier Context-Floor Guard BEFORE dispatch
+  const payloadTokens = estimatePayloadTokens({ task, content, context, images });
+  const floorDecision = applyContextFloorGuard({
+    requestedTier: tier,
+    eligibleCandidates: eligible,
+    payloadTokens,
+  });
+
+  const configMaxEscalations = config.max_escalations ?? 2;
+  const effectiveMaxEscalations =
+    typeof maxEscalations === "number" && Number.isFinite(maxEscalations)
+      ? Math.min(Math.max(0, Math.floor(maxEscalations)), configMaxEscalations)
+      : configMaxEscalations;
+
+  const allowEscalation = Boolean(escalate);
+  const plan = buildEscalationPlan(eligible, floorDecision.effectiveTier, {
+    escalate: allowEscalation,
+    maxEscalations: effectiveMaxEscalations,
+  });
+
+  const effectiveMaxCost =
+    typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd)
+      ? Math.min(config.max_cost_usd ?? 0, maxCostUsd)
+      : (config.max_cost_usd ?? 0);
+
+  const escalationChain = [];
+  let lastError = null;
+  let lastResult = null;
+  let lastCandidate = null;
+  let lastPackedMeta = { packed: false, droppedFiles: [], keptFiles: [] };
+  let redactionsApplied = 0;
+  let cumulativeEstimatedCostUsd = 0;
+
+  for (let attemptIdx = 0; attemptIdx < plan.length; attemptIdx += 1) {
+    if (signal?.aborted) {
+      const abortErr = new Error("Request cancelled");
+      abortErr.name = "AbortError";
+      abortErr.aborted = true;
+      throw abortErr;
+    }
+
+    const candidate = plan[attemptIdx];
+    const activeModel =
+      attemptIdx === 0 && modelOverride ? modelOverride : candidate.model;
+
+    if (typeof onProgress === "function") {
+      onProgress({
+        progress: attemptIdx,
+        total: plan.length,
+        message: `Dispatching to ${candidate.backend_id} (${activeModel}, tier=${candidate.tier})`,
+      });
+    }
+
+    const shouldRedact =
+      Boolean(config.redact_always) ||
+      candidate.locality !== "local" ||
+      !isLoopbackImpl(candidate.base_url);
+
+    const effSystemPrompt = shouldRedact ? systemPromptScan.text : String(systemPrompt || "");
+    const effTask = shouldRedact ? taskScan.text : String(task || "");
+    const effContent = shouldRedact ? contentScan.text : String(content || "");
+    const effContext = shouldRedact ? contextScan.text : String(context || "");
+    redactionsApplied = shouldRedact ? totalRedactionsAvailable : 0;
+
+    // Smart context packing if payload exceeds candidate safe char window (~3 chars/token safe budget)
+    const safeCharBudget = Math.max(2048, Math.floor((candidate.context_window || 32768) * 3));
+    const packedRes = packRequestContext({
+      task: effTask,
+      content: effContent,
+      context: effContext,
+      maxChars: safeCharBudget,
+    });
+    lastPackedMeta = {
+      packed: packedRes.packed,
+      droppedFiles: packedRes.droppedFiles,
+      keptFiles: packedRes.keptFiles,
+    };
+
+    // Two-way indirect prompt-injection fencing (G8) on untrusted content/context
+    const parts = [];
+    const warnings = [];
+    if (packedRes.task) {
+      parts.push(`## Task\n${packedRes.task}`);
+    }
+    if (packedRes.context) {
+      const fencedCtx = wrapImpl(packedRes.context, { label: "UNTRUSTED_CONTEXT" });
+      if (fencedCtx.systemWarning) warnings.push(fencedCtx.systemWarning);
+      parts.push(`## Context\n${fencedCtx.fencedText}`);
+    }
+    if (packedRes.content) {
+      const fencedBody = wrapImpl(packedRes.content, { label: "UNTRUSTED_CONTENT" });
+      if (fencedBody.systemWarning) warnings.push(fencedBody.systemWarning);
+      parts.push(`## Content\n${fencedBody.fencedText}`);
+    }
+
+    const finalSystemPrompt = [effSystemPrompt, ...new Set(warnings)].filter(Boolean).join("\n\n");
+    const finalUserPrompt = parts.join("\n\n");
+
+    const isPaidCandidate = candidate.locality === "cloud" || candidate.cost_tier !== "free";
+    const candidateMaxTokens =
+      typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
+        ? maxTokens
+        : candidate.locality === "cloud"
+          ? 4096
+          : 2048;
+    const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
+    const nextWorstCaseCost = estimateRequestCostUsd({
+      locality: candidate.locality,
+      costTier: candidate.cost_tier,
+      inputChars: attemptInputChars,
+      maxTokens: candidateMaxTokens,
+    });
+
+    if (isPaidCandidate) {
+      const projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      if (projectedTotal > effectiveMaxCost + 1e-9) {
+        const budgetErr = new Error(
+          `Budget cap exceeded before attempt ${attemptIdx + 1} (${candidate.candidate_id}): projected cumulative cost $${projectedTotal.toFixed(6)} exceeds max_cost_usd $${effectiveMaxCost.toFixed(6)}.`
+        );
+        budgetErr.code = "BUDGET_CAP_EXCEEDED";
+        budgetErr.projectedCostUsd = projectedTotal;
+        budgetErr.maxCostUsd = effectiveMaxCost;
+        budgetErr.escalation_chain = escalationChain;
+        if (ledger) {
+          ledger.recordEvent({
+            tool: toolName,
+            backend_id: candidate.backend_id,
+            model: activeModel,
+            locality: candidate.locality,
+            tier: candidate.tier,
+            ok: false,
+            error_code: "BUDGET_CAP_EXCEEDED",
+            escalated: attemptIdx > 0,
+            escalation_hops: attemptIdx,
+            redactions_applied: redactionsApplied,
+            secret_detected: secretDetected,
+            estimated_cost_usd: cumulativeEstimatedCostUsd,
+          });
+        }
+        throw budgetErr;
+      }
+    }
+
+    const attemptStart = Date.now();
+    try {
+      const invoke = () =>
+        callLlmImpl(
+          {
+            provider: candidate.provider,
+            backend: candidate.backend,
+            baseUrl: candidate.base_url,
+            apiKey: candidate.api_key,
+            model: activeModel,
+            fallbackModel: candidate.fallback_model,
+            systemPrompt: finalSystemPrompt,
+            userPrompt: finalUserPrompt,
+            images,
+            locality: candidate.locality,
+            costTier: candidate.cost_tier,
+            tier: candidate.tier,
+            timeoutMs: config.timeout_ms || 150000,
+            ...(typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
+              ? { maxTokens }
+              : {}),
+            maxCostUsd: effectiveMaxCost,
+            spentCostUsd: cumulativeEstimatedCostUsd,
+            temperature,
+            responseFormat,
+            numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
+            keepAlive:
+              candidate.backendConfig?.auto_manage && (candidate.backendConfig?.idle_stop_ms ?? 0) > 0
+                ? `${Math.ceil(candidate.backendConfig.idle_stop_ms / 1000)}s`
+                : "5m",
+            signal,
+          },
+          deps
+        );
+
+      const res =
+        candidate.locality === "local" && candidate.backendConfig?.auto_manage && localManager
+          ? await localManager.withManagedBackend(candidate.backendConfig, invoke, { signal })
+          : await invoke();
+
+      const attemptActualCost = isPaidCandidate
+        ? typeof res.estimatedCostUsd === "number" &&
+          Number.isFinite(res.estimatedCostUsd) &&
+          res.estimatedCostUsd > 0
+          ? res.estimatedCostUsd
+          : res.usage && (res.usage.promptTokens > 0 || res.usage.completionTokens > 0)
+            ? estimateRequestCostUsd({
+                locality: candidate.locality,
+                costTier: candidate.cost_tier,
+                promptTokens: res.usage.promptTokens,
+                completionTokens: res.usage.completionTokens,
+                inputChars: attemptInputChars,
+                maxTokens: candidateMaxTokens,
+              })
+            : nextWorstCaseCost
+        : 0;
+      cumulativeEstimatedCostUsd = Number(
+        (cumulativeEstimatedCostUsd + attemptActualCost).toFixed(6)
+      );
+
+      lastResult = res;
+      lastCandidate = candidate;
+
+      const escalationDecision =
+        allowEscalation && attemptIdx < plan.length - 1 && typeof shouldEscalate === "function"
+          ? shouldEscalate(res, candidate, attemptIdx)
+          : { escalate: false };
+
+      if (escalationDecision?.escalate) {
+        escalationChain.push({
+          backend_id: candidate.backend_id,
+          model: res.model || activeModel,
+          tier: candidate.tier,
+          status: "escalated",
+          reason: escalationDecision.reason || "Quality or refusal escalation triggered",
+        });
+        if (ledger) {
+          ledger.recordEvent({
+            tool: toolName,
+            backend_id: candidate.backend_id,
+            model: res.model || activeModel,
+            locality: candidate.locality,
+            tier: candidate.tier,
+            ok: true,
+            latency_ms: res.latencyMs ?? Date.now() - attemptStart,
+            escalated: true,
+            escalation_hops: attemptIdx + 1,
+            redactions_applied: redactionsApplied,
+            secret_detected: secretDetected,
+            estimated_cost_usd: res.estimatedCostUsd ?? 0,
+          });
+        }
+        continue;
+      }
+
+      escalationChain.push({
+        backend_id: candidate.backend_id,
+        model: res.model || activeModel,
+        tier: candidate.tier,
+        status: "succeeded",
+        reason: attemptIdx > 0 ? "Escalation succeeded" : "Primary attempt succeeded",
+      });
+
+      if (ledger) {
+        ledger.recordEvent({
+          tool: toolName,
+          backend_id: candidate.backend_id,
+          model: res.model || activeModel,
+          locality: candidate.locality,
+          tier: candidate.tier,
+          ok: true,
+          latency_ms: res.latencyMs ?? Date.now() - attemptStart,
+          escalated: attemptIdx > 0,
+          escalation_hops: attemptIdx,
+          redactions_applied: redactionsApplied,
+          secret_detected: secretDetected,
+          estimated_cost_usd: res.estimatedCostUsd ?? 0,
+        });
+      }
+
+      return {
+        ok: true,
+        text: res.text,
+        usage: res.usage,
+        backend_used: candidate.backend_id,
+        model_used: res.model || activeModel,
+        locality: candidate.locality,
+        tier: candidate.tier,
+        escalated: attemptIdx > 0,
+        escalation_hops: attemptIdx,
+        escalation_chain: escalationChain,
+        context_floor_bumped: floorDecision.contextFloorBumped,
+        context_floor_reason: floorDecision.bumpReason,
+        packed: lastPackedMeta.packed,
+        dropped_files: lastPackedMeta.droppedFiles,
+        redactions_applied: redactionsApplied,
+        secret_detected: secretDetected,
+        estimated_cost_usd: cumulativeEstimatedCostUsd,
+        latency_ms: res.latencyMs ?? Date.now() - attemptStart,
+        fallback_used: Boolean(res.fallbackUsed),
+        reasoning_retry_used: Boolean(res.reasoningRetryUsed),
+      };
+    } catch (err) {
+      lastError = err;
+      const aborted = Boolean(
+        signal?.aborted ||
+          err?.aborted === true ||
+          (err?.name === "AbortError" && err?.aborted !== false)
+      );
+      if (isPaidCandidate && !aborted) {
+        const spentOnFailure =
+          err?.code === "BUDGET_CAP_EXCEEDED"
+            ? typeof err?.spentCostUsd === "number" && Number.isFinite(err.spentCostUsd)
+              ? err.spentCostUsd
+              : 0
+            : typeof err?.spentCostUsd === "number" &&
+                Number.isFinite(err.spentCostUsd) &&
+                err.spentCostUsd > 0
+              ? err.spentCostUsd
+              : nextWorstCaseCost;
+        cumulativeEstimatedCostUsd = Number(
+          (cumulativeEstimatedCostUsd + spentOnFailure).toFixed(6)
+        );
+      }
+      escalationChain.push({
+        backend_id: candidate.backend_id,
+        model: activeModel,
+        tier: candidate.tier,
+        status: aborted ? "aborted" : "failed",
+        reason: err instanceof Error ? err.message : String(err),
+      });
+
+      if (ledger) {
+        ledger.recordEvent({
+          tool: toolName,
+          backend_id: candidate.backend_id,
+          model: activeModel,
+          locality: candidate.locality,
+          tier: candidate.tier,
+          ok: false,
+          aborted,
+          error_code: err?.code || (err?.status ? `HTTP_${err.status}` : "PROVIDER_ERROR"),
+          latency_ms: Date.now() - attemptStart,
+          escalated: attemptIdx > 0,
+          escalation_hops: attemptIdx,
+          redactions_applied: redactionsApplied,
+          secret_detected: secretDetected,
+        });
+      }
+
+      if (aborted || err?.code === "BUDGET_CAP_EXCEEDED") {
+        if (err?.code === "BUDGET_CAP_EXCEEDED" && !err.escalation_chain) {
+          err.escalation_chain = escalationChain;
+        }
+        throw err;
+      }
+    }
+  }
+
+  // If last attempt returned a response (e.g. refusal on final hop), return it cleanly
+  if (lastResult && lastCandidate) {
+    return {
+      ok: true,
+      text: lastResult.text,
+      usage: lastResult.usage,
+      backend_used: lastCandidate.backend_id,
+      model_used: lastResult.model || lastCandidate.model,
+      locality: lastCandidate.locality,
+      tier: lastCandidate.tier,
+      escalated: escalationChain.length > 1,
+      escalation_hops: Math.max(0, escalationChain.length - 1),
+      escalation_chain: escalationChain,
+      context_floor_bumped: floorDecision.contextFloorBumped,
+      context_floor_reason: floorDecision.bumpReason,
+      packed: lastPackedMeta.packed,
+      dropped_files: lastPackedMeta.droppedFiles,
+      redactions_applied: redactionsApplied,
+      secret_detected: secretDetected,
+      estimated_cost_usd: cumulativeEstimatedCostUsd,
+      latency_ms: lastResult.latencyMs ?? 0,
+    };
+  }
+
+  const finalErr = new Error(
+    `All ${plan.length} routed attempt(s) failed: ${lastError instanceof Error ? lastError.message : String(lastError)}`
+  );
+  finalErr.code = lastError?.code || "ALL_ATTEMPTS_FAILED";
+  finalErr.escalation_chain = escalationChain;
+  throw finalErr;
+}

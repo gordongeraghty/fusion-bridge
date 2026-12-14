@@ -1,0 +1,24 @@
+# Secrets & local environment config
+.env
+.env.*
+!.env.example
+fusion-bridge.env
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local model weights & backups
+*.gguf
+*.bin
+*.bak
+
+# Dependencies & OS / cache artifacts
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Local planning & build handoffs (excluded from public repo)
+handoff/

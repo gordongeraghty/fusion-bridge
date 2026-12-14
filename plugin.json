@@ -1,0 +1,14 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "fusion-bridge",
+  "displayName": "Fusion Bridge",
+  "version": "2.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Zero-dependency cross-OS task offload, cross-model critique, and compute routing MCP bridge (/cross-critique, /fusion-offload) with cross-platform leaf subagents (@repo-scout, @test-runner).",
+  "suggestedPrompts": [
+    "Check fusion_status to inspect discovered local models, hardware headroom, and active preset",
+    "Run /cross-critique on my current changes using fusion_critique with structured arbitration",
+    "Use /fusion-offload to delegate bounded subtasks with fusion_delegate or fusion_fanout",
+    "Delegate to @repo-scout to trace callers and return a compact cited brief"
+  ]
+}

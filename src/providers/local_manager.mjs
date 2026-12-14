@@ -1,0 +1,686 @@
+import { execFile, execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
+import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
+
+const execFileAsync = promisify(execFile);
+const EXCLUDED_LOCAL_MODEL_RE = /embed|mmproj|rerank|whisper|tts/i;
+const NEGATIVE_CACHE_TTL_MS = 30_000;
+
+export function getRootUrl(rawUrl) {
+  const parsed = new URL(rawUrl);
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+export function isLlamaServerBackend(backendCfg = {}) {
+  const kind = String(backendCfg.backend || backendCfg.id || "").toLowerCase();
+  if (kind === "llama-server" || kind === "llamacpp") return true;
+  if (kind === "ollama") return false;
+  try {
+    const parsed = new URL(backendCfg.base_url || "");
+    return isLoopbackUrl(backendCfg.base_url) && (parsed.port === "8080" || parsed.port === "9931");
+  } catch {
+    return false;
+  }
+}
+
+export function isOllamaBackend(backendCfg = {}) {
+  const kind = String(backendCfg.backend || backendCfg.id || "").toLowerCase();
+  if (kind === "ollama") return true;
+  if (kind === "llama-server" || kind === "llamacpp") return false;
+  try {
+    const parsed = new URL(backendCfg.base_url || "");
+    return isLoopbackUrl(backendCfg.base_url) && parsed.port === "11434";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns deterministic reasoning/thinking token guard parameters for local backends (G10).
+ * Prevents Qwen3.8/Qwen4 preserved CoT bloat and Gemma/fast-tier thinking exhaustion.
+ */
+export function buildLocalInferenceGuardParams({
+  backend = "",
+  model = "",
+  tier = "fast",
+  isLlamaRouter = false,
+  disableThinking = false,
+} = {}) {
+  const useLlama =
+    isLlamaRouter ||
+    String(backend).toLowerCase() === "llama-server" ||
+    String(backend).toLowerCase() === "llamacpp";
+
+  if (!useLlama) {
+    return {};
+  }
+
+  if (/qwen3\.8|qwen4/i.test(model)) {
+    return {
+      reasoning_effort: "low",
+      chat_template_kwargs: {
+        enable_thinking: false,
+        preserve_thinking: false,
+      },
+    };
+  }
+
+  if (disableThinking || /gemma/i.test(model) || tier === "fast") {
+    return {
+      enable_thinking: false,
+      chat_template_kwargs: {
+        enable_thinking: false,
+        preserve_thinking: false,
+      },
+    };
+  }
+
+  return {
+    chat_template_kwargs: {
+      preserve_thinking: false,
+    },
+  };
+}
+
+function assertValidUrl(rawUrl, validateFn) {
+  const res = validateFn(rawUrl);
+  if (res && typeof res === "object" && "ok" in res && !res.ok) {
+    throw new Error(res.reason || `Invalid URL: ${rawUrl}`);
+  }
+}
+
+function resolveOllamaExecutable(env = process.env, fsImpl = fs, platform = process.platform) {
+  if (env.FUSION_OLLAMA_EXE) return env.FUSION_OLLAMA_EXE;
+  if (platform === "win32") {
+    const candidate = path.join(env.LOCALAPPDATA || "", "Programs", "Ollama", "ollama.exe");
+    if (fsImpl.existsSync(candidate)) return candidate;
+  }
+  return "ollama";
+}
+
+function buildSanitizedOllamaEnv(exe, backendCfg, env = process.env) {
+  const numCtx = Number(backendCfg.num_ctx) || 32768;
+  const childEnv = {
+    ...env,
+    OLLAMA_CONTEXT_LENGTH: String(numCtx),
+    OLLAMA_FLASH_ATTENTION: "1",
+    OLLAMA_KV_CACHE_TYPE: "q8_0",
+    OLLAMA_NUM_PARALLEL: "1",
+  };
+  for (const key of Object.keys(childEnv)) {
+    if (key.toLowerCase() === "path" && typeof childEnv[key] === "string") {
+      const parts = childEnv[key]
+        .split(path.delimiter)
+        .filter((entry) => entry && !entry.toLowerCase().includes("llama.cpp"));
+      if (path.isAbsolute(exe)) {
+        const exeDir = path.dirname(exe);
+        if (!parts.some((p) => p.toLowerCase() === exeDir.toLowerCase())) {
+          parts.unshift(exeDir);
+        }
+      }
+      childEnv[key] = parts.join(path.delimiter);
+    }
+  }
+  return childEnv;
+}
+
+function isAbortLikeError(err, signal) {
+  return Boolean(
+    signal?.aborted ||
+      err?.aborted ||
+      err?.name === "AbortError" ||
+      err?.code === "ABORT_ERR"
+  );
+}
+
+function parseTasklistPids(stdout) {
+  const pids = [];
+  if (typeof stdout !== "string" || !stdout.trim()) return pids;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^"?([^",]+)"?\s*,\s*"?(\d+)"?/.exec(line);
+    if (!match) continue;
+    if (match[1].trim().toLowerCase() !== "llama-server.exe") continue;
+    const parsed = Number.parseInt(match[2], 10);
+    if (Number.isInteger(parsed) && parsed > 0) {
+      pids.push(parsed);
+    }
+  }
+  return pids;
+}
+
+/**
+ * Factory for local inference server lifecycle management (llama-server Router Mode + Ollama).
+ * Supports dependency injection for deterministic unit testing with zero real processes.
+ */
+export function createLocalManager(deps = {}) {
+  const spawnImpl = deps.spawn || spawn;
+  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  const execFileAsyncImpl = deps.execFileAsync || execFileAsync;
+  const fsImpl = deps.fs || fs;
+  const safeFetchImpl = deps.safeFetch || safeFetch;
+  const validateBaseUrlImpl = deps.validateBaseUrl || validateBaseUrl;
+  const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
+  const platform = deps.platform || process.platform;
+  const env = deps.env || process.env;
+  const pollIntervalMs = deps.pollIntervalMs ?? 350;
+  const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
+  const sleepSync =
+    deps.sleepSync ||
+    ((ms) => {
+      if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    });
+  const registerProcessHooks = deps.registerProcessHooks !== false;
+
+  const managed = new Map();
+  const negativeCache = new Map();
+  let hooksInstalled = false;
+
+  function getOrCreateEntry(key, backendCfg) {
+    let entry = managed.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        backendId: backendCfg.id || key,
+        baseUrl: (backendCfg.base_url || "").replace(/\/+$/, ""),
+        proc: null,
+        readyPromise: null,
+        idleTimer: null,
+        activeCalls: 0,
+        lastStderr: "",
+        isLlamaRouter: false,
+        preExistingPids: null,
+      };
+      managed.set(key, entry);
+    }
+    return entry;
+  }
+
+  function listLlamaServerPidsSync() {
+    if (platform !== "win32") return [];
+    try {
+      const out = execFileSyncImpl(
+        "tasklist",
+        ["/FI", "IMAGENAME eq llama-server.exe", "/FO", "CSV", "/NH"],
+        { encoding: "utf8", windowsHide: true }
+      );
+      return parseTasklistPids(typeof out === "string" ? out : out?.toString?.("utf8") || "");
+    } catch {
+      return [];
+    }
+  }
+
+  async function listLlamaServerPidsAsync() {
+    if (platform !== "win32") return [];
+    try {
+      const res = await execFileAsyncImpl(
+        "tasklist",
+        ["/FI", "IMAGENAME eq llama-server.exe", "/FO", "CSV", "/NH"],
+        { encoding: "utf8", windowsHide: true, timeout: 5000 }
+      );
+      const stdout = typeof res === "string" ? res : res?.stdout;
+      return parseTasklistPids(
+        typeof stdout === "string" ? stdout : stdout?.toString?.("utf8") || ""
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  async function isHttpOk(url, timeoutMs = 800, parentSignal = null) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("Health probe timeout")), timeoutMs);
+    const onAbort = () => controller.abort(parentSignal?.reason || new Error("Cancelled"));
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        clearTimeout(timer);
+        return false;
+      }
+      parentSignal.addEventListener("abort", onAbort, { once: true });
+    }
+    try {
+      const res = await safeFetchImpl(url, { method: "GET", signal: controller.signal });
+      return Boolean(res?.ok);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+      if (parentSignal) parentSignal.removeEventListener("abort", onAbort);
+    }
+  }
+
+  function clearIdleTimer(entry) {
+    if (entry?.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = null;
+    }
+  }
+
+  function stopEntrySync(entry) {
+    if (!entry) return;
+    clearIdleTimer(entry);
+    const proc = entry.proc;
+    if (!proc) return;
+    entry.proc = null;
+    const pid = proc.pid;
+    const preExistingPids = entry.preExistingPids;
+    entry.preExistingPids = null;
+    try {
+      if (platform === "win32" && pid) {
+        execFileSyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+      } else if (typeof proc.kill === "function") {
+        proc.kill("SIGTERM");
+      }
+    } catch {
+      // Already exited
+    }
+    if (platform === "win32" && entry.isLlamaRouter && preExistingPids) {
+      const currentPids = listLlamaServerPidsSync();
+      for (const childPid of currentPids) {
+        if (childPid === pid || preExistingPids.has(childPid)) continue;
+        try {
+          execFileSyncImpl("taskkill", ["/PID", String(childPid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          });
+        } catch {
+          // Already exited
+        }
+      }
+    }
+    if (
+      platform === "win32" &&
+      reapTimeoutMs > 0 &&
+      (pid || (entry.isLlamaRouter && preExistingPids))
+    ) {
+      const reapDeadline = Date.now() + reapTimeoutMs;
+      while (Date.now() < reapDeadline) {
+        const remaining = listLlamaServerPidsSync().filter(
+          (p) => p === pid || (entry.isLlamaRouter && preExistingPids && !preExistingPids.has(p))
+        );
+        if (remaining.length === 0) break;
+        for (const p of remaining) {
+          try {
+            execFileSyncImpl("taskkill", ["/PID", String(p), "/T", "/F"], {
+              stdio: "ignore",
+              windowsHide: true,
+            });
+          } catch {
+            // Already exited
+          }
+        }
+        sleepSync(100);
+      }
+    }
+  }
+
+  async function stopEntryAsync(entry) {
+    if (!entry) return;
+    clearIdleTimer(entry);
+    const proc = entry.proc;
+    if (!proc) return;
+    entry.proc = null;
+    const pid = proc.pid;
+    const preExistingPids = entry.preExistingPids;
+    entry.preExistingPids = null;
+    try {
+      if (platform === "win32" && pid) {
+        await execFileAsyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          windowsHide: true,
+          timeout: 5000,
+        });
+      } else if (typeof proc.kill === "function") {
+        proc.kill("SIGTERM");
+      }
+    } catch {
+      // Already exited
+    }
+    if (platform === "win32" && entry.isLlamaRouter && preExistingPids) {
+      const currentPids = await listLlamaServerPidsAsync();
+      for (const childPid of currentPids) {
+        if (childPid === pid || preExistingPids.has(childPid)) continue;
+        try {
+          await execFileAsyncImpl("taskkill", ["/PID", String(childPid), "/T", "/F"], {
+            windowsHide: true,
+            timeout: 5000,
+          });
+        } catch {
+          // Already exited
+        }
+      }
+    }
+    if (
+      platform === "win32" &&
+      reapTimeoutMs > 0 &&
+      (pid || (entry.isLlamaRouter && preExistingPids))
+    ) {
+      const reapDeadline = Date.now() + reapTimeoutMs;
+      while (Date.now() < reapDeadline) {
+        const remaining = (await listLlamaServerPidsAsync()).filter(
+          (p) => p === pid || (entry.isLlamaRouter && preExistingPids && !preExistingPids.has(p))
+        );
+        if (remaining.length === 0) break;
+        for (const p of remaining) {
+          try {
+            await execFileAsyncImpl("taskkill", ["/PID", String(p), "/T", "/F"], {
+              windowsHide: true,
+              timeout: 5000,
+            });
+          } catch {
+            // Already exited
+          }
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+
+  function stopAllSync() {
+    for (const entry of managed.values()) {
+      stopEntrySync(entry);
+    }
+  }
+
+  async function stopAllAsync() {
+    await Promise.all([...managed.values()].map((entry) => stopEntryAsync(entry)));
+  }
+
+  function installProcessCleanupHandlers() {
+    if (!registerProcessHooks || hooksInstalled) return;
+    hooksInstalled = true;
+    const onSignal = () => {
+      stopAllSync();
+      process.exit(0);
+    };
+    process.once("SIGINT", onSignal);
+    process.once("SIGTERM", onSignal);
+    process.once("exit", () => {
+      stopAllSync();
+    });
+  }
+
+  function scheduleIdleStop(entry, idleStopMs) {
+    clearIdleTimer(entry);
+    if (!entry || entry.activeCalls > 0 || !entry.proc) return;
+    const delay = Number(idleStopMs);
+    if (!Number.isFinite(delay) || delay <= 0) {
+      void stopEntryAsync(entry);
+      return;
+    }
+    entry.idleTimer = setTimeout(() => {
+      entry.idleTimer = null;
+      if (entry.activeCalls === 0) {
+        void stopEntryAsync(entry);
+      }
+    }, delay);
+    if (typeof entry.idleTimer.unref === "function") {
+      entry.idleTimer.unref();
+    }
+  }
+
+  async function ensureRunning(backendCfg, { signal = null, startupTimeoutMs = 45000 } = {}) {
+    const baseUrl = String(backendCfg?.base_url || "").replace(/\/+$/, "");
+    assertValidUrl(baseUrl, validateBaseUrlImpl);
+
+    if (!isLoopbackImpl(baseUrl)) {
+      throw new Error(`Refusing to auto-manage non-loopback endpoint: ${baseUrl}`);
+    }
+
+    const useLlama = isLlamaServerBackend(backendCfg);
+    const useOllama = !useLlama && isOllamaBackend(backendCfg);
+    if (!useLlama && !useOllama) {
+      return { startedByUs: false };
+    }
+
+    const key = backendCfg.id || baseUrl;
+    const entry = getOrCreateEntry(key, backendCfg);
+    clearIdleTimer(entry);
+
+    if (await isHttpOk(`${baseUrl}/models`, 800, signal)) {
+      negativeCache.delete(baseUrl);
+      return { startedByUs: false };
+    }
+
+    if (!backendCfg.auto_manage) {
+      return { startedByUs: false };
+    }
+
+    if (entry.readyPromise) {
+      await entry.readyPromise;
+      return { startedByUs: true };
+    }
+
+    installProcessCleanupHandlers();
+    entry.lastStderr = "";
+
+    entry.readyPromise = (async () => {
+      let exe;
+      let spawnArgs;
+      let spawnEnv = env;
+
+      if (useLlama) {
+        const presetPath = backendCfg.llama_models_preset || "";
+        if (!presetPath || !fsImpl.existsSync(presetPath)) {
+          throw new Error(
+            `llama-server preset INI not found at "${presetPath}". Configure llama_models_preset.`
+          );
+        }
+        const parsedUrl = new URL(baseUrl);
+        const port = parsedUrl.port || "8080";
+        const idleMs = Number(backendCfg.idle_stop_ms) || 900000;
+        const sleepSec = Math.max(60, Math.ceil(idleMs / 1000));
+        exe = backendCfg.llama_server_exe || "llama-server";
+        spawnArgs = [
+          "--models-preset",
+          presetPath,
+          "--models-max",
+          String(backendCfg.llama_models_max || 1),
+          "--host",
+          "127.0.0.1",
+          "--port",
+          port,
+          "--sleep-idle-seconds",
+          String(sleepSec),
+        ];
+      } else {
+        exe = resolveOllamaExecutable(env, fsImpl, platform);
+        spawnArgs = ["serve"];
+        spawnEnv = buildSanitizedOllamaEnv(exe, backendCfg, env);
+      }
+
+      entry.isLlamaRouter = useLlama;
+      if (useLlama && platform === "win32") {
+        entry.preExistingPids = new Set(listLlamaServerPidsSync());
+      } else {
+        entry.preExistingPids = null;
+      }
+
+      const proc = spawnImpl(exe, spawnArgs, {
+        env: spawnEnv,
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      entry.proc = proc;
+
+      let spawnError = null;
+      if (typeof proc.once === "function") {
+        proc.once("error", (err) => {
+          spawnError = err;
+          if (entry.proc === proc) entry.proc = null;
+        });
+        proc.once("exit", () => {
+          if (entry.proc === proc) entry.proc = null;
+        });
+      }
+      if (proc.stderr && typeof proc.stderr.on === "function") {
+        proc.stderr.on("data", (chunk) => {
+          entry.lastStderr = (entry.lastStderr + chunk.toString("utf8")).slice(-1024);
+        });
+      }
+
+      const deadline = Date.now() + startupTimeoutMs;
+      while (Date.now() < deadline) {
+        if (signal?.aborted) {
+          await stopEntryAsync(entry);
+          const abortErr = new Error("Cancelled during local server startup");
+          abortErr.name = "AbortError";
+          abortErr.aborted = true;
+          throw abortErr;
+        }
+        if (spawnError) {
+          throw new Error(`Failed to launch local server (${exe}): ${spawnError.message}`);
+        }
+        if (!entry.proc) {
+          const tail = entry.lastStderr.trim() ? ` (${entry.lastStderr.trim()})` : "";
+          throw new Error(`Local server (${exe}) exited unexpectedly during startup${tail}`);
+        }
+        if (await isHttpOk(`${baseUrl}/models`, 700, signal)) {
+          negativeCache.delete(baseUrl);
+          return;
+        }
+        await new Promise((r) => setTimeout(r, pollIntervalMs));
+      }
+
+      await stopEntryAsync(entry);
+      throw new Error(`Timed out waiting for local server at ${baseUrl}`);
+    })();
+
+    try {
+      await entry.readyPromise;
+      return { startedByUs: true };
+    } finally {
+      entry.readyPromise = null;
+    }
+  }
+
+  async function withManagedBackend(backendCfg, fn, { signal = null, startupTimeoutMs = 45000 } = {}) {
+    const key = backendCfg?.id || backendCfg?.base_url || "local";
+    const entry = getOrCreateEntry(key, backendCfg);
+    clearIdleTimer(entry);
+    entry.activeCalls += 1;
+    try {
+      if (backendCfg?.auto_manage) {
+        await ensureRunning(backendCfg, { signal, startupTimeoutMs });
+      }
+      return await fn();
+    } finally {
+      entry.activeCalls = Math.max(0, entry.activeCalls - 1);
+      if (entry.activeCalls === 0 && backendCfg?.auto_manage) {
+        scheduleIdleStop(entry, backendCfg.idle_stop_ms ?? 900000);
+      }
+    }
+  }
+
+  /**
+   * Probes reachable models on a local OpenAI-compatible or Ollama endpoint.
+   * G9: Never poisons the negative cache when a request is aborted by parentSignal or AbortError.
+   */
+  async function probeReachableModels(
+    baseUrl,
+    { timeoutMs = 1500, useNegativeCache = true, signal = null } = {}
+  ) {
+    const normalized = String(baseUrl || "").replace(/\/+$/, "");
+    assertValidUrl(normalized, validateBaseUrlImpl);
+
+    const now = Date.now();
+    if (useNegativeCache) {
+      const cachedUntil = negativeCache.get(normalized);
+      if (cachedUntil && now < cachedUntil) {
+        return [];
+      }
+    }
+
+    if (signal?.aborted) {
+      return [];
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error("Local model probe timed out"));
+    }, timeoutMs);
+
+    const onParentAbort = () => controller.abort(signal.reason || new Error("Cancelled"));
+    if (signal) {
+      signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+
+    try {
+      const res = await safeFetchImpl(`${normalized}/models`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        negativeCache.set(normalized, now + NEGATIVE_CACHE_TTL_MS);
+        return [];
+      }
+      const data = await res.json();
+      negativeCache.delete(normalized);
+      const list = Array.isArray(data?.data)
+        ? data.data
+        : Array.isArray(data?.models)
+          ? data.models
+          : [];
+      const ids = list.map((m) => m?.id || m?.name).filter(Boolean);
+      return ids.filter((id) => !EXCLUDED_LOCAL_MODEL_RE.test(id));
+    } catch (err) {
+      // G9 fix: Only set negative cache for genuine endpoint failures, NEVER on caller cancellation/AbortError.
+      if (!signal?.aborted && (timedOut || !isAbortLikeError(err, signal))) {
+        negativeCache.set(normalized, now + NEGATIVE_CACHE_TTL_MS);
+      }
+      return [];
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onParentAbort);
+    }
+  }
+
+  function isNegativeCached(baseUrl, now = Date.now()) {
+    const normalized = String(baseUrl || "").replace(/\/+$/, "");
+    const until = negativeCache.get(normalized);
+    return Boolean(until && now < until);
+  }
+
+  function clearNegativeCache(baseUrl) {
+    if (baseUrl) {
+      negativeCache.delete(String(baseUrl).replace(/\/+$/, ""));
+    } else {
+      negativeCache.clear();
+    }
+  }
+
+  function getManagedState() {
+    const state = {};
+    for (const [key, entry] of managed.entries()) {
+      state[key] = {
+        backendId: entry.backendId,
+        baseUrl: entry.baseUrl,
+        running: Boolean(entry.proc),
+        activeCalls: entry.activeCalls,
+        hasIdleTimer: Boolean(entry.idleTimer),
+        lastStderr: entry.lastStderr.trim() || undefined,
+      };
+    }
+    return state;
+  }
+
+  return {
+    ensureRunning,
+    withManagedBackend,
+    probeReachableModels,
+    isNegativeCached,
+    clearNegativeCache,
+    stopAllSync,
+    stopAllAsync,
+    getManagedState,
+  };
+}
+
+export const defaultLocalManager = createLocalManager();
