@@ -12,7 +12,7 @@
       }
     } catch {}
   </script>
-  <title>Fusion Bridge — Zero-Dependency Local-First MCP Router</title>
+  <title>Fusion Bridge: Zero-Dependency Local-First MCP Router</title>
   <meta name="description" content="Zero-dependency Node.js 18+ MCP bridge for routing routine tasks to free local models, running cross-family critiques, and enforcing deterministic Layer-1 secret and budget gates.">
   <style>
     :root {
@@ -609,11 +609,11 @@
   <main id="top" class="wrap">
     <section class="hero">
       <div class="eyebrow">Node.js 18+ · Local Stdio MCP Server · Zero Dependencies</div>
-      <h1>Route routine agent work to free local models. Critique across model families.</h1>
+      <h1>Local-first task routing and cross-family critique for MCP agents</h1>
       <p class="lead">
         Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs
-        (<code>llama-server</code>, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters —
-        with deterministic secret redaction and a strict <strong>$0.00 local-only default</strong>.
+        (<code>llama-server</code>, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters,
+        with secret redaction and a <strong>$0.00 local-only default</strong> enforced in Node.js code.
       </p>
       <div class="pill-row">
         <span class="pill pill-accent">$0.00 Default Mode</span>
@@ -632,7 +632,7 @@
     </section>
 
     <section id="how-it-works">
-      <h2>How Fusion Bridge Works</h2>
+      <h2>How Fusion Bridge works</h2>
       <p class="section-desc">
         Every request enters over local stdio, passes through the Layer-1 Safety Gate (secret redaction, privacy airlock, and budget cap), and routes locally by default.
       </p>
@@ -643,7 +643,7 @@
     </section>
 
     <section id="setup">
-      <h2>Interactive Setup &amp; Preset Builder</h2>
+      <h2>Interactive setup and preset builder</h2>
       <p class="section-desc">
         Pick your MCP host on the left to copy its client config, and choose a starter preset on the right to inspect <code>~/.config/fusion-bridge/config.json</code>.
       </p>
@@ -773,7 +773,7 @@ args = ["-y", "fusion-bridge@2"]</code></pre>
     </section>
 
     <section id="tools">
-      <h2>MCP Tools &amp; Presets</h2>
+      <h2>MCP tools and presets</h2>
       <p class="section-desc">
         Four core tools are always registered. <code>fusion_dispatch</code> activates only when a CLI or HTTP compute adapter is configured.
       </p>
@@ -855,7 +855,7 @@ args = ["-y", "fusion-bridge@2"]</code></pre>
     </section>
 
     <section id="routing">
-      <h2>Smart Routing &amp; Cross-Family Critique</h2>
+      <h2>Smart routing and cross-family critique</h2>
       <p class="section-desc">
         Context-floor guards drop lockfiles and auto-bump oversized payloads before dispatch, keeping small local models fast and reliable.
       </p>
@@ -866,9 +866,9 @@ args = ["-y", "fusion-bridge@2"]</code></pre>
     </section>
 
     <section id="safety">
-      <h2>Deterministic Layer-1 Safety Stack</h2>
+      <h2>Deterministic Layer-1 safety stack</h2>
       <p class="section-desc">
-        All safety boundaries execute in deterministic Node.js code before any request leaves your machine — never delegated to an LLM.
+        All safety boundaries run in Node.js code before any request leaves your machine instead of asking an LLM to police itself.
       </p>
       <div class="diagram-frame">
         <img class="diagram-light" src="./assets/safety-stack-light.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
@@ -877,7 +877,7 @@ args = ["-y", "fusion-bridge@2"]</code></pre>
     </section>
 
     <section id="faq" class="accordion" aria-labelledby="faq-heading">
-      <h2 id="faq-heading">Frequently Asked Questions</h2>
+      <h2 id="faq-heading">Frequently asked questions</h2>
       <details>
         <summary>Can Fusion Bridge spend my cloud API keys without permission?</summary>
         <div class="faq-body">
