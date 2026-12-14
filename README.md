@@ -16,9 +16,9 @@ Without a config file, it detects your local GPU and inference servers and stays
 ## How Fusion Bridge works
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-light.svg">
-  <img alt="How Fusion Bridge routes tasks safely from your host agent through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/architecture-light.svg">
+  <img width="100%" alt="How Fusion Bridge routes tasks safely from your host agent through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/architecture-light.svg">
 </picture>
 
 ---
@@ -97,9 +97,9 @@ You can also use the included [/fusion-offload](skills/fusion-offload/SKILL.md) 
 Before sending a prompt, `fusion-bridge` strips lockfiles, checks the small-tier context window, tries your `$0.00` local tier first, and escalates at most twice:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-light.svg">
-  <img alt="Flowchart showing context-floor check, $0.00 local fast tier, max-2 escalation, and structured arbitration returning verification_needed true" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/routing-critique-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/routing-critique-light.svg">
+  <img width="100%" alt="Flowchart showing context-floor check, $0.00 local fast tier, max-2 escalation, and structured arbitration returning verification_needed true" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/routing-critique-light.svg">
 </picture>
 
 Every response includes `backend_used`, `tier`, `escalated`, `redactions_applied`, and `verification_needed: true`. Your host agent should verify cited file paths and run local tests before accepting a change.
@@ -122,9 +122,9 @@ Every response includes `backend_used`, `tier`, `escalated`, `redactions_applied
 Every safety gate runs in Node.js code before dispatch instead of asking an LLM to police itself:
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-light.svg">
-  <img alt="Six compensating Layer-1 Node.js safety gates: Secret Redaction, Privacy Airlock, Hard Budget Cap, Hardware and VRAM Guard, SSRF and Redirect Block, and Injection Fence and Path Guard" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/safety-stack-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/safety-stack-light.svg">
+  <img width="100%" alt="Six compensating Layer-1 Node.js safety gates: Secret Redaction, Privacy Airlock, Hard Budget Cap, Hardware and VRAM Guard, SSRF and Redirect Block, and Injection Fence and Path Guard" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/safety-stack-light.svg">
 </picture>
 
 ---

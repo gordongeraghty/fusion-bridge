@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 436" role="img" aria-labelledby="architecture-dark-title architecture-dark-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 436" width="960" height="436" role="img" aria-labelledby="architecture-dark-title architecture-dark-desc">
   <title id="architecture-dark-title">How Fusion Bridge Routes Tasks Safely</title>
   <desc id="architecture-dark-desc">Host agent connects over local stdio to Fusion Bridge, where the Layer-1 Safety Gate enforces secret redaction and $0.00 default caps before routing to local inference, opt-in cloud providers, or compute adapters.</desc>
   <defs>

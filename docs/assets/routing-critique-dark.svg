@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 468" role="img" aria-labelledby="routing-critique-dark-title routing-critique-dark-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 468" width="960" height="468" role="img" aria-labelledby="routing-critique-dark-title routing-critique-dark-desc">
   <title id="routing-critique-dark-title">Smart Routing and Cross-Family Critique Flow</title>
   <desc id="routing-critique-dark-desc">Incoming task or diff passes Context-Floor and Pack, routes to Local Fast Tier at $0.00 when it fits, or escalates up to two hops to Deep or Cross-Family critique and Structured Arbitration before returning a claim with verification_needed true.</desc>
   <defs>

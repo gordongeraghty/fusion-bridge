@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 492" role="img" aria-labelledby="safety-stack-dark-title safety-stack-dark-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 492" width="960" height="492" role="img" aria-labelledby="safety-stack-dark-title safety-stack-dark-desc">
   <title id="safety-stack-dark-title">Deterministic Layer-1 Safety Stack</title>
   <desc id="safety-stack-dark-desc">Six compensating Node.js safety gates inspect every request in order: Secret Redaction, Privacy Airlock, Hard Budget Cap, Hardware and VRAM Guard, SSRF and Redirect Block, and Injection Fence and Path Guard.</desc>
   <defs>
