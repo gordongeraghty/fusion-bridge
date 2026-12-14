@@ -17,7 +17,7 @@ import { runStatusTool } from "../tools/status.mjs";
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const MCP_SERVER_INFO = Object.freeze({
   name: "fusion-bridge",
-  version: "2.0.0",
+  version: "2.0.1",
 });
 
 /**

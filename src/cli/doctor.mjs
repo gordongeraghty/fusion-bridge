@@ -568,7 +568,7 @@ export async function runDoctor(options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const deps = options.deps ?? {};
   const offline = Boolean(options.offline) || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
-  const version = options.version ?? "2.0.0";
+  const version = options.version ?? "2.0.1";
 
   const checks = [];
   let activeConfig = DEFAULT_CONFIG;

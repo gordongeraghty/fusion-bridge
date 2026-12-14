@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const saved = localStorage.getItem("color-scheme");
+      if (saved === "light" || saved === "dark") {
+        document.querySelector('meta[name="color-scheme"]').content = saved;
+      }
+    } catch {}
+  </script>
+  <title>Fusion Bridge — Zero-Dependency Local-First MCP Router</title>
+  <meta name="description" content="Zero-dependency Node.js 18+ MCP bridge for routing routine tasks to free local models, running cross-family critiques, and enforcing deterministic Layer-1 secret and budget gates.">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: light-dark(#f6f7f9, #111827);
+      --paper-2: light-dark(#ebeef3, #1e293b);
+      --card: light-dark(#ffffff, #182235);
+      --ink: light-dark(#111827, #f3f4f6);
+      --muted: light-dark(#475569, #cbd5e1);
+      --soft: light-dark(#526074, #94a3b8);
+      --rule: light-dark(rgba(17, 24, 39, 0.13), rgba(243, 244, 246, 0.14));
+      --rule-solid: light-dark(#cbd5e1, #3b495e);
+      --accent: light-dark(#1d5fa7, #38bdf8);
+      --accent-ink: light-dark(#ffffff, #0b1220);
+      --accent-tint: light-dark(rgba(29, 95, 167, 0.08), rgba(56, 189, 248, 0.12));
+      --link: light-dark(#5b3fd6, #a78bfa);
+      --font-sans: Arial, Helvetica, Verdana, sans-serif;
+
+      &:has(> head > meta[name="color-scheme"][content="dark"]) {
+        color-scheme: dark;
+      }
+      &:has(> head > meta[name="color-scheme"][content="light"]) {
+        color-scheme: light;
+      }
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      font-family: var(--font-sans);
+      background: var(--paper);
+      color: var(--ink);
+      line-height: 1.55;
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 2px;
+    }
+
+    code, pre, kbd {
+      font-family: var(--font-sans);
+      font-size: 0.9em;
+    }
+
+    .wrap {
+      max-width: 1040px;
+      margin-inline: auto;
+      padding-inline: 20px;
+    }
+
+    /* Header & Theme Toggle */
+    .site-header {
+      border-block-end: 1px solid var(--rule);
+      background: var(--paper);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+
+    .header-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-block: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 1rem;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      font-size: 0.875rem;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .nav-links a:hover,
+    .nav-links a:focus-visible {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-inline-size: 24px;
+      min-block-size: 32px;
+      padding: 6px 12px;
+      border: 1px solid var(--rule-solid);
+      border-radius: 6px;
+      background: var(--card);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .theme-btn:hover {
+      border-color: var(--accent);
+    }
+
+    /* Theme icon/text branching (dark-mode-toggle) */
+    .theme-btn .label-light { display: none; }
+    .theme-btn .label-dark { display: inline; }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-btn .label-dark { display: none; }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .theme-btn .label-light { display: inline; }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-btn .label-dark { display: none; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .theme-btn .label-light { display: inline; }
+
+    /* Hero */
+    .hero {
+      padding-block: 44px 32px;
+      border-block-end: 1px solid var(--rule);
+    }
+
+    .eyebrow {
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--soft);
+      margin-block-end: 8px;
+    }
+
+    h1 {
+      font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+      line-height: 1.18;
+      margin: 0 0 12px;
+      letter-spacing: -0.01em;
+    }
+
+    .lead {
+      font-size: 1.0625rem;
+      color: var(--muted);
+      max-width: 68ch;
+      margin: 0 0 20px;
+    }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-block-end: 24px;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--rule-solid);
+      background: var(--card);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .pill-accent {
+      border-color: var(--accent);
+      background: var(--accent-tint);
+      color: var(--accent);
+    }
+
+    section {
+      padding-block: 36px;
+      border-block-end: 1px solid var(--rule);
+    }
+
+    h2 {
+      font-size: 1.375rem;
+      margin: 0 0 8px;
+    }
+
+    .section-desc {
+      color: var(--muted);
+      margin: 0 0 20px;
+      max-width: 72ch;
+    }
+
+    /* Diagram Container & Theme Switching */
+    .diagram-frame {
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--paper);
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .diagram-frame img {
+      width: 100%;
+      min-width: 960px;
+      height: auto;
+      display: block;
+    }
+
+    .diagram-frame img.diagram-dark { display: none; }
+    .diagram-frame img.diagram-light { display: block; }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .diagram-frame img.diagram-light { display: none; }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .diagram-frame img.diagram-dark { display: block; }
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .diagram-frame img.diagram-light { display: none; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) .diagram-frame img.diagram-dark { display: block; }
+
+    @media print {
+      .diagram-frame { overflow-x: visible; }
+      .diagram-frame img { min-width: 0; }
+    }
+
+    /* Tabs (modern-web-guidance: single row, ::after underline, hidden="until-found" + inner wrapper) */
+    .builder-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+    }
+
+    @media (min-width: 820px) {
+      .builder-grid {
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
+      }
+    }
+
+    .card-box {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      padding: 18px;
+    }
+
+    .tablist {
+      display: flex;
+      gap: 4px;
+      overflow-x: auto;
+      border-block-end: 1px solid var(--rule);
+      margin-block-end: 14px;
+    }
+
+    [role="tab"] {
+      position: relative;
+      flex: none;
+      background: transparent;
+      border: 0;
+      padding: 10px 12px;
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    [role="tab"]:hover {
+      color: var(--ink);
+    }
+
+    [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .panel-body {
+      padding-block-start: 4px;
+    }
+
+    .panel-note {
+      font-size: 0.875rem;
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+
+    /* Preset selector buttons */
+    .preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-block-end: 12px;
+    }
+
+    .preset-btn {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--rule-solid);
+      background: var(--paper-2);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .preset-btn[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    /* Copy Button & Code Block (modern-web-guidance: command/commandfor + outer status tip) */
+    .code-wrap {
+      position: relative;
+      background: var(--paper-2);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+    }
+
+    .code-wrap pre {
+      margin: 0;
+      padding: 14px 76px 14px 14px;
+      overflow-x: auto;
+      font-size: 0.8125rem;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+
+    .copy {
+      position: absolute;
+      inset-block-start: 8px;
+      inset-inline-end: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .copy-button {
+      min-inline-size: 24px;
+      min-block-size: 28px;
+      padding: 4px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--rule-solid);
+      background: var(--card);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .copy-button:hover {
+      border-color: var(--accent);
+    }
+
+    .copy-button[data-copied] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .tip {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--accent);
+      opacity: 0;
+      transition: opacity 0.15s ease;
+      pointer-events: none;
+    }
+
+    .copy-button[data-copied] + .tip,
+    .copy-button[data-failed] + .tip {
+      opacity: 1;
+    }
+
+    /* Responsive Tables (modern-web-guidance: sticky headers + @container stacked cards) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      container-type: inline-size;
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--card);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      text-align: left;
+      font-size: 0.9rem;
+    }
+
+    caption {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    thead th {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      background: var(--paper-2);
+      color: var(--ink);
+      font-weight: 700;
+      padding: 12px 14px;
+      border-block-end: 1px solid var(--rule-solid);
+    }
+
+    tbody th,
+    tbody td {
+      padding: 12px 14px;
+      border-block-end: 1px solid var(--rule);
+      vertical-align: top;
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      background: var(--card);
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    tbody tr:last-child th,
+    tbody tr:last-child td {
+      border-block-end: 0;
+    }
+
+    @container (width < 600px) {
+      .table-wrapper table,
+      .table-wrapper thead,
+      .table-wrapper tbody,
+      .table-wrapper tr,
+      .table-wrapper th,
+      .table-wrapper td {
+        display: block;
+      }
+
+      .table-wrapper thead {
+        display: none;
+      }
+
+      .table-wrapper tr {
+        margin-block-end: 12px;
+        border: 1px solid var(--rule);
+        border-radius: 6px;
+        overflow: hidden;
+      }
+
+      .table-wrapper tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--paper-2);
+        border-block-end: 1px solid var(--rule);
+      }
+
+      .table-wrapper td {
+        border-block-end: 1px solid var(--rule);
+      }
+
+      #tools-table td:nth-child(2)::before { content: "Purpose: "; font-weight: 700; color: var(--soft); }
+      #tools-table td:nth-child(3)::before { content: "When to use: "; font-weight: 700; color: var(--soft); }
+
+      #presets-table td:nth-child(2)::before { content: "Spend Default: "; font-weight: 700; color: var(--soft); }
+      #presets-table td:nth-child(3)::before { content: "Best For: "; font-weight: 700; color: var(--soft); }
+    }
+
+    /* Accordion FAQ (modern-web-guidance: details + ::before marker + ::details-content) */
+    .accordion details {
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      background: var(--card);
+      margin-block-end: 10px;
+    }
+
+    .accordion summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .accordion summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .accordion summary::before {
+      content: "";
+      inline-size: 8px;
+      block-size: 8px;
+      flex-shrink: 0;
+      border-inline-end: 2px solid var(--accent);
+      border-block-end: 2px solid var(--accent);
+      rotate: -45deg;
+    }
+
+    .accordion details[open] > summary::before {
+      rotate: 45deg;
+    }
+
+    .accordion .faq-body {
+      padding: 0 16px 14px 34px;
+      color: var(--muted);
+      font-size: 0.9375rem;
+    }
+
+    .accordion details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    .accordion details:not([open])::details-content {
+      block-size: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .accordion summary::before {
+        transition: rotate 0.2s ease;
+      }
+      .accordion details::details-content {
+        transition: block-size 0.25s ease-in-out, content-visibility 0.25s ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    footer {
+      padding-block: 28px 40px;
+      color: var(--soft);
+      font-size: 0.875rem;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#top">
+        <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="#111827"/>
+          <path d="M18 22h28M18 32h20M18 42h28" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="46" cy="32" r="5" fill="#a78bfa"/>
+        </svg>
+        <span>Fusion Bridge v2.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Page sections">
+        <a href="#how-it-works">Architecture</a>
+        <a href="#setup">Setup Builder</a>
+        <a href="#tools">Tools</a>
+        <a href="#safety">Safety</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/gordongeraghty/fusion-bridge">GitHub</a>
+        <a href="https://www.npmjs.com/package/fusion-bridge">npm</a>
+        <button id="theme-toggle" type="button" class="theme-btn" aria-label="Toggle color theme">
+          <span class="label-dark">Switch to dark</span>
+          <span class="label-light">Switch to light</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="wrap">
+    <section class="hero">
+      <div class="eyebrow">Node.js 18+ · Local Stdio MCP Server · Zero Dependencies</div>
+      <h1>Route routine agent work to free local models. Critique across model families.</h1>
+      <p class="lead">
+        Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs
+        (<code>llama-server</code>, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters —
+        with deterministic secret redaction and a strict <strong>$0.00 local-only default</strong>.
+      </p>
+      <div class="pill-row">
+        <span class="pill pill-accent">$0.00 Default Mode</span>
+        <span class="pill">0 Runtime Dependencies</span>
+        <span class="pill">Sigstore Provenance</span>
+        <span class="pill">Windows · macOS · Linux</span>
+      </div>
+
+      <div class="code-wrap">
+        <span class="copy">
+          <button type="button" class="copy-button" command="--copy" commandfor="hero-cmd" aria-label="Copy quickstart command">Copy</button>
+          <span class="tip" role="status"></span>
+        </span>
+        <pre><code id="hero-cmd">npx -y fusion-bridge@2 init &amp;&amp; npx -y fusion-bridge@2 doctor</code></pre>
+      </div>
+    </section>
+
+    <section id="how-it-works">
+      <h2>How Fusion Bridge Works</h2>
+      <p class="section-desc">
+        Every request enters over local stdio, passes through the Layer-1 Safety Gate (secret redaction, privacy airlock, and budget cap), and routes locally by default.
+      </p>
+      <div class="diagram-frame">
+        <img class="diagram-light" src="./assets/architecture-light.svg" alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters">
+        <img class="diagram-dark" src="./assets/architecture-dark.svg" alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters">
+      </div>
+    </section>
+
+    <section id="setup">
+      <h2>Interactive Setup &amp; Preset Builder</h2>
+      <p class="section-desc">
+        Pick your MCP host on the left to copy its client config, and choose a starter preset on the right to inspect <code>~/.config/fusion-bridge/config.json</code>.
+      </p>
+
+      <div class="builder-grid">
+        <div class="card-box">
+          <div class="tablist" role="tablist" aria-label="MCP host configuration">
+            <button type="button" role="tab" id="tab-antigravity" aria-selected="true" tabindex="0">Antigravity</button>
+            <button type="button" role="tab" id="tab-claude" aria-selected="false" tabindex="-1">Claude Code</button>
+            <button type="button" role="tab" id="tab-cursor" aria-selected="false" tabindex="-1">Cursor</button>
+            <button type="button" role="tab" id="tab-windsurf" aria-selected="false" tabindex="-1">Windsurf</button>
+            <button type="button" role="tab" id="tab-codex" aria-selected="false" tabindex="-1">Codex</button>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-antigravity" tabindex="0">
+            <div class="panel-body">
+              <p class="panel-note">Add to <code>mcp_config.json</code> (auto-updates within <code>v2.x</code>):</p>
+              <div class="code-wrap">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-antigravity" aria-label="Copy Antigravity MCP config">Copy</button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <pre><code id="cfg-antigravity">{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@2"]
+    }
+  }
+}</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-claude" hidden="until-found">
+            <div class="panel-body">
+              <p class="panel-note">Register via the Claude Code CLI:</p>
+              <div class="code-wrap">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-claude" aria-label="Copy Claude Code CLI command">Copy</button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <pre><code id="cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@2</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-cursor" hidden="until-found">
+            <div class="panel-body">
+              <p class="panel-note">Add to <code>~/.cursor/mcp.json</code>:</p>
+              <div class="code-wrap">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-cursor" aria-label="Copy Cursor MCP config">Copy</button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <pre><code id="cfg-cursor">{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@2"]
+    }
+  }
+}</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-windsurf" hidden="until-found">
+            <div class="panel-body">
+              <p class="panel-note">Add to <code>~/.codeium/windsurf/mcp_config.json</code>:</p>
+              <div class="code-wrap">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-windsurf" aria-label="Copy Windsurf MCP config">Copy</button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <pre><code id="cfg-windsurf">{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@2"]
+    }
+  }
+}</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div role="tabpanel" aria-labelledby="tab-codex" hidden="until-found">
+            <div class="panel-body">
+              <p class="panel-note">Add to <code>~/.codex/config.toml</code>:</p>
+              <div class="code-wrap">
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-codex" aria-label="Copy Codex TOML config">Copy</button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <pre><code id="cfg-codex">[mcp_servers.fusion-bridge]
+command = "npx"
+args = ["-y", "fusion-bridge@2"]</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card-box">
+          <div class="eyebrow">Starter Preset Preview</div>
+          <div class="preset-row" role="group" aria-label="Choose starter preset">
+            <button type="button" class="preset-btn" data-preset="local-only" aria-pressed="true">local-only ($0)</button>
+            <button type="button" class="preset-btn" data-preset="budget-hybrid" aria-pressed="false">budget-hybrid</button>
+            <button type="button" class="preset-btn" data-preset="cloud-multi-model" aria-pressed="false">cloud-multi-model</button>
+            <button type="button" class="preset-btn" data-preset="research-multicloud" aria-pressed="false">research-multicloud</button>
+          </div>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="preset-json" aria-label="Copy preset config JSON">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre><code id="preset-json">{
+  "schema_version": 1,
+  "preset": "local-only",
+  "privacy_mode": "local-only",
+  "max_cost_usd": 0.0,
+  "max_escalations": 2
+}</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tools">
+      <h2>MCP Tools &amp; Presets</h2>
+      <p class="section-desc">
+        Four core tools are always registered. <code>fusion_dispatch</code> activates only when a CLI or HTTP compute adapter is configured.
+      </p>
+
+      <div tabindex="0" role="region" aria-labelledby="tools-caption" class="table-wrapper" style="margin-block-end: 20px;">
+        <table id="tools-table">
+          <caption id="tools-caption">Fusion Bridge MCP Tool Surface</caption>
+          <thead>
+            <tr>
+              <th>Tool</th>
+              <th>Purpose</th>
+              <th>When to use</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th><code>fusion_status</code></th>
+              <td>Live GPU/CPU headroom, discovered local servers, circuit breakers, and Savings Scorecard.</td>
+              <td>Start of a session or before heavy delegation or fan-out.</td>
+            </tr>
+            <tr>
+              <th><code>fusion_delegate</code></th>
+              <td>Bounded <code>text</code> and <code>image</code> offload with <code>accept</code>, <code>constraints</code>, and <code>escalate</code>.</td>
+              <td>Boilerplate, log triage, summarization, structured extraction, screenshot checks.</td>
+            </tr>
+            <tr>
+              <th><code>fusion_critique</code></th>
+              <td>Cross-family adversarial review with <code>VERIFIED</code> / <code>VERIFIED_WITH_CAVEATS</code> / <code>REFUTED</code> verdicts.</td>
+              <td>Auditing risky diffs, security changes, or architecture specs before shipping.</td>
+            </tr>
+            <tr>
+              <th><code>fusion_fanout</code></th>
+              <td>Parallel multi-lens critiques or batch subtasks in one call; serialized on single-GPU hosts.</td>
+              <td>Running multiple independent reviews or subtasks without OOM risk.</td>
+            </tr>
+            <tr>
+              <th><code>fusion_dispatch</code></th>
+              <td>Dispatches async jobs to configured CLI or HTTP adapters (Colab, Modal, RunPod, Slurm).</td>
+              <td>Heavy training, evals, or batch compute when an adapter is enabled.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div tabindex="0" role="region" aria-labelledby="presets-caption" class="table-wrapper">
+        <table id="presets-table">
+          <caption id="presets-caption">Starter Presets</caption>
+          <thead>
+            <tr>
+              <th>Preset</th>
+              <th>Spend Default</th>
+              <th>Best For</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th><code>local-only</code> (default)</th>
+              <td><code>$0.00</code></td>
+              <td>Air-gapped loopback inference only (<code>llama-server</code>, Ollama, LM Studio, vLLM).</td>
+            </tr>
+            <tr>
+              <th><code>budget-hybrid</code></th>
+              <td>Capped</td>
+              <td>Local-first routing with up to 2 escalation hops to low-cost or frontier cloud APIs.</td>
+            </tr>
+            <tr>
+              <th><code>cloud-multi-model</code></th>
+              <td>Capped</td>
+              <td>GPU-less laptops routing across OpenAI, Anthropic, Gemini, OpenRouter, or Groq keys.</td>
+            </tr>
+            <tr>
+              <th><code>research-multicloud</code></th>
+              <td>Capped</td>
+              <td>Enables external CLI/HTTP compute adapters (<code>fusion_dispatch</code>) alongside local/cloud models.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="routing">
+      <h2>Smart Routing &amp; Cross-Family Critique</h2>
+      <p class="section-desc">
+        Context-floor guards drop lockfiles and auto-bump oversized payloads before dispatch, keeping small local models fast and reliable.
+      </p>
+      <div class="diagram-frame">
+        <img class="diagram-light" src="./assets/routing-critique-light.svg" alt="Smart routing and cross-family critique flowchart from Task or Code Diff to Verified Claim">
+        <img class="diagram-dark" src="./assets/routing-critique-dark.svg" alt="Smart routing and cross-family critique flowchart from Task or Code Diff to Verified Claim">
+      </div>
+    </section>
+
+    <section id="safety">
+      <h2>Deterministic Layer-1 Safety Stack</h2>
+      <p class="section-desc">
+        All safety boundaries execute in deterministic Node.js code before any request leaves your machine — never delegated to an LLM.
+      </p>
+      <div class="diagram-frame">
+        <img class="diagram-light" src="./assets/safety-stack-light.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
+        <img class="diagram-dark" src="./assets/safety-stack-dark.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
+      </div>
+    </section>
+
+    <section id="faq" class="accordion" aria-labelledby="faq-heading">
+      <h2 id="faq-heading">Frequently Asked Questions</h2>
+      <details>
+        <summary>Can Fusion Bridge spend my cloud API keys without permission?</summary>
+        <div class="faq-body">
+          No. Unconfigured installs default to <code>local-only</code> with <code>max_cost_usd: 0.0</code>. Paid cloud providers are blocked unless you explicitly opt into a cloud or hybrid preset.
+        </div>
+      </details>
+      <details>
+        <summary>Why is fusion_dispatch missing from my MCP tool list?</summary>
+        <div class="faq-body">
+          <code>fusion_dispatch</code> is adapter-activated. It registers in <code>tools/list</code> only when you enable at least one CLI or HTTP compute adapter in <code>~/.config/fusion-bridge/config.json</code>.
+        </div>
+      </details>
+      <details>
+        <summary>How does offline or air-gapped mode work?</summary>
+        <div class="faq-body">
+          In <code>local-only</code> or <code>--offline</code> mode, Fusion Bridge disables daily npm update checks and blocks all non-loopback network requests, routing strictly to <code>127.0.0.1</code> or <code>localhost</code>.
+        </div>
+      </details>
+      <details>
+        <summary>Why does every response include verification_needed: true?</summary>
+        <div class="faq-body">
+          Delegated outputs and cross-family critiques are treated as claims, not proof. Your primary host agent should verify cited file paths and run local tests before accepting changes.
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <span>MIT License · Zero runtime dependencies · Node.js 18+</span>
+    <span>
+      <a href="https://github.com/gordongeraghty/fusion-bridge">Repository</a> ·
+      <a href="https://www.npmjs.com/package/fusion-bridge">npm Package</a>
+    </span>
+  </footer>
+
+  <script>
+    // 1. Dark Mode Toggle (modern-web-guidance: two-state toggle, revert to system when matching OS)
+    (function () {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const btn = document.getElementById("theme-toggle");
+      const mql = window.matchMedia("(prefers-color-scheme: dark)");
+
+      function currentRendered() {
+        if (meta.content === "dark" || meta.content === "light") return meta.content;
+        return mql.matches ? "dark" : "light";
+      }
+
+      btn.addEventListener("click", () => {
+        const target = currentRendered() === "dark" ? "light" : "dark";
+        const system = mql.matches ? "dark" : "light";
+        try {
+          if (target === system) {
+            localStorage.removeItem("color-scheme");
+            meta.content = "light dark";
+          } else {
+            localStorage.setItem("color-scheme", target);
+            meta.content = target;
+          }
+        } catch {
+          meta.content = target === system ? "light dark" : target;
+        }
+      });
+
+      window.addEventListener("storage", (e) => {
+        if (e.key === "color-scheme") {
+          meta.content = (e.newValue === "light" || e.newValue === "dark") ? e.newValue : "light dark";
+        }
+      });
+    })();
+
+    // 2. Host Config Tabs (modern-web-guidance: hidden="until-found" + beforematch + keyboard nav)
+    (function () {
+      const tablist = document.querySelector('[role="tablist"]');
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+      function selectTab(tab) {
+        tabs.forEach((t, i) => {
+          const active = t === tab;
+          t.setAttribute("aria-selected", String(active));
+          t.tabIndex = active ? 0 : -1;
+          const panel = panels[i];
+          if (active) {
+            panel.hidden = false;
+            panel.tabIndex = 0;
+          } else {
+            panel.hidden = "until-found";
+            panel.removeAttribute("tabindex");
+          }
+        });
+      }
+
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => selectTab(tab));
+        tab.addEventListener("keydown", (e) => {
+          const idx = tabs.indexOf(tab);
+          let next = null;
+          if (e.key === "ArrowRight") next = tabs[(idx + 1) % tabs.length];
+          else if (e.key === "ArrowLeft") next = tabs[(idx - 1 + tabs.length) % tabs.length];
+          else if (e.key === "Home") next = tabs[0];
+          else if (e.key === "End") next = tabs[tabs.length - 1];
+          if (next) {
+            e.preventDefault();
+            next.focus();
+            selectTab(next);
+          }
+        });
+      });
+
+      panels.forEach((panel, i) => {
+        panel.addEventListener("beforematch", () => selectTab(tabs[i]));
+      });
+    })();
+
+    // 3. Preset Preview Switcher
+    (function () {
+      const PRESETS = {
+        "local-only": {
+          schema_version: 1,
+          preset: "local-only",
+          privacy_mode: "local-only",
+          max_cost_usd: 0.0,
+          max_escalations: 2
+        },
+        "budget-hybrid": {
+          schema_version: 1,
+          preset: "budget-hybrid",
+          privacy_mode: "hybrid-capped",
+          max_cost_usd: 2.0,
+          max_escalations: 2
+        },
+        "cloud-multi-model": {
+          schema_version: 1,
+          preset: "cloud-multi-model",
+          privacy_mode: "cloud-capped",
+          max_cost_usd: 5.0,
+          max_escalations: 2
+        },
+        "research-multicloud": {
+          schema_version: 1,
+          preset: "research-multicloud",
+          privacy_mode: "hybrid-capped",
+          max_cost_usd: 5.0,
+          max_escalations: 2,
+          adapters: { enabled: true }
+        }
+      };
+
+      const buttons = Array.from(document.querySelectorAll(".preset-btn"));
+      const code = document.getElementById("preset-json");
+      buttons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          code.textContent = JSON.stringify(PRESETS[btn.dataset.preset], null, 2);
+        });
+      });
+    })();
+
+    // 4. Copy Buttons (modern-web-guidance: Invoker Commands + CommandEvent fallback + VoiceOver dedup)
+    (function () {
+      const timers = new WeakMap();
+      let lastMessage = "";
+
+      function report(button, ok) {
+        const tip = button.nextElementSibling;
+        clearTimeout(timers.get(button));
+        button.removeAttribute("data-copied");
+        button.removeAttribute("data-failed");
+        let message = ok ? "Copied" : "Copy failed";
+        if (message === lastMessage) message += "\u00A0";
+        lastMessage = message;
+        tip.textContent = "";
+        void button.offsetWidth;
+        button.setAttribute(ok ? "data-copied" : "data-failed", "");
+        requestAnimationFrame(() => { tip.textContent = message; });
+        timers.set(button, setTimeout(() => {
+          button.removeAttribute("data-copied");
+          button.removeAttribute("data-failed");
+          tip.textContent = "";
+        }, 2000));
+      }
+
+      async function copy(button, target) {
+        const text = target.matches("input, textarea") ? target.value : target.innerText.trim();
+        if (!text) return;
+        try {
+          await navigator.clipboard.writeText(text);
+          report(button, true);
+        } catch {
+          report(button, false);
+        }
+      }
+
+      document.addEventListener("command", (event) => {
+        if (event.command === "--copy" && event.target) {
+          copy(event.source, event.target);
+        }
+      }, true);
+
+      if (!("CommandEvent" in window)) {
+        document.addEventListener("click", (event) => {
+          if (event.defaultPrevented) return;
+          const button = event.target.closest('button[command="--copy"]');
+          if (!button) return;
+          const target = document.getElementById(button.getAttribute("commandfor"));
+          if (target) copy(button, target);
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

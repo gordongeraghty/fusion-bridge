@@ -1,18 +1,33 @@
-# Fusion Bridge (`fusion-bridge` v2.0)
+# Fusion Bridge (`fusion-bridge`)
 
-> **Zero-dependency, cross-OS, host- and model-family-agnostic task, critique, and compute routing MCP bridge.**
+[![npm version](https://img.shields.io/npm/v/fusion-bridge?color=1d5fa7)](https://www.npmjs.com/package/fusion-bridge)
+[![License: MIT](https://img.shields.io/badge/license-MIT-1d5fa7.svg)](LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-1d5fa7.svg)](package.json)
+[![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18.0.0-1d5fa7.svg)](package.json)
 
-`fusion-bridge` is a free, open-source Node.js 18+ local `stdio` MCP server that runs **100% locally on your machine** (`$0.00` developer hosting). It works with any MCP-compatible host — **Antigravity, Claude Code, Cursor, Windsurf, Codex**, and custom clients — across **Windows, macOS, and Linux**.
+**Route routine agent tasks to free local models, run cross-family code critiques, and enforce deterministic secret and budget gates — with zero runtime dependencies.**
 
-If you skip configuration completely, `fusion-bridge` auto-discovers your local hardware and inference servers and defaults safely to **`$0.00` local-first mode** — it never silently spends paid API keys.
+`fusion-bridge` is a local `stdio` MCP server for **Antigravity, Claude Code, Cursor, Windsurf, and Codex** across **Windows, macOS, and Linux**. Without any configuration, it auto-discovers your local GPU and inference servers (`llama-server`, Ollama, LM Studio, vLLM) and stays strictly in **`$0.00` local-first mode**.
+
+**[Interactive Docs & Config Builder](https://gordongeraghty.github.io/fusion-bridge/)** · **[Universal Host Guide](AGENTS.md)** · **[Recipes](recipes/README.md)** · **[Architecture Spec](docs/VISION_V2.md)**
 
 ---
 
-## Quickstart (30 Seconds)
+## How Fusion Bridge Works
 
-### Option A: Seamless Auto-Updating `v2.x` (Recommended)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-light.svg">
+  <img alt="How Fusion Bridge routes tasks safely from your host agent through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/architecture-light.svg">
+</picture>
 
-Add `fusion-bridge` to your MCP host config using `npx -y fusion-bridge@2`. Your client automatically picks up `v2.x` fixes and improvements on restart without crossing `v3` breaking boundaries:
+---
+
+## 30-Second Setup
+
+### Option A: Auto-Updating `v2.x` (Recommended)
+
+Add `fusion-bridge` to your MCP host config. Your client picks up `v2.x` fixes on restart without crossing `v3` breaking changes:
 
 ```json
 {
@@ -25,12 +40,15 @@ Add `fusion-bridge` to your MCP host config using `npx -y fusion-bridge@2`. Your
 }
 ```
 
-### Option B: Pinned / Offline Opt-Out
+- **Antigravity:** Add to `mcp_config.json` (or install as a plugin with [plugin.json](plugin.json)).
+- **Claude Code:** Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@2` or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json).
+- **Cursor / Windsurf:** Paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`.
+- **Codex:** Add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@2"]` to `~/.codex/config.toml`.
 
-Prefer an exact pinned version or air-gapped environment? Install globally once and invoke the binary directly:
+### Option B: Pinned / Offline Install
 
 ```bash
-npm install -g fusion-bridge@2.0.0
+npm install -g fusion-bridge@2.0.1
 ```
 
 ```json
@@ -43,90 +61,108 @@ npm install -g fusion-bridge@2.0.0
 }
 ```
 
-*(The cached once-per-day non-blocking update check in `fusion_status` automatically disables itself in offline / `local-only` mode.)*
-
-### Optional 30-Second Onboarding & Live Self-Test
+### Optional Onboarding & Live Self-Test
 
 ```bash
-# 1. Discover hardware, local models, and API key presence; write ~/.config/fusion-bridge/config.json
+# Discover hardware, local models, and API keys; write ~/.config/fusion-bridge/config.json
 npx fusion-bridge init
 
-# 2. Run a 15-second live safety, redaction, airlock, and connectivity self-test
+# Run a 15-second live safety, redaction, airlock, and connectivity check
 npx fusion-bridge doctor
 
-# Air-gapped / offline verification (no network calls)
+# Air-gapped / offline verification (zero network calls)
 npx fusion-bridge doctor --offline
 ```
 
-`init` is completely optional and re-runnable at any time (for hardware upgrades, new VMs, or adding adapters).
+---
+
+## Which Tool Should I Use?
+
+`fusion-bridge` exposes **4 core tools** and **1 adapter-activated tool** (`fusion_dispatch`):
+
+| Task | MCP Tool | What It Does |
+| :--- | :--- | :--- |
+| Check GPUs, local servers & savings | **`fusion_status`** | Discovers NVIDIA/Apple/AMD/CPU headroom, active preset, circuit breakers, and local Savings & Health Scorecard. |
+| Offload boilerplate, triage, or screenshots | **`fusion_delegate`** | Runs bounded `text` or `image` tasks with explicit `accept` / `constraints` contracts and optional `escalate: true`. |
+| Review a diff or plan across model families | **`fusion_critique`** | Audits code or specs using `correctness`, `security`, `hallucination`, and `scope_drift` lenses with structured JSON arbitration. |
+| Run parallel critiques or batch subtasks | **`fusion_fanout`** | Executes multiple tasks in one call — concurrent on cloud/multi-GPU, safely serialized on single-GPU local hosts. |
+| Launch external GPU/cluster jobs | **`fusion_dispatch`** | Appears in `tools/list` **only** when a CLI or HTTP adapter (Colab, Kaggle, Modal, RunPod, Slurm) is configured. |
+
+### Everyday Shortcuts
+
+- **`/fusion-offload`** ([SKILL.md](skills/fusion-offload/SKILL.md)) — Peel off bounded subtasks from your primary frontier agent.
+- **`/cross-critique`** ([SKILL.md](skills/cross-critique/SKILL.md)) — Get an anti-hallucination second opinion before merging risky changes.
+- **`@repo-scout` & `@test-runner`** ([agents/](agents/repo-scout.md)) — Keep noisy symbol searches and test logs out of your main context window.
 
 ---
 
-## Four Primary Workflows
+## Smart Routing & Cross-Family Critique
 
-1. **Budget Developer Routing:** Route routine tasks to `$0.00` local models (`llama-server`, Ollama, LM Studio, vLLM) or low-cost tiers and escalate to frontier models only when needed.
-2. **Long-Running Research Bridging:** Pair local sessions with external GPU compute backends (Colab, Kaggle, Modal, RunPod, Slurm, or custom scripts) via pluggable CLI/HTTP adapters — zero vendor lock-in in core.
-3. **Cross-Model Critique (`/cross-critique`):** Get anti-hallucination second opinions across distinct model families using adversarial refutation lenses (`correctness`, `security`, `hallucination`, `scope_drift`) and built-in structured JSON arbitration.
-4. **Everyday Subtask Auto-Offload (`/fusion-offload`):** Peel off bounded subtasks — drafting, extraction, log triage, summarization, and image/screenshot inspection — from your primary frontier agent.
+Before any request leaves your machine, `fusion-bridge` drops lockfiles, checks the small-tier context window, routes cheap-first (`$0.00` local), and escalates at most twice:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-light.svg">
+  <img alt="Flowchart showing context-floor check, $0.00 local fast tier, max-2 escalation, and structured arbitration returning verification_needed true" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/routing-critique-light.svg">
+</picture>
+
+Every response returns provenance metadata (`backend_used`, `tier`, `escalated`, `redactions_applied`, `verification_needed: true`) so host agents verify cited paths and run tests locally instead of trusting external claims blindly.
 
 ---
 
 ## Starter Presets (`~/.config/fusion-bridge/config.json`)
 
-User configuration lives outside the npm package in `~/.config/fusion-bridge/config.json` (`schema_version: 1`) with 4 built-in starter presets:
-
-| Preset | Spend Default | Description |
+| Preset | Spend Default | Best For |
 | :--- | :--- | :--- |
-| **`local-only`** *(default)* | `$0.00` | Air-gapped loopback inference only (`llama-server`, Ollama, LM Studio, vLLM). Never sends data off-machine. |
+| **`local-only`** *(default)* | `$0.00` | Air-gapped loopback inference (`llama-server`, Ollama, LM Studio, vLLM). Never sends data off-machine. |
 | **`budget-hybrid`** | Capped | Local-first routing with controlled escalation (`max_escalations: 2`) to low-cost or frontier cloud APIs. |
-| **`cloud-multi-model`** | Capped | Designed for GPU-less machines routing across cloud providers (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`). |
-| **`research-multicloud`** | Capped | Enables plugged-in CLI/HTTP compute adapters (`fusion_dispatch`) alongside local and cloud models. |
+| **`cloud-multi-model`** | Capped | GPU-less laptops routing across `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY`. |
+| **`research-multicloud`** | Capped | Enables CLI/HTTP compute adapters (`fusion_dispatch`) alongside local and cloud models. |
 
 ---
 
-## MCP Tool Surface
+## Deterministic Layer-1 Safety Stack
 
-`fusion-bridge` exposes **4 core tools + 1 adapter-activated tool**:
+Every safety boundary runs in deterministic Node.js code before dispatch — never delegated to an LLM:
 
-| Tool | Purpose |
-| :--- | :--- |
-| **`fusion_status`** | Live hardware/GPU discovery (NVIDIA, Apple Silicon, AMD, CPU-only), backend capabilities, headroom, active preset, local Savings & Health Scorecard, circuit-breaker state, and read-only tuning hints. |
-| **`fusion_delegate`** | Bounded subtask offload (`text` + `image`) with self-contained contracts (`accept`, `constraints`, `refuse_if_uncertain`), small-tier context-floor guard, smart context packing, and optional cheap-first `escalate: true` ladder. |
-| **`fusion_critique`** | Cross-family adversarial verifier with refutation lenses (`correctness`, `security`, `hallucination`, `scope_drift`), structured JSON verdicts (`VERIFIED` / `VERIFIED_WITH_CAVEATS` / `REFUTED`), and built-in arbitration. |
-| **`fusion_fanout`** | Parallel multi-lens critiques or batch subtasks in one MCP call — concurrent on cloud/multi-GPU, safely queued on single-GPU local hosts. |
-| **`fusion_dispatch`** *(adapter-activated)* | Dispatches heavy/async compute jobs to configured CLI or HTTP adapters. Only appears in `tools/list` when at least one adapter is configured. |
-
-Every tool response includes provenance metadata (`backend_used`, `tier`, `escalated`, `redactions_applied`, `verification_needed: true`) so host agents treat outputs as claims to verify. See [AGENTS.md](AGENTS.md) for the universal host agent guide.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-light.svg">
+  <img alt="Six compensating Layer-1 Node.js safety gates: Secret Redaction, Privacy Airlock, Hard Budget Cap, Hardware and VRAM Guard, SSRF and Redirect Block, and Injection Fence and Path Guard" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/v2.0.1/docs/assets/safety-stack-light.svg">
+</picture>
 
 ---
 
-## Deterministic Layer-1 Safety Gates
+## FAQ
 
-All safety boundaries are enforced in deterministic Node.js code before any dispatch (never delegated to an LLM):
+<details>
+<summary>Does fusion-bridge ever spend my cloud API keys automatically?</summary>
 
-- **Expanded Secret Redaction & Privacy Airlock:** Strips `.env*` diffs, private keys, DB connection URIs, JWTs, Stripe, Slack, Hugging Face, OpenAI, GitHub, AWS, Google, and Bearer tokens. Blocks cloud egress when unredacted secrets or `local_only` / `confidential` markers are detected.
-- **Hard Budget Caps:** Enforces `max_cost_usd` (`0.0` by default) and refuses paid providers unless opted in.
-- **Cross-OS Hardware & VRAM Guards:** Checks live free VRAM/unified memory across NVIDIA (`nvidia-smi`), Apple Silicon (`sysctl`), AMD (`rocm-smi`), or graceful CPU-only fallback.
-- **SSRF & Redirect Protection:** Validates all base URLs (HTTPS required for non-loopback) and sets `redirect: "error"` on every `fetch()`.
-- **Two-Way Prompt-Injection Fencing & Path-Traversal Guard:** Fences untrusted inputs/outputs in randomized boundary tags and constrains local file/image paths to approved workspace boundaries.
-- **Local-Only Observability:** Append-only local JSONL savings & health ledger with circuit breakers and zero remote telemetry.
+No. Unconfigured installs default to `local-only` with `max_cost_usd: 0.0`. Paid cloud providers are only used when you explicitly opt into a cloud/hybrid preset or configure a spend cap.
+
+</details>
+
+<details>
+<summary>Why don't I see fusion_dispatch in my tool list?</summary>
+
+`fusion_dispatch` is adapter-activated. It appears in `tools/list` only after you enable at least one CLI or HTTP compute adapter in `~/.config/fusion-bridge/config.json` (see [adapters/examples/README.md](adapters/examples/README.md)).
+
+</details>
+
+<details>
+<summary>What happens when I run offline or air-gapped?</summary>
+
+In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback network calls (including daily npm update checks) and routes strictly to `127.0.0.1` / `localhost` inference servers.
+
+</details>
 
 ---
 
-## Included Assets, Plugins & Community Templates
+## Included Assets & Further Reading
 
-- **Universal Host Guide:** [AGENTS.md](AGENTS.md)
-- **Skills:** [skills/cross-critique/SKILL.md](skills/cross-critique/SKILL.md), [skills/fusion-offload/SKILL.md](skills/fusion-offload/SKILL.md)
-- **Cross-OS Subagents:** [agents/repo-scout.md](agents/repo-scout.md), [agents/test-runner.md](agents/test-runner.md)
-- **Host Manifests:** [plugin.json](plugin.json) & [mcp_config.json](mcp_config.json) (Antigravity), [.claude-plugin/plugin.json](.claude-plugin/plugin.json) (Claude Code)
+- **Interactive Docs & Config Builder:** [https://gordongeraghty.github.io/fusion-bridge/](https://gordongeraghty.github.io/fusion-bridge/)
+- **Universal Host Agent Guide:** [AGENTS.md](AGENTS.md)
 - **Compute Adapter Templates:** [adapters/examples/README.md](adapters/examples/README.md) (`cli_adapter_template.py` + `http_adapter_template.mjs`)
-- **Starter Recipes:** [recipes/README.md](recipes/README.md)
-- **`llama-server` Router Example:** [examples/llama-server/llama-models.ini.example](examples/llama-server/llama-models.ini.example)
-
----
-
-## Documentation & Contributing
-
-- **Architecture & Product Spec:** [docs/VISION_V2.md](docs/VISION_V2.md)
-- **Security & Portability Audit (`G1`–`G12`):** [docs/HANDOFF_V2_ROADMAP.md](docs/HANDOFF_V2_ROADMAP.md)
-- **Contributing Adapters, Recipes & Fixes:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Starter Recipes & `llama-server` Example:** [recipes/README.md](recipes/README.md), [examples/llama-server/llama-models.ini.example](examples/llama-server/llama-models.ini.example)
+- **Architecture & Security Audit:** [docs/VISION_V2.md](docs/VISION_V2.md), [docs/HANDOFF_V2_ROADMAP.md](docs/HANDOFF_V2_ROADMAP.md)
+- **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · **License:** [MIT](LICENSE)
