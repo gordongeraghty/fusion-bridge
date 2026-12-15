@@ -561,6 +561,7 @@ test("update_check strictly disables remote checks in local-only/offline modes a
     assert.equal(firstCheck.latest_version, "2.3.0");
     assert.equal(firstCheck.update_available, true);
     assert.match(firstCheck.notice, /2\.3\.0/);
+    assert.match(firstCheck.notice, /@latest/);
     assert.equal(fetchCalls, 1);
     assert.equal(lastRedirectMode, "error");
     assert.equal(fs.existsSync(path.join(tmpDir, UPDATE_CACHE_FILENAME)), true);

@@ -1005,7 +1005,9 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.match(html, /Fusion Bridge Telemetry/);
       assert.match(html, /ui\/initialize/);
       assert.match(html, /telemetry_7d/);
-      assert.match(html, /version:\s*"2\.1\.1"/);
+      assert.match(html, /update-banner/);
+      assert.match(html, /update_available/);
+      assert.match(html, /version:\s*"2\.1\.2"/);
       // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
       assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
 

@@ -22,10 +22,10 @@ function readDefaultPackageInfo() {
       version:
         typeof parsed?.version === "string" && parsed.version.trim().length > 0
           ? parsed.version.trim()
-          : "2.1.1",
+          : "2.1.2",
     };
   } catch {
-    return { name: DEFAULT_PACKAGE_NAME, version: "2.1.1" };
+    return { name: DEFAULT_PACKAGE_NAME, version: "2.1.2" };
   }
 }
 
@@ -153,7 +153,7 @@ function buildUpdateNotice(packageName, currentVersion, latestVersion, updateAva
   if (!updateAvailable || !latestVersion) {
     return null;
   }
-  return `Update available: ${packageName} v${latestVersion} (current v${currentVersion}). Upgrade with "npm i -g ${packageName}@latest" or use "npx -y ${packageName}@2".`;
+  return `Update available: ${packageName} v${latestVersion} (current v${currentVersion}). Upgrade with "npm i -g ${packageName}@latest" or use "npx -y ${packageName}@latest".`;
 }
 
 /**

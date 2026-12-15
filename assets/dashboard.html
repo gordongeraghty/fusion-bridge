@@ -131,6 +131,12 @@
     .kv-val { font-family: var(--mono); font-size: 12px; word-break: break-word; font-weight: 500; }
     .filter-row { display: flex; flex-wrap: wrap; gap: 5px; }
     .empty { padding: 18px 10px; text-align: center; color: var(--fg-muted); font-size: 12px; }
+    .update-banner {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--card); border: 1px solid var(--accent); border-left: 4px solid var(--accent);
+      border-radius: 8px; padding: 8px 10px; font-size: 12px;
+    }
+    .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   </style>
 </head>
 <body>
@@ -152,6 +158,8 @@
         <span id="session-badge" class="pill mono">session: —</span>
       </div>
     </div>
+
+    <div id="update-banner" class="update-banner" style="display:none"></div>
 
     <div class="controls">
       <div class="controls-left">
@@ -247,6 +255,8 @@
     (function () {
       const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
       let statusPayload = null;
+      let hostCapabilities = {};
+      let updateDismissed = false;
       let scopeValue = "session";
       let scopeTouchedByUser = false;
       let initialResultReceived = false;
@@ -428,6 +438,31 @@
           .replace(/"/g, "&quot;");
       }
 
+      function renderUpdateBanner(upd) {
+        const el = document.getElementById("update-banner");
+        if (!el) return;
+        if (updateDismissed || !upd || !upd.update_available || !upd.latest_version) {
+          el.style.display = "none";
+          el.innerHTML = "";
+          return;
+        }
+        const cur = escapeHtml(upd.current_version || "?");
+        const lat = escapeHtml(upd.latest_version);
+        const canAsk = Boolean(hostCapabilities && hostCapabilities.message);
+        el.style.display = "flex";
+        el.innerHTML = `
+          <div>
+            <strong>Update available:</strong> Fusion Bridge <span class="mono">v${lat}</span> is ready (running <span class="mono">v${cur}</span>). Want to update?
+          </div>
+          <div class="update-actions">
+            <span class="chip mono">npm i -g fusion-bridge@latest</span>
+            <button type="button" data-upd-action="copy">Copy Command</button>
+            ${canAsk ? '<button type="button" class="primary" data-upd-action="ask">Ask Agent to Update</button>' : ""}
+            <button type="button" data-upd-action="dismiss">Dismiss</button>
+          </div>
+        `;
+      }
+
       function render() {
         if (!statusPayload) return;
         document.getElementById("preset-text").textContent =
@@ -435,6 +470,7 @@
         document.getElementById("session-badge").textContent =
           `session: ${statusPayload.session_id || "cli"}`;
 
+        renderUpdateBanner(statusPayload.update_check);
         renderHardware(statusPayload.hardware, statusPayload);
         const stats = pickStats();
         if (!stats || stats.total_calls === 0) {
@@ -597,6 +633,43 @@
       document.getElementById("refresh-btn").addEventListener("click", () => {
         void refreshStatus();
       });
+      document.getElementById("update-banner").addEventListener("click", async (e) => {
+        const btn = e.target && e.target.closest("[data-upd-action]");
+        if (!btn) return;
+        const action = btn.getAttribute("data-upd-action");
+        if (action === "dismiss") {
+          updateDismissed = true;
+          renderUpdateBanner(null);
+        } else if (action === "copy") {
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+              await navigator.clipboard.writeText("npm i -g fusion-bridge@latest");
+            }
+            btn.textContent = "Copied!";
+            setTimeout(() => {
+              btn.textContent = "Copy Command";
+            }, 1800);
+          } catch {
+            btn.textContent = "Copy manually";
+          }
+        } else if (action === "ask") {
+          const lat = statusPayload?.update_check?.latest_version || "latest";
+          try {
+            await sendRequest("ui/message", {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: `Please update fusion-bridge to @latest (v${lat}) and refresh the MCP server.`,
+                },
+              ],
+            });
+            btn.textContent = "Sent";
+          } catch {
+            btn.textContent = "Unavailable";
+          }
+        }
+      });
 
       window.addEventListener("message", (event) => {
         const msg = event.data;
@@ -640,10 +713,11 @@
 
       sendRequest("ui/initialize", {
         protocolVersion: "2026-01-26",
-        appInfo: { name: "fusion-bridge-dashboard", version: "2.1.1" },
+        appInfo: { name: "fusion-bridge-dashboard", version: "2.1.2" },
         appCapabilities: {},
       })
         .then((res) => {
+          if (res && res.hostCapabilities) hostCapabilities = res.hostCapabilities;
           if (res && res.hostContext) applyHostContext(res.hostContext);
           sendNotification("ui/notifications/initialized", {});
           setTimeout(() => {

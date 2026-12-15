@@ -271,6 +271,12 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
     typeof options.baseDir === "string" && options.baseDir.trim().length > 0
       ? path.resolve(options.baseDir.trim())
       : process.cwd();
+  let canonicalBaseDir = baseDir;
+  try {
+    canonicalBaseDir = fsImpl.realpathSync(baseDir);
+  } catch {
+    canonicalBaseDir = baseDir;
+  }
   const allowedRoots =
     options.allowedRoots !== undefined ? options.allowedRoots : [baseDir];
 
@@ -331,7 +337,7 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
     }
 
     totalBytes += rawBuf.length;
-    const rel = path.relative(baseDir, check.resolvedPath).replace(/\\/g, "/");
+    const rel = path.relative(canonicalBaseDir, check.resolvedPath).replace(/\\/g, "/");
     const displayPath = rel && !rel.startsWith("..") ? rel : String(rawPath).replace(/\\/g, "/").trim();
     const text = rawBuf.toString("utf8");
 
