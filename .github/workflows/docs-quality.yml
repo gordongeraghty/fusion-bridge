@@ -13,6 +13,7 @@ on:
       - ".markdownlint-cli2.jsonc"
       - ".htmlvalidate.json"
       - ".vale.ini"
+      - ".vale/**"
   push:
     branches: [main]
     paths:
@@ -23,6 +24,10 @@ on:
       - ".github/**/*.md"
       - "website/**"
       - ".github/workflows/docs-quality.yml"
+      - ".markdownlint-cli2.jsonc"
+      - ".htmlvalidate.json"
+      - ".vale.ini"
+      - ".vale/**"
   schedule:
     - cron: "0 4 * * *"
     - cron: "0 5 * * 1"
@@ -41,8 +46,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -71,8 +76,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -88,7 +93,7 @@ jobs:
       - name: Run Vale prose & readability check
         uses: errata-ai/vale-action@v3
         with:
-          files: '["README.md", "docs", "website/src/content/docs"]'
+          files: '["README.md", "docs/README.md", "docs/quick-start.md", "docs/configuration.md", "docs/providers.md", "docs/cli-reference.md", "docs/troubleshooting.md", "docs/ARCHITECTURE.md", "docs/ROADMAP.md", "docs/SECURITY_AND_PORTABILITY.md", "website/src/content/docs/index.mdx", "website/src/content/docs/tutorials", "website/src/content/docs/guides", "website/src/content/docs/reference", "website/src/content/docs/explanation"]'
           fail_on_error: false
 
   layer3-nightly-external-links:
@@ -99,7 +104,7 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check external links
         id: lychee
         uses: lycheeverse/lychee-action@v2
@@ -108,7 +113,7 @@ jobs:
           fail: false
       - name: Open issue on broken external links
         if: steps.lychee.outputs.exit_code != 0
-        uses: peter-evans/create-issue-from-file@v5
+        uses: peter-evans/create-issue-from-file@v6
         with:
           title: "Nightly docs external link check found broken URLs"
           content-filepath: ./lychee/out.md
@@ -119,8 +124,8 @@ jobs:
     if: github.event_name == 'schedule' && github.event.schedule == '0 5 * * 1'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

@@ -3,10 +3,30 @@ name: CI
 on:
   pull_request:
     branches: [main, master]
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'website/**'
+      - '.vale/**'
+      - '.vale.ini'
+      - '.markdownlint-cli2.jsonc'
+      - '.htmlvalidate.json'
+      - '.wolf/**'
+      - '.github/workflows/docs-quality.yml'
+      - '.github/workflows/deploy-docs.yml'
   push:
     branches: [main, master]
-    paths-ignore: ['**/*.md', 'docs/**']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+      - 'website/**'
+      - '.vale/**'
+      - '.vale.ini'
+      - '.markdownlint-cli2.jsonc'
+      - '.htmlvalidate.json'
+      - '.wolf/**'
+      - '.github/workflows/docs-quality.yml'
+      - '.github/workflows/deploy-docs.yml'
   workflow_dispatch:
 
 concurrency:
@@ -24,25 +44,63 @@ jobs:
   test-and-doctor:
     name: Test & Doctor (${{ matrix.os }}, Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: [18, 22]
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
+          package-manager-cache: false
 
       - name: Run unit and integration test suite
         run: node --test test/*.test.mjs
 
       - name: Run offline Layer-1 safety self-test
+        run: node bin/fusion-bridge.mjs doctor --offline
+
+      - name: Verify npm package contents
+        run: npm pack --dry-run
+
+  test-and-doctor-macos:
+    name: Test & Doctor (macos-26-intel, Node 18 & 22)
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 18
+        uses: actions/setup-node@v7
+        with:
+          node-version: 18
+          package-manager-cache: false
+
+      - name: Run unit and integration test suite (Node 18)
+        run: node -v && node --test test/*.test.mjs
+
+      - name: Run offline Layer-1 safety self-test (Node 18)
+        run: node bin/fusion-bridge.mjs doctor --offline
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Run unit and integration test suite (Node 22)
+        run: node -v && node --test test/*.test.mjs
+
+      - name: Run offline Layer-1 safety self-test (Node 22)
         run: node bin/fusion-bridge.mjs doctor --offline
 
       - name: Verify npm package contents

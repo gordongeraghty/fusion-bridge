@@ -765,7 +765,7 @@ test("GitHub Actions CI and release workflows enforce cross-OS matrix, offline d
 
   const ciYml = fs.readFileSync(ciPath, "utf8");
   assert.match(ciYml, /ubuntu-latest/);
-  assert.match(ciYml, /macos-latest/);
+  assert.match(ciYml, /macos-26-intel/);
   assert.match(ciYml, /windows-latest/);
   assert.match(ciYml, /18/);
   assert.match(ciYml, /22/);
