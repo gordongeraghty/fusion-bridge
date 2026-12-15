@@ -64,10 +64,7 @@ jobs:
             .github/*.md
             website/src/content/docs/**/*.{md,mdx}
       - name: Check local links and assets
-        uses: lycheeverse/lychee-action@v2
-        with:
-          args: --offline --no-progress --root-dir ${{ github.workspace }}/website/dist --exclude '^https?://' website/dist docs/index.html
-          fail: true
+        run: node website/tests/verify-links.mjs
 
   layer2-a11y-and-readability:
     name: Layer 2 - WCAG 2.2 AA Playwright & Vale
