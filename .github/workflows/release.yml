@@ -34,7 +34,7 @@ jobs:
       - name: Ensure npm >= 11.5.1 for OIDC Trusted Publishing
         run: npm install -g npm@latest
 
-      - name: Verify tag matches package.json version
+      - name: Verify tag matches package.json and server.json versions
         run: |
           PKG_VERSION="$(node -p "require('./package.json').version")"
           EXPECTED_TAG="v${PKG_VERSION}"
@@ -42,6 +42,14 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match package.json version ${EXPECTED_TAG}" >&2
             exit 1
           fi
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const srv = JSON.parse(fs.readFileSync("server.json", "utf8"));
+            if (srv.name !== pkg.mcpName) throw new Error(`server.json name ${srv.name} !== pkg.mcpName ${pkg.mcpName}`);
+            if (srv.version !== pkg.version) throw new Error(`server.json version ${srv.version} !== pkg.version ${pkg.version}`);
+            if (srv.packages?.[0]?.version !== pkg.version) throw new Error(`server.json packages[0].version !== pkg.version`);
+          '
 
       - name: Run full test suite
         run: node --test test/*.test.mjs
@@ -54,3 +62,17 @@ jobs:
 
       - name: Publish to npm with provenance
         run: npm publish --provenance --access public
+
+      - name: Publish to Official MCP Registry (OIDC)
+        run: |
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 12); do
+            if [ "$(npm view "fusion-bridge@${PKG_VERSION}" version 2>/dev/null || true)" = "${PKG_VERSION}" ]; then
+              break
+            fi
+            sleep 5
+          done
+          TMP_PUB="$(mktemp -d)"
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar -xz -C "${TMP_PUB}"
+          "${TMP_PUB}/mcp-publisher" login github-oidc
+          "${TMP_PUB}/mcp-publisher" publish

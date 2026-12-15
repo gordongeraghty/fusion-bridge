@@ -119,6 +119,12 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     doctor: "node bin/fusion-bridge.mjs doctor",
     "doctor:offline": "node bin/fusion-bridge.mjs doctor --offline",
   });
+
+  const serverJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "server.json"), "utf8"));
+  assert.equal(serverJson.name, pkg.mcpName);
+  assert.equal(serverJson.version, pkg.version);
+  assert.equal(serverJson.packages?.[0]?.identifier, pkg.name);
+  assert.equal(serverJson.packages?.[0]?.version, pkg.version);
 });
 
 test("STARTER_PRESETS and DEFAULT_CONFIG match frozen Layer-1 safe defaults", () => {

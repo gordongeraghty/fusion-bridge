@@ -780,6 +780,8 @@ test("GitHub Actions CI and release workflows enforce cross-OS matrix, offline d
   assert.match(releaseYml, /node --test test\/\*\.test\.mjs/);
   assert.match(releaseYml, /node bin\/fusion-bridge\.mjs doctor --offline/);
   assert.match(releaseYml, /npm publish --provenance --access public/);
+  assert.match(releaseYml, /mcp-publisher"?\s+login github-oidc/);
+  assert.match(releaseYml, /mcp-publisher"?\s+publish/);
 });
 
 test("fusion-bridge stats CLI reports --session, --days, and --json savings and model usage", async () => {
