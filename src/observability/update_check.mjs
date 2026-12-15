@@ -22,10 +22,10 @@ function readDefaultPackageInfo() {
       version:
         typeof parsed?.version === "string" && parsed.version.trim().length > 0
           ? parsed.version.trim()
-          : "2.1.2",
+          : "2.1.3",
     };
   } catch {
-    return { name: DEFAULT_PACKAGE_NAME, version: "2.1.2" };
+    return { name: DEFAULT_PACKAGE_NAME, version: "2.1.3" };
   }
 }
 

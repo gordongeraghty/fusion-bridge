@@ -57,7 +57,8 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.1.2");
+  assert.equal(pkg.version, "2.1.3");
+  assert.equal(pkg.mcpName, "io.github.gordongeraghty/fusion-bridge");
   assert.equal(
     pkg.description,
     "Zero-dependency cross-OS task, critique, and compute routing MCP bridge"
@@ -79,6 +80,14 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "cross-model-critique",
     "llama-cpp",
     "ollama",
+    "local-llm",
+    "zero-dependency",
+    "antigravity",
+    "claude-code",
+    "cursor",
+    "codex",
+    "lm-studio",
+    "cost-tracking",
   ]);
   assert.deepEqual(pkg.engines, { node: ">=18.0.0" });
   assert.deepEqual(pkg.bin, { "fusion-bridge": "./bin/fusion-bridge.mjs" });
@@ -761,7 +770,7 @@ test("bin/fusion-bridge.mjs CLI stub handles --version, --help, subcommands, and
     env: isolatedEnv,
     encoding: "utf8",
   });
-  assert.match(versionOut, /2\.1\.2/);
+  assert.match(versionOut, /2\.1\.3/);
 
   const helpOut = execFileSync(process.execPath, [CLI_BIN_PATH, "--help"], {
     env: isolatedEnv,

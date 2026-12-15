@@ -104,14 +104,14 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
 
   const isolatedEnv = createIsolatedEnv(emptyCfgDir);
 
-  // 4.1 Verify --version outputs 2.1.2
+  // 4.1 Verify --version outputs 2.1.3
   const versionRes = spawnSync(process.execPath, [unpackedBin, "--version"], {
     cwd: extractDir,
     env: isolatedEnv,
     encoding: "utf8",
   });
   assert.equal(versionRes.status, 0, versionRes.stderr);
-  assert.match(versionRes.stdout, /2\.1\.2/);
+  assert.match(versionRes.stdout, /2\.1\.3/);
 
   // 4.2 Verify status --offline --json shows safe $0.00 local-only defaults and 4 tools
   const statusRes = spawnSync(process.execPath, [unpackedBin, "status", "--offline", "--json"], {
@@ -172,7 +172,7 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
   assert.equal(rpcMessages.length, 2, `Expected 2 JSON-RPC responses, got: ${mcpRes.stdout}`);
   assert.equal(rpcMessages[0].id, 1);
   assert.equal(rpcMessages[0].result.serverInfo.name, "fusion-bridge");
-  assert.equal(rpcMessages[0].result.serverInfo.version, "2.1.2");
+  assert.equal(rpcMessages[0].result.serverInfo.version, "2.1.3");
 
   assert.equal(rpcMessages[1].id, 2);
   const listedTools = rpcMessages[1].result.tools;

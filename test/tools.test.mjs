@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import vm from "node:vm";
 import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoints.mjs";
 import { createMcpServer } from "../src/mcp/server.mjs";
@@ -1007,9 +1008,182 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.match(html, /telemetry_7d/);
       assert.match(html, /update-banner/);
       assert.match(html, /update_available/);
-      assert.match(html, /version:\s*"2\.1\.2"/);
+      assert.match(html, /version:\s*"2\.1\.3"/);
       // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
       assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
+      // Zero HTML-parsing DOM XSS sinks
+      assert.equal(/\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(html), false);
+
+      // Verify dashboard script renders untrusted telemetry via textContent without innerHTML
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+      assert.ok(scriptMatch, "dashboard.html should contain an inline <script>");
+      const makeMockNode = (tagName = "div") => {
+        const node = {
+          tagName: tagName.toUpperCase(),
+          className: "",
+          textContent: "",
+          value: "",
+          type: "",
+          disabled: false,
+          dataset: {},
+          style: { setProperty() {} },
+          children: [],
+          setAttribute() {},
+          addEventListener() {},
+          append(...items) {
+            for (const item of items) {
+              if (typeof item === "string") {
+                node.children.push({ textContent: item });
+              } else if (item) {
+                node.children.push(item);
+              }
+            }
+          },
+          replaceChildren(...items) {
+            node.children = [];
+            node.append(...items);
+          },
+          get innerHTML() {
+            throw new Error("innerHTML getter should not be used");
+          },
+          set innerHTML(_v) {
+            throw new Error("innerHTML setter must not be used");
+          },
+        };
+        return node;
+      };
+      const collectText = (node) =>
+        (node.textContent || "") +
+        (Array.isArray(node.children) ? node.children.map(collectText).join("") : "");
+      const byId = new Map([
+        ["scope-select", Object.assign(makeMockNode("select"), { value: "session" })],
+        ["rate-select", Object.assign(makeMockNode("select"), { value: "3,15" })],
+        ["refresh-btn", makeMockNode("button")],
+        ["filter-bar", makeMockNode("div")],
+        ["task-list", makeMockNode("div")],
+        ["update-banner", makeMockNode("div")],
+        ["preset-text", makeMockNode("span")],
+        ["session-badge", makeMockNode("span")],
+        ["hw-body", makeMockNode("div")],
+        ["hw-status", makeMockNode("span")],
+        ["hw-dot", makeMockNode("span")],
+        ["kpi-saved", makeMockNode("div")],
+        ["kpi-saved-sub", makeMockNode("div")],
+        ["kpi-ctx", makeMockNode("div")],
+        ["kpi-ctx-sub", makeMockNode("div")],
+        ["kpi-local", makeMockNode("div")],
+        ["kpi-local-sub", makeMockNode("div")],
+        ["kpi-safety", makeMockNode("div")],
+        ["kpi-safety-sub", makeMockNode("div")],
+        ["model-count", makeMockNode("span")],
+        ["model-list", makeMockNode("div")],
+        ["inspector", makeMockNode("div")],
+      ]);
+      const listeners = new Map();
+      const mockDocument = {
+        documentElement: makeMockNode("html"),
+        body: makeMockNode("body"),
+        createElement: (tag) => makeMockNode(tag),
+        getElementById: (id) => {
+          if (!byId.has(id)) byId.set(id, makeMockNode("div"));
+          return byId.get(id);
+        },
+      };
+      const mockWindow = {
+        parent: null,
+        addEventListener: (ev, fn) => listeners.set(ev, fn),
+      };
+      mockWindow.parent = mockWindow;
+      vm.runInNewContext(scriptMatch[1], {
+        document: mockDocument,
+        window: mockWindow,
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        navigator: {},
+      });
+      const onMessage = listeners.get("message");
+      assert.equal(typeof onMessage, "function");
+      onMessage({
+        source: mockWindow,
+        data: {
+          jsonrpc: "2.0",
+          method: "ui/notifications/tool-result",
+          params: {
+            structuredContent: {
+              active_preset: "local-only",
+              privacy_mode: "local-only",
+              session_id: "sess_xss",
+              update_check: {
+                update_available: true,
+                current_version: "2.1.2",
+                latest_version: "<img src=x onerror=alert(1)>",
+              },
+              hardware: {
+                accelerator: "<svg onload=alert(1)>",
+                total_vram_mib: 8192,
+                free_vram_mib: 4096,
+                total_ram_mib: 16384,
+                free_ram_mib: 8192,
+                power_source: "<script>alert(1)</script>",
+                battery_percent: "<img src=x>",
+                gpu_temp_c: "bad",
+              },
+              telemetry: {
+                total_calls: 1,
+                local_calls: 1,
+                cloud_calls: 0,
+                local_share_pct: 100,
+                context_avoided_pct: 100,
+                context_tokens_avoided: 1200,
+                total_estimated_cost_usd: 0,
+                total_frontier_baseline_usd: 0.05,
+                total_estimated_savings_usd: 0.05,
+                redactions_applied_total: 0,
+                secrets_blocked_total: 0,
+                rate_limit_hits_total: 0,
+                by_model: [
+                  {
+                    backend_id: "ollama",
+                    model: "qwen",
+                    tier: "fast",
+                    locality: "local",
+                    calls: "<img src=x onerror=alert(1)>",
+                    prompt_tokens: "<script>",
+                    completion_tokens: 100,
+                    avg_latency_ms: "bad",
+                    estimated_savings_usd: 0.05,
+                  },
+                ],
+                recent_tasks: [
+                  {
+                    tool: "fusion_delegate",
+                    task_label: "<img src=x onerror=alert(1)>",
+                    backend_id: "ollama",
+                    model: "qwen",
+                    tier: "fast",
+                    locality: "local",
+                    prompt_tokens: 50,
+                    completion_tokens: 50,
+                    offloaded_file_bytes: "<svg onload=alert(1)>",
+                    latency_ms: "bad",
+                    redactions_applied: "bad",
+                    routing_reason: "<b onmouseover=alert(1)>",
+                    estimated_savings_usd: 0.05,
+                    ok: true,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      });
+      assert.match(collectText(byId.get("hw-body")), /<svg onload=alert\(1\)>/);
+      assert.match(collectText(byId.get("hw-body")), /\(0%\)/);
+      assert.match(collectText(byId.get("model-list")), /0 calls/);
+      assert.match(collectText(byId.get("task-list")), /<img src=x onerror=alert\(1\)>/);
+      assert.match(collectText(byId.get("task-list")), /0ms/);
+      assert.match(collectText(byId.get("inspector")), /0 bytes/);
+      assert.match(collectText(byId.get("update-banner")), /v<img src=x onerror=alert\(1\)>/);
 
       // Execute a delegated task, then check fusion_status telemetry without raw prompt leakage
       await server.handleMessage(
