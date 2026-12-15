@@ -1,6 +1,6 @@
 {
   "name": "fusion-bridge",
-  "version": "2.1.3",
+  "version": "2.1.4",
   "description": "Zero-dependency cross-OS task offload, cross-model critique, telemetry dashboard (/fusion-stats), and compute routing MCP bridge for Claude Code and other MCP hosts.",
   "license": "MIT",
   "keywords": [

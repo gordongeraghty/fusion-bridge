@@ -44,16 +44,67 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+const PROVENANCE_OUTPUT_SCHEMA = {
+  type: "object",
+  description: "Routing provenance. verification_needed is always true: treat the result as a claim.",
+  required: ["backend_used", "tier", "verification_needed"],
+  properties: {
+    backend_used: { type: "string", description: "Backend that produced the result." },
+    model_used: { type: "string", description: "Model that produced the result." },
+    locality: { type: "string", description: "local, cloud, or hybrid." },
+    tier: { type: "string", description: "Tier that produced the result." },
+    escalated: { type: "boolean", description: "True if a stronger tier was needed." },
+    redactions_applied: { type: "number", description: "Count of secrets that Layer 1 removed before egress." },
+    secret_detected: { type: "boolean", description: "True if Layer 1 found a secret in the input." },
+    estimated_cost_usd: { type: "number", description: "Estimated cost in USD." },
+    latency_ms: { type: "number", description: "Wall-clock time in milliseconds." },
+    continuation_id: { type: "string", description: "Handle to continue this session." },
+    verification_needed: { type: "boolean", description: "Always true." },
+  },
+};
+
+// Loose on purpose: error payloads ({ ok: false, error, code, provenance }) must also conform.
+function toolOutputSchema(properties) {
+  return {
+    type: "object",
+    required: ["ok", "provenance"],
+    properties: {
+      ok: { type: "boolean", description: "False if the call failed. Then error and code give the cause." },
+      error: { type: "string", description: "Error message when ok is false." },
+      code: { type: "string", description: "Machine-readable error code when ok is false." },
+      ...properties,
+      provenance: PROVENANCE_OUTPUT_SCHEMA,
+    },
+  };
+}
+
 export const TOOL_SCHEMAS = deepFreeze({
   fusion_status: {
     name: "fusion_status",
+    title: "Fusion Bridge Status",
+    outputSchema: toolOutputSchema({
+      server_version: { type: "string", description: "fusion-bridge version." },
+      active_preset: { type: "string", description: "Active policy preset." },
+      privacy_mode: { type: "string", description: "Active privacy mode." },
+      cloud_spend_opt_in: { type: "boolean", description: "True if paid cloud calls are allowed." },
+      max_cost_usd: { type: "number", description: "Configured budget cap in USD." },
+      hardware: { description: "Detected OS, CPU, GPU, and VRAM data." },
+      headroom: { description: "Hardware headroom check for local inference." },
+      local_endpoints: { description: "Local model endpoints found by discovery." },
+      cloud_keys_present: { description: "Cloud providers with an API key in the environment." },
+      capabilities: { type: "array", description: "Routable backend and model candidates, with tier, locality, and reachability." },
+      adapters: { type: "array", description: "Configured compute adapters and probe results." },
+      scorecard: { description: "Savings and health scorecard from the local ledger." },
+      tuning_hints: { description: "Read-only routing hints, when include_hints is true." },
+      update_check: { description: "Cached npm version check result." },
+    }),
     description:
-      "Report discovered hardware, local and cloud backends, active policy preset, headroom, and local savings/health scorecard.",
+      "Shows the fusion-bridge state on this machine. It includes hardware and VRAM headroom, reachable local backends, cloud API keys found, the policy preset, the budget cap, adapters, and savings telemetry. Use this tool first in a session, and before large fusion_delegate or fusion_fanout jobs, to find which tiers can run. It does not run a model and does not spend money. It uses cached discovery data. Set refresh=true to probe local endpoints and adapters again. This can take some seconds. Outside local-only mode, it also does a cached daily npm version check. Returns a JSON status object with a provenance envelope.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: false,
+      openWorldHint: true,
     },
     inputSchema: {
       type: "object",
@@ -62,11 +113,13 @@ export const TOOL_SCHEMAS = deepFreeze({
       properties: {
         refresh: {
           type: "boolean",
-          description: "Force a fresh hardware, local backend, and adapter discovery probe.",
+          description:
+            "If true, probe the hardware, local backends, and enabled adapters again and ignore cached results. Default false. Use it after you start or stop a local model server.",
         },
         include_hints: {
           type: "boolean",
-          description: "Include read-only routing and health tuning hints from the local ledger.",
+          description:
+            "If true, include read-only routing and health tuning hints from the local telemetry ledger. Default true.",
         },
       },
     },
@@ -84,8 +137,16 @@ export const TOOL_SCHEMAS = deepFreeze({
   },
   fusion_delegate: {
     name: "fusion_delegate",
+    title: "Delegate Subtask",
+    outputSchema: toolOutputSchema({
+      output: { type: "string", description: "The model output. Verify it before you use it." },
+      refused: { type: "boolean", description: "True if the model refused or returned an empty response." },
+      refusal_reason: { description: "Why the model refused, or null." },
+      continuation_id: { type: "string", description: "Handle to continue this session." },
+      dropped_files: { description: "Files that did not fit the model context window." },
+    }),
     description:
-      "Offload a bounded text or image subtask to an eligible local or cloud model tier under Layer-1 safety and budget gates.",
+      "Sends one bounded text or image subtask to a lower-cost local or cloud model. Use it for drafts, structured extraction, summaries, log triage, or screenshot reading. To review an artifact, use fusion_critique. For many independent subtasks in one call, use fusion_fanout. Before a request leaves the machine, Layer 1 removes secrets and applies the confidentiality tier and the max_cost_usd budget cap. It does not change workspace files. It can start a configured local model server, which stops when idle. Returns the model output, a refused flag, an optional continuation_id, and a provenance envelope (backend_used, tier, escalated, redactions_applied, estimated_cost_usd). The output is a claim. Verify it before you use it.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -101,23 +162,25 @@ export const TOOL_SCHEMAS = deepFreeze({
           type: "string",
           minLength: 1,
           maxLength: 500000,
-          description: "Bounded subtask instruction to execute.",
+          description:
+            "The subtask instruction. Make it self-contained. The model does not see your conversation, only task, content, context, files, and images.",
         },
         content: {
           type: "string",
           maxLength: 2000000,
-          description: "Primary code, diff, or text payload for the subtask.",
+          description: "The main payload for the subtask: code, a diff, or text.",
         },
         context: {
           type: "string",
           maxLength: 2000000,
-          description: "Supporting repository or specification context.",
+          description: "Supporting repository or specification context for the subtask.",
         },
         file_paths: {
           type: "array",
           minItems: 0,
           maxItems: 32,
-          description: "Optional guarded workspace text file paths to read, redact, and pack inside fusion-bridge.",
+          description:
+            "Workspace text files that fusion-bridge reads, redacts, and adds to content. Use this in place of pasting large files. The path guard rejects paths outside the approved workspace roots.",
           items: {
             type: "string",
             minLength: 1,
@@ -128,13 +191,15 @@ export const TOOL_SCHEMAS = deepFreeze({
           type: "string",
           minLength: 1,
           maxLength: 128,
-          description: "Optional ephemeral in-memory session continuation handle returned by a prior turn.",
+          description:
+            "The continuation_id from an earlier call. It adds that session's prior turns as context. The session keeps the strictest confidentiality tier used so far. Handles stay in memory for 30 minutes and are lost when the server stops.",
         },
         images: {
           type: "array",
           minItems: 0,
           maxItems: 16,
-          description: "Optional image inputs provided via guarded local path or base64 data.",
+          description:
+            "Image inputs. Give each image as a local path inside the workspace, or as base64 data with mime_type. When images are present and modality is not set, modality becomes image.",
           items: {
             type: "object",
             additionalProperties: false,
@@ -143,16 +208,19 @@ export const TOOL_SCHEMAS = deepFreeze({
                 type: "string",
                 minLength: 1,
                 maxLength: 4096,
+                description: "Local image file path inside the approved workspace roots.",
               },
               data: {
                 type: "string",
                 minLength: 1,
                 maxLength: 25000000,
+                description: "Base64 image data. Use it in place of path.",
               },
               mime_type: {
                 type: "string",
                 minLength: 3,
                 maxLength: 256,
+                description: "Image MIME type, for example image/png. It must match the image data.",
               },
             },
           },
@@ -160,28 +228,31 @@ export const TOOL_SCHEMAS = deepFreeze({
         modality: {
           type: "string",
           enum: [...DELEGATE_MODALITIES],
-          description: "Workload modality.",
+          description: "text or image. Default: image if images are present, otherwise text.",
         },
         tier: {
           type: "string",
           enum: [...ROUTING_TIERS],
-          description: "Requested capability tier.",
+          description:
+            "Capability tier. fast: small, quick model. deep: larger model. frontier: strongest eligible model. auto (default): the router selects the tier.",
         },
         confidentiality: {
           type: "string",
           enum: [...CONFIDENTIALITY_TIERS],
-          description: "Confidentiality classification enforced by the Layer-1 airlock.",
+          description:
+            "Data classification for the Layer-1 airlock. public and internal (default) can go to cloud backends if the policy and budget allow it. confidential and local_only never leave this machine.",
         },
         accept: {
           type: "string",
           maxLength: 100000,
-          description: "Explicit acceptance criteria for response verification.",
+          description:
+            "Acceptance criteria. fusion-bridge sends them to the model as rules the response must satisfy.",
         },
         constraints: {
           type: "array",
           minItems: 0,
           maxItems: 64,
-          description: "Hard constraints the delegated output must satisfy.",
+          description: "Hard rules the output must obey. fusion-bridge sends them to the model as a numbered list.",
           items: {
             type: "string",
             minLength: 1,
@@ -190,43 +261,64 @@ export const TOOL_SCHEMAS = deepFreeze({
         },
         refuse_if_uncertain: {
           type: "boolean",
-          description: "Require explicit refusal instead of guessing when evidence is missing.",
+          description:
+            "If true, the model must refuse and list what is missing, and not guess, when evidence is missing. The result then has refused=true. Default false.",
         },
         escalate: {
           type: "boolean",
-          description: "Enable cheap-first escalation ladder on refusal or quality failure.",
+          description:
+            "If true, a refusal or an empty response causes a retry on a stronger tier. Default false.",
         },
         max_escalations: {
           type: "number",
           minimum: 0,
           maximum: 10,
-          description: "Maximum escalation hops allowed for this request.",
+          description:
+            "Maximum escalation steps for this request. It cannot exceed the configured max_escalations (default 2).",
         },
         max_cost_usd: {
           type: "number",
           minimum: 0,
           maximum: 1000,
-          description: "Hard maximum USD budget permitted for this request.",
+          description:
+            "Budget cap in USD for this request. It can only lower the configured max_cost_usd. The default configured cap is 0, which allows only free backends.",
         },
         backend_id: {
           type: "string",
           minLength: 1,
           maxLength: 256,
-          description: "Optional explicit backend identifier within Layer-1 eligible candidates.",
+          description:
+            "Pin a backend_id from the fusion_status capabilities list. The backend must still pass the Layer-1 checks.",
         },
         model: {
           type: "string",
           minLength: 1,
           maxLength: 256,
-          description: "Optional explicit model identifier on the selected backend.",
+          description: "Pin a model id on the selected backend.",
         },
       },
     },
   },
   fusion_critique: {
     name: "fusion_critique",
+    title: "Adversarial Critique",
+    outputSchema: toolOutputSchema({
+      verdict: {
+        type: "string",
+        enum: [...CRITIQUE_VERDICTS],
+        description: "Overall verdict. A P0 finding always gives REFUTED.",
+      },
+      summary: { type: "string", description: "Short summary of the review." },
+      lenses: { type: "array", description: "Lenses that were applied." },
+      findings: {
+        type: "array",
+        description: "Findings sorted by severity. Each has severity (P0, P1, P2), location, claim, evidence, and patch_guidance.",
+      },
+      per_critic: { type: "array", description: "Result from each reviewer pool." },
+      continuation_id: { type: "string", description: "Handle to continue this session." },
+    }),
     description:
-      "Run adversarial cross-model critique using structured refutation lenses and evidence-backed verdicts.",
+      "Gets an adversarial review of a diff, patch, plan, or spec from a second model. Use it before you accept risky or security-sensitive changes. To run many lenses or artifacts in parallel, use fusion_fanout. To generate content, use fusion_delegate. Give content, file_paths, or both. Layer 1 removes secrets and applies the confidentiality tier and budget cap before egress. It does not change files. Returns a verdict (VERIFIED, VERIFIED_WITH_CAVEATS, or REFUTED), a summary, and findings sorted by severity (P0, P1, P2). Each finding has location, claim, evidence, and patch_guidance. A P0 finding always gives REFUTED. Check each finding against the real code.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -242,13 +334,14 @@ export const TOOL_SCHEMAS = deepFreeze({
           type: "string",
           minLength: 1,
           maxLength: 2000000,
-          description: "Artifact, diff, plan, or code to critique.",
+          description: "The artifact to review: a diff, plan, spec, or code. Give content, file_paths, or both.",
         },
         file_paths: {
           type: "array",
           minItems: 0,
           maxItems: 32,
-          description: "Optional guarded workspace text file paths to critique directly.",
+          description:
+            "Workspace text files to review. fusion-bridge reads and redacts them and adds them to content. The path guard rejects paths outside the approved workspace roots.",
           items: {
             type: "string",
             minLength: 1,
@@ -258,19 +351,21 @@ export const TOOL_SCHEMAS = deepFreeze({
         context: {
           type: "string",
           maxLength: 2000000,
-          description: "Supporting specification or repository context.",
+          description: "Supporting specification or repository context. The reviewer uses it as reference, not as the review target.",
         },
         continuation_id: {
           type: "string",
           minLength: 1,
           maxLength: 128,
-          description: "Optional ephemeral in-memory session continuation handle returned by a prior turn.",
+          description:
+            "The continuation_id from an earlier call. It adds that session's prior turns as context. Handles stay in memory for 30 minutes and are lost when the server stops.",
         },
         lenses: {
           type: "array",
           minItems: 1,
           maxItems: 4,
-          description: "Adversarial refutation lenses to evaluate.",
+          description:
+            "Review lenses. correctness: logic and behavior defects. security: vulnerabilities and unsafe patterns. hallucination: claims, APIs, or symbols with no support. scope_drift: changes outside the stated goal. Default: correctness and security.",
           items: {
             type: "string",
             enum: [...REFUTATION_LENSES],
@@ -279,29 +374,46 @@ export const TOOL_SCHEMAS = deepFreeze({
         target: {
           type: "string",
           enum: [...CRITIQUE_TARGETS],
-          description: "Target locality pool for critique execution.",
+          description:
+            "Where the reviewer runs. local: models on this machine. cloud: cloud backends, if the policy and budget allow it. both: one reviewer from each pool, with an arbitrated verdict. auto (default): the router selects.",
         },
         tier: {
           type: "string",
           enum: [...ROUTING_TIERS],
-          description: "Requested capability tier.",
+          description:
+            "Reviewer capability tier. fast: small, quick model. deep (default): larger model. frontier: strongest eligible model. auto: the router selects.",
         },
         confidentiality: {
           type: "string",
           enum: [...CONFIDENTIALITY_TIERS],
-          description: "Confidentiality classification enforced by the Layer-1 airlock.",
+          description:
+            "Data classification for the Layer-1 airlock. public and internal (default) can go to cloud backends if the policy and budget allow it. confidential and local_only never leave this machine.",
         },
         escalate: {
           type: "boolean",
-          description: "Enable escalation when lower tier cannot produce valid structured critique.",
+          description:
+            "If true, a malformed or unparseable review causes a retry on a stronger tier. Default false.",
         },
       },
     },
   },
   fusion_fanout: {
     name: "fusion_fanout",
+    title: "Parallel Fanout",
+    outputSchema: toolOutputSchema({
+      mode: { type: "string", enum: [...FANOUT_MODES], description: "Mode that was used." },
+      effective_concurrency: { type: "number", description: "Concurrency after hardware limits." },
+      total: { type: "number", description: "Count of items." },
+      succeeded: { type: "number", description: "Count of items with ok=true." },
+      failed: { type: "number", description: "Count of items with ok=false." },
+      items: {
+        type: "array",
+        description: "Per-item results in input order. Each has ok, id, and the tool result or error.",
+      },
+      arbitrated: { description: "Critique mode only: the arbitrated verdict across items." },
+    }),
     description:
-      "Execute parallel multi-lens critiques or batched delegated subtasks with hardware-safe concurrency.",
+      "Runs many critique lenses or independent delegate subtasks in one call. Use it in place of many fusion_critique or fusion_delegate calls when the items do not depend on each other. Cloud items run in parallel, up to 8 at a time. Local items run one at a time on hosts with one GPU or no GPU, to prevent out-of-memory errors. Each item is isolated: if one item fails, the other items continue. Layer-1 safety and budget gates apply to each item. Returns per-item results (ok, id, and the tool result or error), total, succeeded, and failed counts, and a provenance envelope with the total cost. In critique mode, it also returns an arbitrated verdict.",
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
@@ -316,13 +428,14 @@ export const TOOL_SCHEMAS = deepFreeze({
         mode: {
           type: "string",
           enum: [...FANOUT_MODES],
-          description: "Batch execution mode (critique or delegate).",
+          description:
+            "critique: review each item with fusion_critique. delegate: run each item with fusion_delegate. Default: critique if every item has a lens and no task, otherwise delegate.",
         },
         items: {
           type: "array",
           minItems: 1,
           maxItems: 64,
-          description: "Batch items to dispatch.",
+          description: "The batch items. Each item runs as one independent critique or delegate call.",
           items: {
             type: "object",
             additionalProperties: false,
@@ -331,22 +444,28 @@ export const TOOL_SCHEMAS = deepFreeze({
                 type: "string",
                 minLength: 1,
                 maxLength: 256,
+                description: "Your label for this item. It is returned with the result. Default: item-1, item-2, and so on.",
               },
               task: {
                 type: "string",
                 maxLength: 500000,
+                description:
+                  "Delegate mode: the subtask instruction. Critique mode: used as the artifact if content is empty.",
               },
               content: {
                 type: "string",
                 maxLength: 2000000,
+                description: "The payload for this item. Critique mode: the artifact to review.",
               },
               lens: {
                 type: "string",
                 enum: [...REFUTATION_LENSES],
+                description: "Critique mode only: the review lens for this item. Default correctness.",
               },
               tier: {
                 type: "string",
                 enum: [...ROUTING_TIERS],
+                description: "Capability tier for this item. Default: deep in critique mode, auto in delegate mode.",
               },
             },
           },
@@ -354,26 +473,34 @@ export const TOOL_SCHEMAS = deepFreeze({
         context: {
           type: "string",
           maxLength: 2000000,
-          description: "Shared context across fanout items.",
+          description: "Context that fusion-bridge sends with every item.",
         },
         confidentiality: {
           type: "string",
           enum: [...CONFIDENTIALITY_TIERS],
-          description: "Confidentiality classification enforced across all fanout items.",
+          description:
+            "Data classification for all items. public and internal (default) can go to cloud backends if the policy and budget allow it. confidential and local_only never leave this machine.",
         },
         max_concurrency: {
           type: "number",
           minimum: 1,
           maximum: 32,
-          description: "Upper bound on concurrent executions.",
+          description:
+            "Maximum items that run at the same time. Default 4. fusion-bridge lowers it to protect hardware: 8 for cloud, 1 for local on hosts with one GPU or no GPU, and the GPU count on multi-GPU hosts.",
         },
       },
     },
   },
   fusion_dispatch: {
     name: "fusion_dispatch",
+    title: "Compute Adapter Dispatch",
+    outputSchema: toolOutputSchema({
+      adapter_id: { type: "string", description: "Adapter that ran the operation." },
+      status: { description: "Adapter status value." },
+      result: { description: "Adapter result payload." },
+    }),
     description:
-      "Dispatch probe, route, or compute jobs through a configured CLI or HTTP compute adapter.",
+      "Sends a probe, route, or dispatch operation to a configured CLI or HTTP compute adapter, for example a Colab, Modal, RunPod, or Slurm job. Use it for heavy or long-running compute that a model call cannot do; use fusion_delegate for model subtasks. This tool exists only when an adapter is enabled in config. It can start remote jobs that cost money, so check the payload first. Layer 1 applies the confidentiality tier before egress. Returns ok, adapter_id, status, the adapter result, and a provenance envelope.",
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
@@ -389,27 +516,29 @@ export const TOOL_SCHEMAS = deepFreeze({
           type: "string",
           minLength: 1,
           maxLength: 256,
-          description: "Optional target adapter id (defaults to primary enabled adapter).",
+          description: "The adapter id from config. Default: the first enabled adapter.",
         },
         operation: {
           type: "string",
           enum: [...ADAPTER_OPERATIONS],
-          description: "Adapter protocol operation to invoke.",
+          description:
+            "probe: check that the adapter is reachable. route: get an eligibility, cost, and latency estimate without running the job. dispatch: start the job.",
         },
         payload: {
           type: "object",
-          description: "Operation-specific JSON payload passed to the adapter.",
+          description: "Operation-specific JSON payload that fusion-bridge sends to the adapter unchanged.",
         },
         confidentiality: {
           type: "string",
           enum: [...CONFIDENTIALITY_TIERS],
-          description: "Confidentiality classification enforced before adapter egress.",
+          description:
+            "Data classification for the Layer-1 airlock. confidential and local_only block egress to remote adapters. Default internal.",
         },
         timeout_ms: {
           type: "number",
           minimum: 1,
           maximum: 86400000,
-          description: "Execution timeout in milliseconds.",
+          description: "Timeout in milliseconds. Default: the adapter timeout_ms, or 30000.",
         },
       },
     },
@@ -557,6 +686,22 @@ export function validateToolArguments(toolName, args = {}) {
     ok: errors.length === 0,
     errors,
   };
+}
+
+/**
+ * Validates a tool's structuredContent payload against its declared outputSchema.
+ * @param {string} toolName
+ * @param {unknown} payload
+ * @returns {{ ok: boolean, errors: string[] }}
+ */
+export function validateToolOutput(toolName, payload) {
+  const schema = TOOL_SCHEMAS[toolName]?.outputSchema;
+  if (!schema) {
+    return { ok: false, errors: [`No outputSchema for tool "${String(toolName)}".`] };
+  }
+  const errors = [];
+  validateSchemaNode(schema, payload, "$", errors);
+  return { ok: errors.length === 0, errors };
 }
 
 /**

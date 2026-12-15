@@ -5,7 +5,7 @@ import { executeAdapter } from "../providers/adapter_client.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { buildCandidateDescriptors } from "../router/capability_router.mjs";
 
-const SERVER_VERSION = "2.1.3";
+const SERVER_VERSION = "2.1.4";
 
 async function runOptionalUpdateCheck(config, deps) {
   if (config.privacy_mode === "local-only") {

@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoints.mjs";
 import { createMcpServer } from "../src/mcp/server.mjs";
+import { validateToolOutput } from "../src/contracts/tool_schemas.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
 import { arbitrateCritiques, parseCritiqueVerdict, runCritiqueTool } from "../src/tools/critique.mjs";
 import { runDispatchTool } from "../src/tools/dispatch.mjs";
@@ -464,6 +465,80 @@ describe("fusion_status & fusion_delegate", () => {
 });
 
 describe("fusion_critique Structured Verdicts & Arbitration (G2)", () => {
+  it("returns structuredContent that conforms to each tool outputSchema on success and error paths", async () => {
+    const dir = makeTempDir("fusion-output-schema-");
+    try {
+      const cfg = validateConfig({ active_preset: "local-only" }).config;
+      const critiqueJson = JSON.stringify({
+        verdict: "VERIFIED_WITH_CAVEATS",
+        summary: "Minor issue.",
+        findings: [
+          { severity: "P2", lens: "correctness", location: "a.js:1", claim: "c", evidence: "e", patch_guidance: "p" },
+        ],
+      });
+      let failNext = false;
+      const server = createMcpServer({
+        config: cfg,
+        configDir: dir,
+        candidates: makeMockCandidates(),
+        hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+        send: () => {},
+        deps: {
+          probeHardware: async () => ({ platform: "linux", gpuVendor: "cpu-only", gpuCount: 0, gpus: [] }),
+          probeLocalEndpoints: async () => [],
+          detectCloudEnvKeys: () => ({ openai: false, anthropic: false, gemini: false }),
+          callLlm: async (req) => {
+            if (failNext) throw new Error("backend down");
+            const isCritique = String(req.systemPrompt || "").includes("verdict");
+            return {
+              ok: true,
+              model: req.model,
+              text: isCritique ? critiqueJson : "done",
+              usage: { promptTokens: 10, completionTokens: 5 },
+              estimatedCostUsd: 0,
+              latencyMs: 5,
+            };
+          },
+        },
+      });
+
+      const calls = [
+        ["fusion_status", {}],
+        ["fusion_delegate", { task: "Summarize", content: "x" }],
+        ["fusion_critique", { content: "const a = 1;" }],
+        ["fusion_fanout", { mode: "critique", items: [{ content: "a", lens: "security" }, { content: "b" }] }],
+        ["fusion_fanout", { mode: "delegate", items: [{ task: "t1" }, { task: "t2" }] }],
+      ];
+      let id = 900;
+      for (const [name, args] of calls) {
+        const res = await server.handleMessage(
+          { jsonrpc: "2.0", id: id++, method: "tools/call", params: { name, arguments: args } },
+          { emit: false }
+        );
+        assert.equal(res.result.isError, false, `${name} unexpectedly failed`);
+        const check = validateToolOutput(name, res.result.structuredContent);
+        assert.deepEqual(check.errors, [], `${name} output violates outputSchema`);
+      }
+
+      failNext = true;
+      const errRes = await server.handleMessage(
+        { jsonrpc: "2.0", id: id++, method: "tools/call", params: { name: "fusion_delegate", arguments: { task: "x" } } },
+        { emit: false }
+      );
+      assert.equal(errRes.result.isError, true);
+      assert.deepEqual(validateToolOutput("fusion_delegate", errRes.result.structuredContent).errors, []);
+
+      const list = await server.handleMessage({ jsonrpc: "2.0", id: id++, method: "tools/list" }, { emit: false });
+      for (const tool of list.result.tools) {
+        assert.equal(typeof tool.title, "string");
+        assert.equal(tool.outputSchema.type, "object");
+        assert.ok(!/[\u2013\u2014]/.test(tool.description), `${tool.name} description has an en or em dash`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("parses strict JSON verdicts, enforces P0->REFUTED invariant, and arbitrates cross-family critiques", async () => {
     const p0Check = parseCritiqueVerdict(
       JSON.stringify({
@@ -1008,7 +1083,7 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.match(html, /telemetry_7d/);
       assert.match(html, /update-banner/);
       assert.match(html, /update_available/);
-      assert.match(html, /version:\s*"2\.1\.3"/);
+      assert.match(html, /version:\s*"2\.1\.4"/);
       // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
       assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
       // Zero HTML-parsing DOM XSS sinks
