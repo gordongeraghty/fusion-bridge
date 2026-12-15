@@ -83,7 +83,7 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 
 ## Contributing a New Recipe
 
-Want to share a workflow recipe? See [CONTRIBUTING.md](../CONTRIBUTING.md) and include:
+Want to share a workflow recipe? See [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md) and include:
 
 1. **Goal** (1–2 sentences)
 2. **Preset & Requirements** (local/cloud/adapter)

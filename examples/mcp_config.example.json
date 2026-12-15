@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}

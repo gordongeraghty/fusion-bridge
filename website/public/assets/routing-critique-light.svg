@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 468" width="960" height="468" role="img" aria-labelledby="routing-critique-light-title routing-critique-light-desc">
+  <title id="routing-critique-light-title">Smart Routing and Cross-Family Critique Flow</title>
+  <desc id="routing-critique-light-desc">Incoming task or diff passes Context-Floor and Pack, routes to Local Fast Tier at $0.00 when it fits, or escalates up to two hops to Deep or Cross-Family critique and Structured Arbitration before returning a claim with verification_needed true.</desc>
+  <defs>
+    <marker id="routing-critique-light-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#475569"/>
+    </marker>
+    <marker id="routing-critique-light-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#1d5fa7"/>
+    </marker>
+    <marker id="routing-critique-light-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#5b3fd6"/>
+    </marker>
+  </defs>
+
+  <rect width="100%" height="100%" fill="#f6f7f9"/>
+
+  <!-- Connectors (drawn BEFORE nodes) -->
+  <line x1="216" y1="80" x2="288" y2="80" stroke="#475569" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow)"/>
+  <line x1="484" y1="80" x2="548" y2="80" stroke="#475569" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow)"/>
+
+  <line x1="684" y1="80" x2="748" y2="80" stroke="#1d5fa7" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow-accent)"/>
+  <rect x="700" y="60" width="32" height="12" rx="2" fill="#f6f7f9"/>
+  <text x="716" y="69" fill="#526074" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle" letter-spacing="0.5">YES</text>
+
+  <line x1="834" y1="108" x2="834" y2="184" stroke="#1d5fa7" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow-accent)"/>
+
+  <line x1="834" y1="256" x2="834" y2="316" stroke="#1d5fa7" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow-accent)"/>
+  <rect x="844" y="280" width="32" height="12" rx="2" fill="#f6f7f9"/>
+  <text x="860" y="289" fill="#526074" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle" letter-spacing="0.5">YES</text>
+
+  <line x1="616" y1="116" x2="616" y2="192" stroke="#5b3fd6" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#routing-critique-light-arrow-link)"/>
+  <rect x="624" y="148" width="72" height="12" rx="2" fill="#f6f7f9"/>
+  <text x="660" y="157" fill="#526074" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle" letter-spacing="0.5">AUTO-BUMP</text>
+
+  <line x1="766" y1="220" x2="672" y2="220" stroke="#5b3fd6" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#routing-critique-light-arrow-link)"/>
+  <rect x="680" y="200" width="76" height="12" rx="2" fill="#f6f7f9"/>
+  <text x="718" y="209" fill="#526074" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle" letter-spacing="0.5">ESCALATE ≤2</text>
+
+  <line x1="568" y1="248" x2="568" y2="312" stroke="#475569" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow)"/>
+  <line x1="672" y1="340" x2="740" y2="340" stroke="#475569" stroke-width="1.2" marker-end="url(#routing-critique-light-arrow)"/>
+
+  <!-- Start Oval -->
+  <rect x="40" y="56" width="176" height="48" rx="24" fill="#f6f7f9"/>
+  <rect x="40" y="56" width="176" height="48" rx="24" fill="#475569" fill-opacity="0.10" stroke="#526074" stroke-width="1"/>
+  <text x="128" y="84" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Task or Code Diff</text>
+
+  <!-- Step 1: Context-Floor & Pack -->
+  <rect x="288" y="52" width="196" height="56" rx="6" fill="#f6f7f9"/>
+  <rect x="288" y="52" width="196" height="56" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+  <text x="386" y="76" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Context-Floor &amp; Pack</text>
+  <text x="386" y="94" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">drop lockfiles · check window</text>
+
+  <!-- Decision 1: Fits Fast Local? -->
+  <polygon points="616,44 684,80 616,116 548,80" fill="#f6f7f9" stroke="#111827" stroke-width="1"/>
+  <text x="616" y="77" fill="#111827" font-size="11" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Fits Fast</text>
+  <text x="616" y="91" fill="#111827" font-size="11" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Local?</text>
+
+  <!-- Step 2: Local Fast Tier (Focal) -->
+  <rect x="748" y="52" width="172" height="56" rx="6" fill="#f6f7f9"/>
+  <rect x="748" y="52" width="172" height="56" rx="6" fill="#1d5fa7" fill-opacity="0.08" stroke="#1d5fa7" stroke-width="1.2"/>
+  <text x="834" y="76" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Local Fast Tier</text>
+  <text x="834" y="94" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">$0.00 · llama / ollama</text>
+
+  <!-- Decision 2: Accepted? -->
+  <polygon points="834,184 902,220 834,256 766,220" fill="#f6f7f9" stroke="#111827" stroke-width="1"/>
+  <text x="834" y="224" fill="#111827" font-size="11" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Accepted?</text>
+
+  <!-- Step 3: Deep / Cross-Family -->
+  <rect x="464" y="192" width="208" height="56" rx="6" fill="#f6f7f9"/>
+  <rect x="464" y="192" width="208" height="56" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+  <text x="568" y="216" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Deep / Cross-Family</text>
+  <text x="568" y="234" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">escalate · critique lenses</text>
+
+  <!-- Step 4: Structured Arbitration -->
+  <rect x="464" y="312" width="208" height="56" rx="6" fill="#f6f7f9"/>
+  <rect x="464" y="312" width="208" height="56" rx="6" fill="#ffffff" stroke="#111827" stroke-width="1"/>
+  <text x="568" y="336" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Structured Arbitration</text>
+  <text x="568" y="354" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">VERIFIED · CAVEATS · REFUTED</text>
+
+  <!-- End Oval: Verified Claim -->
+  <rect x="740" y="316" width="188" height="48" rx="24" fill="#f6f7f9"/>
+  <rect x="740" y="316" width="188" height="48" rx="24" fill="#475569" fill-opacity="0.10" stroke="#526074" stroke-width="1"/>
+  <text x="834" y="337" fill="#111827" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Verified Claim</text>
+  <text x="834" y="353" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">verification_needed: true</text>
+
+  <!-- Legend -->
+  <line x1="40" y1="404" x2="920" y2="404" stroke="#111827" stroke-opacity="0.12" stroke-width="0.8"/>
+  <text x="40" y="428" fill="#475569" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" font-weight="600" letter-spacing="1">LEGEND</text>
+
+  <line x1="128" y1="424" x2="156" y2="424" stroke="#1d5fa7" stroke-width="1.4" marker-end="url(#routing-critique-light-arrow-accent)"/>
+  <text x="164" y="427" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">Happy Local Path ($0.00)</text>
+
+  <line x1="336" y1="424" x2="364" y2="424" stroke="#5b3fd6" stroke-width="1.2" stroke-dasharray="4,3" marker-end="url(#routing-critique-light-arrow-link)"/>
+  <text x="372" y="427" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">Auto-Bump / Escalation (Max 2)</text>
+
+  <rect x="572" y="418" width="14" height="12" rx="3" fill="#1d5fa7" fill-opacity="0.08" stroke="#1d5fa7" stroke-width="1.2"/>
+  <text x="594" y="427" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">Cheap-First Default Tier</text>
+</svg>

@@ -1,0 +1,28 @@
+---
+interface Props {
+  lightSrc: string;
+  darkSrc: string;
+  alt: string;
+  label: string;
+}
+const { lightSrc, darkSrc, alt, label } = Astro.props;
+---
+<div class="fb-diagram-frame" tabindex="0" role="region" aria-label={label}>
+  <picture>
+    <source data-fb-dark-src media="(prefers-color-scheme: dark)" srcset={darkSrc} />
+    <img src={lightSrc} alt={alt} />
+  </picture>
+</div>
+
+<script>
+  function syncStarlightPictures() {
+    const theme = document.documentElement.dataset.theme;
+    const media = theme === "dark" ? "all" : theme === "light" ? "not all" : "(prefers-color-scheme: dark)";
+    document.querySelectorAll("source[data-fb-dark-src]").forEach((el) => {
+      (el as HTMLSourceElement).media = media;
+    });
+  }
+  syncStarlightPictures();
+  const obs = new MutationObserver(syncStarlightPictures);
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+</script>

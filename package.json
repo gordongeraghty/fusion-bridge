@@ -51,10 +51,9 @@
     "mcp_config.json",
     "AGENTS.md",
     "README.md",
-    "CONTRIBUTING.md",
+    ".github/CONTRIBUTING.md",
     "LICENSE",
-    "SECURITY.md",
-    "fusion-bridge.env.example"
+    ".github/SECURITY.md"
   ],
   "scripts": {
     "test": "node --test",

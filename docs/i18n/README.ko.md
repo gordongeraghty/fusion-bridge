@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <p>
     <a href="../../README.md">English</a> |
     <a href="./README.zh-CN.md">简体中文</a> |
@@ -11,7 +11,7 @@
 
 # Fusion Bridge (한국어 가이드)
 
-Fusion Bridge는 Windows, macOS, Linux에서 Antigravity, Claude Code, Cursor, Windsurf, Codex와 함께 동작하는 무의존성 로컬 `stdio` MCP 서버입니다.
+Fusion Bridge는 Windows, macOS, Linux에서 Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex와 함께 동작하는 무의존성 로컬 `stdio` MCP 서버입니다.
 
 일상적인 하위 작업을 로컬 모델(`llama-server`, Ollama, LM Studio, vLLM)로 라우팅하고, 서로 다른 모델 패밀리 간 코드 리뷰를 수행하며, 결정론적 Node.js 코드로 시크릿 마스킹과 `$0.00` 예산 상한을 적용합니다.
 

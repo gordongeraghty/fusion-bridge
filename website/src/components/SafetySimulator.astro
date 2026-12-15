@@ -1,0 +1,114 @@
+<section class="fb-widget-card not-content" id="fb-simulator" aria-labelledby="fb-sim-heading">
+  <h3 id="fb-sim-heading" style="margin:0 0 10px;font-size:1.05rem;">Interactive Layer-1 safety and routing simulator</h3>
+  <div class="fb-tablist" role="tablist" aria-label="Choose routing scenario">
+    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-clean" aria-controls="fb-sim-panel" aria-selected="true" tabindex="0" data-fb-scenario="clean">Clean code refactor</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-secret" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="secret">Diff with .env API key</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-large" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="large">120 KB PR diff + lockfile</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-critique" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="critique">Security auth diff (/cross-critique)</button>
+  </div>
+
+  <div id="fb-sim-panel" role="tabpanel" aria-labelledby="fb-sim-tab-clean" tabindex="0">
+    <p id="fb-sim-verdict" aria-live="polite" aria-atomic="true" style="margin:0 0 10px;padding:8px 10px;border:1px solid var(--fb-border);border-radius:6px;font-weight:700;font-size:0.875rem;">
+      PASSED: Clean refactor routed to local:fast ($0.00).
+    </p>
+    <div id="fb-sim-gates" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-bottom:12px;"></div>
+    <div class="fb-code-wrap">
+      <span class="fb-copy-wrap">
+        <button type="button" class="fb-copy-btn" data-fb-copy="fb-sim-json" aria-label="Copy simulated provenance JSON">Copy</button>
+        <span class="fb-copy-tip" role="status"></span>
+      </span>
+      <pre tabindex="0"><code id="fb-sim-json"></code></pre>
+    </div>
+  </div>
+</section>
+
+<script>
+  (() => {
+    const root = document.getElementById("fb-simulator");
+    if (!root) return;
+    const SCENARIOS: Record<string, { verdict: string; gates: Array<{ name: string; state: string; ok: boolean; sym: string }>; output: Record<string, unknown> }> = {
+      clean: {
+        verdict: "PASSED: Clean refactor routed to local:fast ($0.00).",
+        gates: [
+          { name: "L1 Redact", state: "PASSED (0 secrets)", ok: true, sym: "[OK]" },
+          { name: "L2 Airlock", state: "PASSED (local only)", ok: true, sym: "[OK]" },
+          { name: "L3 Budget", state: "PASSED ($0.00)", ok: true, sym: "[OK]" },
+          { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", ok: true, sym: "[OK]" },
+        ],
+        output: { tool: "fusion_delegate", route: "local:fast", provenance: { backend_used: "llama-server", model_used: "gemma4-26b", redactions_applied: 0, estimated_cost_usd: 0, verification_needed: true } },
+      },
+      secret: {
+        verdict: "BLOCKED: Sensitive .env hunk stripped and cloud egress blocked by Layer-1 airlock.",
+        gates: [
+          { name: "L1 Redact", state: "TRIGGERED (.env stripped)", ok: false, sym: "[!]" },
+          { name: "L2 Airlock", state: "BLOCKED (cloud denied)", ok: false, sym: "[X]" },
+          { name: "L3 Budget", state: "PASSED ($0.00)", ok: true, sym: "[OK]" },
+          { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", ok: true, sym: "[OK]" },
+        ],
+        output: { tool: "fusion_delegate", route: "local:fast (cloud egress blocked)", provenance: { backend_used: "llama-server", model_used: "gemma4-26b", redactions_applied: 1, secret_detected: true, estimated_cost_usd: 0, verification_needed: true } },
+      },
+      large: {
+        verdict: "TRIGGERED: Lockfile dropped and payload auto-bumped from fast to deep before dispatch.",
+        gates: [
+          { name: "L1 Redact", state: "PASSED (0 secrets)", ok: true, sym: "[OK]" },
+          { name: "Smart Pack", state: "TRIGGERED (lockfile dropped)", ok: false, sym: "[!]" },
+          { name: "Context Floor", state: "TRIGGERED (bumped to deep)", ok: false, sym: "[!]" },
+          { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", ok: true, sym: "[OK]" },
+        ],
+        output: { tool: "fusion_delegate", route: "local:deep (auto-bumped)", provenance: { backend_used: "llama-server", model_used: "qwen3.8-27b", escalated: true, escalation_chain: ["fast->deep:context_floor"], verification_needed: true } },
+      },
+      critique: {
+        verdict: "PASSED: Single-GPU critique serialized with strict JSON schema and diff anchor checks.",
+        gates: [
+          { name: "L1 Redact", state: "PASSED (0 secrets)", ok: true, sym: "[OK]" },
+          { name: "L4 VRAM Guard", state: "PASSED (serialized conc=1)", ok: true, sym: "[OK]" },
+          { name: "JSON Grammar", state: "PASSED (strict schema)", ok: true, sym: "[OK]" },
+          { name: "Diff Anchor", state: "PASSED (verified spans)", ok: true, sym: "[OK]" },
+        ],
+        output: { tool: "fusion_critique", lenses: ["correctness", "security"], verdict: "VERIFIED_WITH_CAVEATS", provenance: { backend_used: "llama-server", model_used: "qwen3.8-27b", verification_needed: true } },
+      },
+    };
+
+    const tabs = Array.from(root.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    const panel = document.getElementById("fb-sim-panel");
+    const verdictEl = document.getElementById("fb-sim-verdict");
+    const gatesEl = document.getElementById("fb-sim-gates");
+    const jsonEl = document.getElementById("fb-sim-json");
+
+    function select(tab: HTMLButtonElement) {
+      const key = tab.dataset.fbScenario || "clean";
+      const s = SCENARIOS[key] || SCENARIOS.clean;
+      tabs.forEach((t) => {
+        const active = t === tab;
+        t.setAttribute("aria-selected", String(active));
+        t.tabIndex = active ? 0 : -1;
+      });
+      if (panel) panel.setAttribute("aria-labelledby", tab.id);
+      if (verdictEl) verdictEl.textContent = s.verdict;
+      if (gatesEl) {
+        gatesEl.innerHTML = s.gates
+          .map(
+            (g) =>
+              `<div style="border:1px solid var(--fb-border);border-radius:6px;padding:8px 10px;font-size:0.8125rem;"><strong style="display:block;">${g.name}</strong><span style="font-weight:700;color:${g.ok ? "var(--fb-ok)" : "var(--fb-warn)"};"><span aria-hidden="true">${g.sym} </span>${g.state}</span></div>`
+          )
+          .join("");
+      }
+      if (jsonEl) jsonEl.textContent = JSON.stringify(s.output, null, 2);
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => select(tab));
+      tab.addEventListener("keydown", (e) => {
+        const idx = tabs.indexOf(tab);
+        let next: HTMLButtonElement | null = null;
+        if (e.key === "ArrowRight") next = tabs[(idx + 1) % tabs.length];
+        else if (e.key === "ArrowLeft") next = tabs[(idx - 1 + tabs.length) % tabs.length];
+        else if (e.key === "Home") next = tabs[0];
+        else if (e.key === "End") next = tabs[tabs.length - 1];
+        if (next) { e.preventDefault(); next.focus(); select(next); }
+      });
+    });
+
+    if (tabs[0]) select(tabs[0]);
+  })();
+</script>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-labelledby="readme-cover-dark-title readme-cover-dark-desc">
+  <title id="readme-cover-dark-title">Fusion Bridge Cover Banner</title>
+  <desc id="readme-cover-dark-desc">Fusion Bridge: local-first MCP router, cross-family critique, and Layer-1 safety gates with $0.00 default mode and zero runtime dependencies.</desc>
+  <rect width="100%" height="100%" rx="12" fill="#111827" stroke="#3b495e" stroke-width="1"/>
+
+  <!-- Logo Mark (x=48, y=56, 64x64) -->
+  <rect x="48" y="56" width="64" height="64" rx="14" fill="#182235" stroke="#3b495e" stroke-width="1"/>
+  <path d="M 66,78 H 94 M 66,88 H 86 M 66,98 H 94" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="94" cy="88" r="5" fill="#a78bfa"/>
+
+  <!-- Title & Subtitle -->
+  <text x="136" y="84" fill="#f3f4f6" font-size="32" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Fusion Bridge</text>
+  <text x="136" y="112" fill="#cbd5e1" font-size="15" font-family="Arial, Helvetica, Verdana, sans-serif">Local-first MCP router, cross-family critique, and Layer-1 safety gates</text>
+
+  <!-- 3 Metric Chips (4px grid) -->
+  <rect x="136" y="140" width="164" height="32" rx="6" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-width="1"/>
+  <text x="218" y="160" fill="#38bdf8" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">$0.00 Local-First</text>
+
+  <rect x="316" y="140" width="176" height="32" rx="6" fill="#182235" stroke="#3b495e" stroke-width="1"/>
+  <text x="404" y="160" fill="#f3f4f6" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Zero Dependencies</text>
+
+  <rect x="508" y="140" width="260" height="32" rx="6" fill="#182235" stroke="#3b495e" stroke-width="1"/>
+  <text x="638" y="160" fill="#cbd5e1" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Node.js 18+ · Win / macOS / Linux</text>
+</svg>

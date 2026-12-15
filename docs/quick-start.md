@@ -56,7 +56,9 @@ Look for `ok=true | PASS` at the top of the output.
 claude mcp add fusion-bridge -- npx -y fusion-bridge@latest
 ```
 
-### Cursor (`~/.cursor/mcp.json`) and Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+### Cursor (Grok Build) (`~/.cursor/mcp.json`) and Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+
+For Cursor (Grok Build), paste into `~/.cursor/mcp.json` (project `.mcp.json` and `~/.grok/config.toml` via `grok mcp add` are also supported):
 
 ```json
 {

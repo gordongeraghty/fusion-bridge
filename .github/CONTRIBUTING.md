@@ -10,7 +10,7 @@ Before opening a PR, keep these non-negotiable architectural rules in mind:
 
 1. **Zero Runtime Dependencies in Core (`src/`, `bin/`):** Pure Node.js 18+ ESM using built-in modules only. Never add npm runtime dependencies or vendor SDKs to core.
 2. **Cross-OS Portability (Windows, macOS, Linux):** Never hardcode platform-specific shells, home directories, or local model paths in core code, skills, agents, or examples.
-3. **Layer-1 Safety Is Deterministic:** Secret redaction, privacy airlocks, SSRF checks, budget caps, path-traversal guards, and prompt-injection fencing must always run in deterministic code—never delegate safety decisions to an LLM.
+3. **Layer-1 Safety Is Deterministic:** Secret redaction, privacy airlocks, SSRF checks, budget caps, path-traversal guards, and prompt-injection fencing must always run in deterministic code, never delegate safety decisions to an LLM.
 4. **Public Repo Hygiene:** Never commit secrets, personal paths, private repository links, or external personal plugin dependencies.
 
 ---
@@ -38,8 +38,8 @@ External compute backends (Modal, RunPod, Colab, Kaggle, Slurm, local media pipe
 
 ### Supported Transports
 
-1. **CLI JSON Adapter (`stdin` -> `stdout`):** Any executable (Python, Bash, Go, Rust, Node, etc.). Start from [adapters/examples/cli_adapter_template.py](adapters/examples/cli_adapter_template.py).
-2. **HTTP JSON Adapter (`POST` to configured `url` with `operation` in JSON body; `/probe`, `/route`, `/dispatch` also supported):** Any local loopback or HTTPS service. Start from [adapters/examples/http_adapter_template.mjs](adapters/examples/http_adapter_template.mjs).
+1. **CLI JSON Adapter (`stdin` -> `stdout`):** Any executable (Python, Bash, Go, Rust, Node, etc.). Start from [adapters/examples/cli_adapter_template.py](../adapters/examples/cli_adapter_template.py).
+2. **HTTP JSON Adapter (`POST` to configured `url` with `operation` in JSON body; `/probe`, `/route`, `/dispatch` also supported):** Any local loopback or HTTPS service. Start from [adapters/examples/http_adapter_template.mjs](../adapters/examples/http_adapter_template.mjs).
 
 ### Required Adapter Contract
 
@@ -49,11 +49,11 @@ Every adapter receives a JSON request envelope (`schema_version: 1`, `request_id
 - **`route`**: Accept a job specification (`task`, `requirements`, `max_cost_usd`, `constraints`) and return a routing estimate (`eligible`, `estimated_cost_usd`, `estimated_latency_s`, `target`, `reason`) without executing the job.
 - **`dispatch`**: Execute or enqueue the job, strictly respecting `dry_run: true` and `max_cost_usd`. Return structured JSON containing `status` (`"completed" | "queued" | "rejected" | "error"`), `job_id`, `output`, `usage`, and `provenance`.
 
-Register adapters in `~/.config/fusion-bridge/config.json` with `active_preset` (such as `"research-multicloud"`), `url` + optional `headers` for HTTP adapters, and `capabilities: { modalities, cost_tier }` (see [adapters/examples/README.md](adapters/examples/README.md)).
+Register adapters in `~/.config/fusion-bridge/config.json` with `active_preset` (such as `"research-multicloud"`), `url` + optional `headers` for HTTP adapters, and `capabilities: { modalities, cost_tier }` (see [adapters/examples/README.md](../adapters/examples/README.md)).
 
 ### Adapter Checklist
 
-- [ ] Read full contract details in [adapters/examples/README.md](adapters/examples/README.md).
+- [ ] Read full contract details in [adapters/examples/README.md](../adapters/examples/README.md).
 - [ ] Emit pure JSON on `stdout` (CLI) or `application/json` (HTTP); send diagnostics to `stderr`.
 - [ ] Never hardcode API keys or echo secrets in stdout, stderr, or HTTP responses.
 - [ ] Enforce `max_cost_usd` and support `dry_run: true` for safe `doctor` checks.
@@ -64,7 +64,7 @@ Register adapters in `~/.config/fusion-bridge/config.json` with `active_preset` 
 
 ## Adding a Community Recipe or Skill
 
-Workflow recipes live under [recipes/](recipes/README.md) and reusable host skills live under `skills/<skill-name>/SKILL.md`.
+Workflow recipes live under [recipes/](../recipes/README.md) and reusable host skills live under `skills/<skill-name>/SKILL.md`.
 
 ### Recipe / Skill Checklist
 
@@ -81,3 +81,26 @@ Workflow recipes live under [recipes/](recipes/README.md) and reusable host skil
 2. Include unit tests for any core `src/` or `bin/` change (`npm test`).
 3. Verify `npm run doctor:offline` passes cleanly.
 4. Describe what changed, what was tested, and what is explicitly out of scope in the PR description.
+
+---
+
+## Asset & Manifest Boundaries
+
+- **`plugin.json` + `mcp_config.json` (repository root):** Antigravity plugin and MCP server manifests (`${PLUGIN_ROOT}/bin/fusion-bridge.mjs`). Keep both at root so Antigravity auto-discovery works. User-facing copy-paste config examples live in `examples/mcp_config.example.json` and `examples/fusion-bridge.env.example`.
+- **`.claude-plugin/`:** Claude Code plugin and marketplace manifests (`plugin.json`, `marketplace.json`), version-locked with root `plugin.json` and `package.json`.
+- **`server.json`, `glama.json`, `Dockerfile`:** Official MCP Registry, Glama, and container manifests.
+- **`assets/` (`dashboard.html`, `logo.svg`):** Runtime `ui://fusion-bridge/dashboard.html` MCP App and plugin icon shipped inside the npm tarball.
+- **`docs/assets/`:** README and repository documentation graphics.
+- **`website/`:** Isolated Astro Starlight documentation site deployed to GitHub Pages. Excluded from `package.json` `"files"` and `npm pack` so the published npm package keeps `"dependencies": {}`.
+
+---
+
+## 15-Minute Manual Pre-Release Docs QA Checklist
+
+Run this quick manual pass before tagging a release with documentation changes:
+
+1. **Accessibility Insights FastPass:** Run Accessibility Insights for Web on the local preview (`website/dist/` and `docs/index.html`) in both light and dark modes (`0` automated failures).
+2. **Keyboard & Focus Sweep (`1280px` and `320px`):** Tab and Shift+Tab through every link, tablist, radio group, checkbox, `<pre tabindex="0">`, and copy button; confirm `2px` focus rings stay visible (WCAG 2.4.11 Focus Not Obscured).
+3. **`400%` Zoom & Text Spacing (`1.4.10` / `1.4.12`):** Zoom to `400%` (or `320x568` viewport) and apply the WCAG text-spacing override; confirm `0` horizontal page scroll or clipped controls.
+4. **Contrast & Motion Preferences:** Test Windows High Contrast (`forced-colors: active`) and `prefers-reduced-motion: reduce`.
+5. **Screen-Reader Walkthrough:** Spend 3 minutes in NVDA (Windows) or VoiceOver (macOS) verifying landmarks, Host Setup tabs, Preset radio `aria-live` summary, Simulator APG tabs, and copy `role="status"` announcements.

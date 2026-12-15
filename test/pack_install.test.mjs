@@ -82,6 +82,7 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
 
   const packedTestEntries = entries.filter((entry) => /(?:^|\/)test\//i.test(entry));
   const packedHandoffEntries = entries.filter((entry) => /(?:^|\/)handoff\//i.test(entry));
+  const packedWebsiteEntries = entries.filter((entry) => /(?:^|\/)website\//i.test(entry));
   assert.deepEqual(
     packedTestEntries,
     [],
@@ -91,6 +92,11 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
     packedHandoffEntries,
     [],
     `Expected 0 handoff/ files in tarball, found: ${packedHandoffEntries.join(", ")}`
+  );
+  assert.deepEqual(
+    packedWebsiteEntries,
+    [],
+    `Expected 0 website/ files in tarball, found: ${packedWebsiteEntries.join(", ")}`
   );
 
   // 3. Extract tarball into extracted/ and locate unpacked CLI entrypoint

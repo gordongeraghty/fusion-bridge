@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <p>
     <a href="../../README.md">English</a> |
     <strong>简体中文</strong> |
@@ -11,7 +11,7 @@
 
 # Fusion Bridge (简体中文指南)
 
-Fusion Bridge 是一个零运行时依赖的本地 `stdio` MCP 服务器，支持 Antigravity、Claude Code、Cursor、Windsurf 和 Codex，可在 Windows、macOS 和 Linux 上运行。
+Fusion Bridge 是一个零运行时依赖的本地 `stdio` MCP 服务器，支持 Antigravity、Claude Code、Cursor (Grok Build)、Windsurf 和 Codex，可在 Windows、macOS 和 Linux 上运行。
 
 它将日常子任务路由到本地模型（`llama-server`、Ollama、LM Studio、vLLM），执行跨模型家族的代码审查，并在请求离开本机前通过确定性 Node.js 代码执行密钥脱敏与 `$0.00` 预算限制。
 

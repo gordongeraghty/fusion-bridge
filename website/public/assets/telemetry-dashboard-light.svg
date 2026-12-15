@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="td-light-title td-light-desc">
+  <title id="td-light-title">Fusion Bridge Telemetry Dashboard (Light Theme)</title>
+  <desc id="td-light-desc">Interactive MCP App dashboard displaying Frontier Spend Saved, Frontier Context Avoided, Local Execution Share, Layer-1 Safety events, per-model usage bars, Machine and VRAM Guard, Session Task Feed, and Provenance Inspector.</desc>
+
+  <rect width="100%" height="100%" fill="#f6f7f9"/>
+
+  <!-- Header -->
+  <rect x="24" y="18" width="24" height="24" rx="6" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <path d="M30 25h12M30 30h8M30 35h12" stroke="#1d5fa7" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="42" cy="30" r="2.2" fill="#5b3fd6"/>
+  <text x="56" y="34" fill="#0f172a" font-size="14" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Fusion Bridge Telemetry</text>
+
+  <rect x="234" y="21" width="116" height="20" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="246" cy="31" r="3.5" fill="#059669"/>
+  <text x="255" y="34" fill="#0f172a" font-size="10" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">local-only · $0.00</text>
+
+  <rect x="812" y="21" width="124" height="20" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="874" y="34" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">session: sess_240a</text>
+
+  <!-- Controls Bar -->
+  <rect x="24" y="52" width="912" height="36" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="38" y="74" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">Scope</text>
+  <rect x="74" y="59" width="196" height="22" rx="5" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="84" y="73" fill="#0f172a" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">This Session | Last 7 Days | All-Time</text>
+
+  <text x="288" y="74" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">Frontier Baseline</text>
+  <rect x="378" y="59" width="170" height="22" rx="5" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="388" y="73" fill="#0f172a" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">$3 / $15 per 1M tokens</text>
+
+  <rect x="808" y="59" width="116" height="22" rx="5" fill="#1d5fa7"/>
+  <text x="866" y="73" fill="#ffffff" font-size="10" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Refresh Live Data</text>
+
+  <!-- 4 KPI Cards -->
+  <!-- Card 1 -->
+  <rect x="24" y="100" width="219" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="24" y="100" width="219" height="4" rx="2" fill="#059669"/>
+  <text x="36" y="122" fill="#475569" font-size="10" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">Frontier Spend Saved</text>
+  <text x="36" y="150" fill="#0f172a" font-size="22" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">$0.90</text>
+  <text x="36" y="169" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">$0.00 spent vs $0.90 baseline</text>
+
+  <!-- Card 2 -->
+  <rect x="255" y="100" width="219" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="255" y="100" width="219" height="4" rx="2" fill="#1d5fa7"/>
+  <text x="267" y="122" fill="#475569" font-size="10" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">Frontier Context Avoided</text>
+  <text x="267" y="150" fill="#0f172a" font-size="22" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">84.2%</text>
+  <text x="267" y="169" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">142.8K tokens kept out of host</text>
+
+  <!-- Card 3 -->
+  <rect x="486" y="100" width="219" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="486" y="100" width="219" height="4" rx="2" fill="#5b3fd6"/>
+  <text x="498" y="122" fill="#475569" font-size="10" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">Local Execution Share</text>
+  <text x="498" y="150" fill="#0f172a" font-size="22" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">100%</text>
+  <text x="498" y="169" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">37 local · 0 cloud</text>
+
+  <!-- Card 4 -->
+  <rect x="717" y="100" width="219" height="82" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="717" y="100" width="219" height="4" rx="2" fill="#d97706"/>
+  <text x="729" y="122" fill="#475569" font-size="10" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">Layer-1 Safety &amp; Failover</text>
+  <text x="729" y="150" fill="#0f172a" font-size="22" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">4</text>
+  <text x="729" y="169" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">3 redacted · 1 blocked · 0 429s</text>
+
+  <!-- Middle Row: Models Used (left 2/3) + Machine & VRAM Guard (right 1/3) -->
+  <rect x="24" y="194" width="600" height="162" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="38" y="216" fill="#0f172a" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Models Used &amp; Offload Efficiency</text>
+  <text x="610" y="216" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="end">37 tasks</text>
+
+  <!-- Model 1 -->
+  <circle cx="43" cy="239" r="3.5" fill="#1d5fa7"/>
+  <text x="53" y="242" fill="#0f172a" font-size="11" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">llama-server · gemma4-26b</text>
+  <rect x="206" y="231" width="70" height="15" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="241" y="242" fill="#475569" font-size="9" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">fast · local</text>
+  <text x="546" y="242" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="end">21 calls · 86.4K tok</text>
+  <rect x="554" y="231" width="56" height="15" rx="4" fill="#f6f7f9" stroke="#059669" stroke-width="1"/>
+  <text x="582" y="242" fill="#0f172a" font-size="10" font-weight="700" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">+$0.51</text>
+  <rect x="38" y="250" width="572" height="8" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="38" y="250" width="468" height="8" rx="4" fill="#1d5fa7"/>
+
+  <!-- Model 2 -->
+  <circle cx="43" cy="278" r="3.5" fill="#5b3fd6"/>
+  <text x="53" y="281" fill="#0f172a" font-size="11" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">llama-server · qwen3.8-27b</text>
+  <rect x="212" y="270" width="70" height="15" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="247" y="281" fill="#475569" font-size="9" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">deep · local</text>
+  <text x="546" y="281" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="end">11 calls · 42.1K tok</text>
+  <rect x="554" y="270" width="56" height="15" rx="4" fill="#f6f7f9" stroke="#059669" stroke-width="1"/>
+  <text x="582" y="281" fill="#0f172a" font-size="10" font-weight="700" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">+$0.28</text>
+  <rect x="38" y="289" width="572" height="8" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="38" y="289" width="290" height="8" rx="4" fill="#5b3fd6"/>
+
+  <!-- Model 3 -->
+  <circle cx="43" cy="317" r="3.5" fill="#059669"/>
+  <text x="53" y="320" fill="#0f172a" font-size="11" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">ollama · qwen2.5-coder:7b</text>
+  <rect x="208" y="309" width="70" height="15" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="243" y="320" fill="#475569" font-size="9" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">fast · local</text>
+  <text x="546" y="320" fill="#475569" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="end">5 calls · 14.3K tok</text>
+  <rect x="554" y="309" width="56" height="15" rx="4" fill="#f6f7f9" stroke="#059669" stroke-width="1"/>
+  <text x="582" y="320" fill="#0f172a" font-size="10" font-weight="700" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">+$0.11</text>
+  <rect x="38" y="328" width="572" height="8" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="38" y="328" width="136" height="8" rx="4" fill="#059669"/>
+
+  <!-- Machine & VRAM Guard -->
+  <rect x="636" y="194" width="300" height="162" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="650" y="216" fill="#0f172a" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Machine &amp; VRAM Guard</text>
+  <rect x="862" y="203" width="60" height="18" rx="9" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="873" cy="212" r="3" fill="#059669"/>
+  <text x="881" y="215" fill="#0f172a" font-size="9" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">Healthy</text>
+
+  <text x="650" y="238" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">NVIDIA VRAM Used</text>
+  <text x="922" y="238" fill="#0f172a" font-size="10" font-family="ui-monospace, Consolas, monospace" text-anchor="end">7.4 / 12.0 GiB</text>
+  <rect x="650" y="245" width="272" height="8" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="650" y="245" width="168" height="8" rx="4" fill="#1d5fa7"/>
+
+  <text x="650" y="274" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">System RAM Free</text>
+  <text x="922" y="274" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="end">21.0 / 31.4 GiB</text>
+  <line x1="650" y1="282" x2="922" y2="282" stroke="#cbd5e1" stroke-width="1"/>
+
+  <text x="650" y="302" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">Power Source</text>
+  <text x="922" y="302" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="end">AC (100%)</text>
+  <line x1="650" y1="310" x2="922" y2="310" stroke="#cbd5e1" stroke-width="1"/>
+
+  <text x="650" y="330" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">GPU Temp</text>
+  <text x="922" y="330" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace" text-anchor="end">54°C</text>
+
+  <!-- Bottom Row: Task Feed (left 2/3) + Provenance Inspector (right 1/3) -->
+  <rect x="24" y="368" width="600" height="154" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="38" y="390" fill="#0f172a" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Session Task Feed</text>
+  <rect x="466" y="376" width="34" height="18" rx="5" fill="#1d5fa7"/>
+  <text x="483" y="388" fill="#ffffff" font-size="9" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">All</text>
+  <rect x="505" y="376" width="52" height="18" rx="5" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="531" y="388" fill="#0f172a" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Delegate</text>
+  <rect x="562" y="376" width="48" height="18" rx="5" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="586" y="388" fill="#0f172a" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Critique</text>
+
+  <!-- Selected Task -->
+  <rect x="38" y="404" width="572" height="50" rx="7" fill="#ffffff" stroke="#1d5fa7" stroke-width="2"/>
+  <rect x="38" y="404" width="4" height="50" rx="2" fill="#1d5fa7"/>
+  <rect x="50" y="412" width="92" height="16" rx="4" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="96" y="423" fill="#475569" font-size="9" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">fusion_critique</text>
+  <text x="150" y="423" fill="#0f172a" font-size="11" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">critique [correctness, security] (2 file(s))</text>
+  <rect x="546" y="412" width="54" height="16" rx="4" fill="#f6f7f9" stroke="#059669" stroke-width="1"/>
+  <text x="573" y="423" fill="#0f172a" font-size="10" font-weight="700" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">+$0.04</text>
+  <text x="50" y="443" fill="#0f172a" font-size="10" font-family="ui-monospace, Consolas, monospace">llama-server · qwen3.8-27b</text>
+  <text x="234" y="443" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">8.2K tok · 1420ms · 1 redacted</text>
+
+  <!-- Second Task -->
+  <rect x="38" y="462" width="572" height="48" rx="7" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="50" y="470" width="92" height="16" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="96" y="481" fill="#475569" font-size="9" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">fusion_delegate</text>
+  <text x="150" y="481" fill="#0f172a" font-size="11" font-weight="600" font-family="Arial, Helvetica, Verdana, sans-serif">delegate (4 file(s), text)</text>
+  <rect x="546" y="470" width="54" height="16" rx="4" fill="#f6f7f9" stroke="#059669" stroke-width="1"/>
+  <text x="573" y="481" fill="#0f172a" font-size="10" font-weight="700" font-family="ui-monospace, Consolas, monospace" text-anchor="middle">+$0.03</text>
+  <text x="50" y="500" fill="#0f172a" font-size="10" font-family="ui-monospace, Consolas, monospace">llama-server · gemma4-26b</text>
+  <text x="234" y="500" fill="#475569" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif">6.1K tok · 640ms</text>
+
+  <!-- Provenance Inspector -->
+  <rect x="636" y="368" width="300" height="154" rx="8" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="650" y="390" fill="#0f172a" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Provenance Inspector</text>
+  <rect x="794" y="376" width="128" height="18" rx="9" fill="#f6f7f9" stroke="#cbd5e1" stroke-width="1"/>
+  <circle cx="804" cy="385" r="3" fill="#059669"/>
+  <text x="812" y="388" fill="#0f172a" font-size="9" font-family="ui-monospace, Consolas, monospace">verification_needed</text>
+
+  <text x="650" y="414" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">model_used</text>
+  <text x="650" y="427" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace">llama-server · qwen3.8-27b (deep / local)</text>
+  <line x1="650" y1="435" x2="922" y2="435" stroke="#cbd5e1" stroke-width="1"/>
+
+  <text x="650" y="451" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">routing_reason</text>
+  <text x="650" y="464" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace">structural_multi_file_critique</text>
+  <line x1="650" y1="472" x2="922" y2="472" stroke="#cbd5e1" stroke-width="1"/>
+
+  <text x="650" y="488" fill="#475569" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif">offloaded_file_bytes · redactions_applied</text>
+  <text x="650" y="501" fill="#0f172a" font-size="10" font-weight="600" font-family="ui-monospace, Consolas, monospace">18,420 bytes · 1 secret stripped</text>
+</svg>

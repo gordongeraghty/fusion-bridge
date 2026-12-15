@@ -89,11 +89,34 @@
       color: var(--ink);
       line-height: 1.55;
       scroll-behavior: smooth;
+      scroll-padding-top: 76px;
     }
 
     body {
       margin: 0;
       font-family: var(--font-sans);
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -9999px;
+      inset-inline-start: 16px;
+      z-index: 100;
+      padding: 10px 16px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    .skip-link:focus {
+      inset-block-start: 12px;
+    }
+
+    :is(a, button, input, select, summary, [tabindex]):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
     }
 
     a {
@@ -150,6 +173,10 @@
     }
 
     .nav-links a {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 28px;
+      padding-block: 4px;
       color: var(--muted);
       text-decoration: none;
       font-weight: 600;
@@ -263,13 +290,17 @@
       max-width: 72ch;
     }
 
-    /* Diagram Container & Theme Switching */
     .diagram-frame {
+      max-inline-size: 100%;
       border: 1px solid var(--rule);
       border-radius: 8px;
       background: var(--paper);
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
+    }
+
+    .diagram-frame picture {
+      display: block;
     }
 
     .diagram-frame img {
@@ -278,16 +309,6 @@
       height: auto;
       display: block;
     }
-
-    .diagram-frame img.diagram-dark { display: none; }
-    .diagram-frame img.diagram-light { display: block; }
-
-    @media (prefers-color-scheme: dark) {
-      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .diagram-frame img.diagram-light { display: none; }
-      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) .diagram-frame img.diagram-dark { display: block; }
-    }
-    :root:has(> head > meta[name="color-scheme"][content="dark"]) .diagram-frame img.diagram-light { display: none; }
-    :root:has(> head > meta[name="color-scheme"][content="dark"]) .diagram-frame img.diagram-dark { display: block; }
 
     @media print {
       .diagram-frame { overflow-x: visible; }
@@ -304,6 +325,37 @@
       margin-block-end: 16px;
     }
 
+    .walk-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .walk-meter {
+      inline-size: 110px;
+      block-size: 10px;
+      accent-color: var(--accent);
+    }
+
+    .reset-btn {
+      min-inline-size: 24px;
+      min-block-size: 28px;
+      padding: 4px 10px;
+      border: 1px solid var(--rule-solid);
+      border-radius: 6px;
+      background: var(--card);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .reset-btn:hover {
+      border-color: var(--accent);
+    }
+
     .walk-progress {
       font-size: 0.875rem;
       font-weight: 700;
@@ -315,18 +367,22 @@
     }
 
     .walk-grid {
+      list-style: none;
+      margin: 0;
+      padding: 0;
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 12px;
     }
 
     @media (min-width: 760px) {
       .walk-grid {
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
       }
     }
 
     .walk-step {
+      min-width: 0;
       background: var(--card);
       border: 1px solid var(--rule);
       border-radius: 8px;
@@ -340,20 +396,36 @@
       border-color: var(--accent);
     }
 
+    .walk-step h3 {
+      margin: 0;
+      font-size: 1rem;
+      line-height: 1.3;
+    }
+
     .walk-check {
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 10px;
+      min-block-size: 44px;
+      padding: 4px 0;
       cursor: pointer;
       font-weight: 700;
     }
 
     .walk-check input {
-      margin-top: 3px;
-      inline-size: 16px;
-      block-size: 16px;
+      flex: none;
+      inline-size: 24px;
+      block-size: 24px;
+      margin: 0;
       accent-color: var(--accent);
       cursor: pointer;
+    }
+
+    .walk-sublabel {
+      margin: 4px 0 0;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--soft);
     }
 
     .walk-note {
@@ -365,22 +437,29 @@
     /* Tabs & Builder */
     .builder-grid {
       display: grid;
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
       gap: 20px;
     }
 
     @media (min-width: 820px) {
       .builder-grid {
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         align-items: start;
       }
     }
 
     .card-box {
+      min-width: 0;
       background: var(--card);
       border: 1px solid var(--rule);
       border-radius: 8px;
       padding: 18px;
+    }
+
+    .card-heading {
+      margin: 0 0 12px;
+      font-size: 1rem;
+      font-weight: 700;
     }
 
     .tablist {
@@ -429,16 +508,45 @@
       margin: 0 0 10px;
     }
 
-    .preset-row,
-    .sim-row {
+    .preset-fieldset {
+      border: 0;
+      margin: 0 0 12px;
+      padding: 0;
+    }
+
+    .preset-fieldset legend {
+      padding: 0;
+      margin-block-end: 10px;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--soft);
+    }
+
+    .preset-row {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin-block-end: 12px;
     }
 
-    .preset-btn,
-    .sim-btn {
+    .preset-option {
+      position: relative;
+      display: inline-flex;
+    }
+
+    .preset-option input[type="radio"] {
+      position: absolute;
+      opacity: 0;
+      inline-size: 1px;
+      block-size: 1px;
+    }
+
+    .preset-option label {
+      display: inline-flex;
+      align-items: center;
+      min-inline-size: 24px;
+      min-block-size: 32px;
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid var(--rule-solid);
@@ -450,11 +558,36 @@
       cursor: pointer;
     }
 
-    .preset-btn[aria-pressed="true"],
-    .sim-btn[aria-pressed="true"] {
+    .preset-option input[type="radio"]:checked + label {
       background: var(--accent);
       border-color: var(--accent);
       color: var(--accent-ink);
+    }
+
+    .preset-option input[type="radio"]:focus-visible + label {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .preset-summary {
+      margin: 0 0 12px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--rule);
+      background: var(--paper);
+      font-size: 0.8125rem;
+      color: var(--muted);
+    }
+
+    .sim-verdict {
+      margin: 0 0 12px;
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--rule-solid);
+      background: var(--paper);
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--ink);
     }
 
     /* Simulator Gate Pills */
@@ -463,6 +596,12 @@
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
       gap: 8px;
       margin-block-end: 14px;
+    }
+
+    @media (max-width: 640px) {
+      .gate-list {
+        grid-template-columns: 1fr;
+      }
     }
 
     .gate-item {
@@ -662,15 +801,65 @@
       border-color: var(--accent);
     }
 
-    .doc-card strong {
-      display: block;
+    .doc-card h3 {
+      margin: 0 0 4px;
+      font-size: 1rem;
       color: var(--accent);
-      margin-block-end: 4px;
     }
 
     .doc-card span {
       font-size: 0.875rem;
       color: var(--muted);
+    }
+
+    .noscript-panel {
+      margin-block-start: 12px;
+    }
+
+    .noscript-panel details {
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      padding: 8px 12px;
+      margin-block-end: 8px;
+      background: var(--paper);
+    }
+
+    .noscript-panel summary {
+      cursor: pointer;
+      font-weight: 700;
+      min-block-size: 28px;
+      display: flex;
+      align-items: center;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+
+    @media (prefers-contrast: more) {
+      :root {
+        --rule: light-dark(rgba(17, 24, 39, 0.38), rgba(243, 244, 246, 0.42));
+        --rule-solid: light-dark(#334155, #cbd5e1);
+      }
+      .card-box, .walk-step, .doc-card, .code-wrap, .gate-item {
+        border-width: 2px;
+      }
+    }
+
+    @media (forced-colors: active) {
+      [role="tab"][aria-selected="true"]::after {
+        border-block-end: 3px solid Highlight;
+      }
+      .preset-option input[type="radio"]:checked + label {
+        border: 2px solid Highlight;
+      }
+      :is(a, button, input, select, summary, [tabindex]):focus-visible {
+        outline: 2px solid Highlight;
+      }
     }
 
     /* Accordion FAQ */
@@ -747,7 +936,8 @@
   </style>
 </head>
 <body>
-  <header class="site-header">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header id="top" class="site-header">
     <div class="wrap header-inner">
       <a class="brand" href="#top">
         <svg width="24" height="24" viewBox="0 0 64 64" aria-hidden="true">
@@ -773,7 +963,7 @@
           <option value="ko">한국어</option>
           <option value="fr">Français</option>
         </select>
-        <button id="theme-toggle" type="button" class="theme-btn" aria-label="Toggle color theme">
+        <button id="theme-toggle" type="button" class="theme-btn">
           <span class="label-dark">Switch to dark</span>
           <span class="label-light">Switch to light</span>
         </button>
@@ -781,12 +971,12 @@
     </div>
   </header>
 
-  <main id="top" class="wrap">
+  <main id="main-content" tabindex="-1" class="wrap">
     <section class="hero">
       <div class="eyebrow">Node.js 18+ · Local Stdio MCP Server · Zero Dependencies</div>
       <h1 data-i18n="hero_title">Local-first task routing and cross-family critique for MCP agents</h1>
       <p class="lead" data-i18n="hero_lead">
-        Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs
+        Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex to your local GPUs
         (llama-server, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters,
         with secret redaction and a $0.00 local-only default enforced in Node.js code.
       </p>
@@ -802,82 +992,111 @@
           <button type="button" class="copy-button" command="--copy" commandfor="hero-cmd" aria-label="Copy quickstart command">Copy</button>
           <span class="tip" role="status"></span>
         </span>
-        <pre><code id="hero-cmd">npx -y fusion-bridge@latest init &amp;&amp; npx -y fusion-bridge@latest doctor</code></pre>
+        <pre tabindex="0"><code id="hero-cmd">npx -y fusion-bridge@latest init &amp;&amp; npx -y fusion-bridge@latest doctor</code></pre>
       </div>
     </section>
 
-    <section id="walkthrough">
+    <section id="walkthrough" aria-labelledby="walkthrough-heading">
       <div class="walk-header">
         <div>
-          <h2 data-i18n="walk_title">First 5 minutes walkthrough</h2>
+          <h2 id="walkthrough-heading" data-i18n="walk_title">First 5 minutes walkthrough</h2>
           <p class="section-desc" style="margin-block-end: 0;" data-i18n="walk_desc">
             Check off each step as you go. Your progress stays saved in this browser.
           </p>
         </div>
-        <div id="walk-progress" class="walk-progress" role="status">0 of 4 steps complete</div>
+        <div class="walk-controls">
+          <progress id="walk-meter" class="walk-meter" value="0" max="4" aria-label="Walkthrough completion"></progress>
+          <div id="walk-progress" class="walk-progress" role="status" aria-live="polite">0 of 4 steps complete</div>
+          <button type="button" id="walk-reset" class="reset-btn">Reset progress</button>
+        </div>
       </div>
 
-      <div class="walk-grid">
-        <div class="walk-step" data-step="1">
-          <label class="walk-check">
-            <input type="checkbox" data-walk-id="step-1">
-            <span>1. Run onboarding (optional)</span>
-          </label>
+      <ol class="walk-grid">
+        <li class="walk-step" data-step="1">
+          <h3>
+            <label class="walk-check">
+              <input type="checkbox" data-walk-id="step-1">
+              <span>1. Run onboarding (optional)</span>
+            </label>
+          </h3>
           <p class="walk-note">Detect GPUs, local inference servers, and API key presence, then write <code>config.json</code>.</p>
           <div class="code-wrap">
             <span class="copy">
               <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-1" aria-label="Copy step 1 command">Copy</button>
               <span class="tip" role="status"></span>
             </span>
-            <pre><code id="walk-cmd-1">npx -y fusion-bridge@latest init</code></pre>
+            <pre tabindex="0"><code id="walk-cmd-1">npx -y fusion-bridge@latest init</code></pre>
           </div>
-        </div>
+        </li>
 
-        <div class="walk-step" data-step="2">
-          <label class="walk-check">
-            <input type="checkbox" data-walk-id="step-2">
-            <span>2. Verify Layer-1 safety</span>
-          </label>
+        <li class="walk-step" data-step="2">
+          <h3>
+            <label class="walk-check">
+              <input type="checkbox" data-walk-id="step-2">
+              <span>2. Verify Layer-1 safety</span>
+            </label>
+          </h3>
           <p class="walk-note">Confirm secret redaction, airlock, SSRF guards, and local backends pass.</p>
           <div class="code-wrap">
             <span class="copy">
               <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-2" aria-label="Copy step 2 command">Copy</button>
               <span class="tip" role="status"></span>
             </span>
-            <pre><code id="walk-cmd-2">npx -y fusion-bridge@latest doctor --offline</code></pre>
+            <pre tabindex="0"><code id="walk-cmd-2">npx -y fusion-bridge@latest doctor --offline</code></pre>
           </div>
-        </div>
+        </li>
 
-        <div class="walk-step" data-step="3">
-          <label class="walk-check">
-            <input type="checkbox" data-walk-id="step-3">
-            <span>3. Register in your MCP host</span>
-          </label>
-          <p class="walk-note">Copy the JSON or CLI snippet for your host in the Setup Builder below, then restart your client.</p>
+        <li class="walk-step" data-step="3">
+          <h3>
+            <label class="walk-check">
+              <input type="checkbox" data-walk-id="step-3">
+              <span>3. Register in your MCP host</span>
+            </label>
+          </h3>
+          <p class="walk-note">
+            Synced with the active host tab in the Setup Builder below (<strong id="walk-host-label">Antigravity</strong>). Copy this snippet into your host config, then restart your client.
+          </p>
           <div class="code-wrap">
             <span class="copy">
-              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-3" aria-label="Copy step 3 command">Copy</button>
+              <button type="button" id="walk-copy-3" class="copy-button" command="--copy" commandfor="walk-cmd-3" aria-label="Copy Antigravity host setup snippet">Copy</button>
               <span class="tip" role="status"></span>
             </span>
-            <pre><code id="walk-cmd-3">npx -y fusion-bridge@latest status --json</code></pre>
+            <pre tabindex="0"><code id="walk-cmd-3">{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}</code></pre>
           </div>
-        </div>
+          <p class="walk-sublabel">Optional CLI status check:</p>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-3-verify" aria-label="Copy optional status JSON command">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="walk-cmd-3-verify">npx -y fusion-bridge@latest status --json</code></pre>
+          </div>
+        </li>
 
-        <div class="walk-step" data-step="4">
-          <label class="walk-check">
-            <input type="checkbox" data-walk-id="step-4">
-            <span>4. Ask your agent to run fusion_status</span>
-          </label>
+        <li class="walk-step" data-step="4">
+          <h3>
+            <label class="walk-check">
+              <input type="checkbox" data-walk-id="step-4">
+              <span>4. Ask your agent to run fusion_status</span>
+            </label>
+          </h3>
           <p class="walk-note">Try a prompt in chat to inspect your GPU headroom and run your first local critique.</p>
           <div class="code-wrap">
             <span class="copy">
               <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-4" aria-label="Copy step 4 prompt">Copy</button>
               <span class="tip" role="status"></span>
             </span>
-            <pre><code id="walk-cmd-4">Check fusion_status and run /cross-critique on my last change</code></pre>
+            <pre tabindex="0"><code id="walk-cmd-4">Check fusion_status and run /cross-critique on my last change</code></pre>
           </div>
-        </div>
-      </div>
+        </li>
+      </ol>
     </section>
 
     <section id="how-it-works">
@@ -885,9 +1104,11 @@
       <p class="section-desc">
         Every request enters over local stdio, passes through the Layer-1 Safety Gate (secret redaction, privacy airlock, and budget cap), and routes locally by default.
       </p>
-      <div class="diagram-frame">
-        <img class="diagram-light" src="./assets/architecture-light.svg" alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters">
-        <img class="diagram-dark" src="./assets/architecture-dark.svg" alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters">
+      <div class="diagram-frame" tabindex="0" role="region" aria-label="Architecture diagram">
+        <picture>
+          <source data-theme-source="dark" media="(prefers-color-scheme: dark)" srcset="./assets/architecture-dark.svg">
+          <img src="./assets/architecture-light.svg" alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters">
+        </picture>
       </div>
     </section>
 
@@ -899,23 +1120,24 @@
 
       <div class="builder-grid">
         <div class="card-box">
+          <h3 class="card-heading">Host configuration</h3>
           <div class="tablist" role="tablist" aria-label="MCP host configuration">
-            <button type="button" role="tab" id="tab-antigravity" aria-selected="true" tabindex="0">Antigravity</button>
-            <button type="button" role="tab" id="tab-claude" aria-selected="false" tabindex="-1">Claude Code</button>
-            <button type="button" role="tab" id="tab-cursor" aria-selected="false" tabindex="-1">Cursor</button>
-            <button type="button" role="tab" id="tab-windsurf" aria-selected="false" tabindex="-1">Windsurf</button>
-            <button type="button" role="tab" id="tab-codex" aria-selected="false" tabindex="-1">Codex</button>
+            <button type="button" role="tab" id="tab-antigravity" aria-controls="panel-antigravity" aria-selected="true" tabindex="0">Antigravity</button>
+            <button type="button" role="tab" id="tab-claude" aria-controls="panel-claude" aria-selected="false" tabindex="-1">Claude Code</button>
+            <button type="button" role="tab" id="tab-cursor" aria-controls="panel-cursor" aria-selected="false" tabindex="-1">Cursor (Grok Build)</button>
+            <button type="button" role="tab" id="tab-windsurf" aria-controls="panel-windsurf" aria-selected="false" tabindex="-1">Windsurf</button>
+            <button type="button" role="tab" id="tab-codex" aria-controls="panel-codex" aria-selected="false" tabindex="-1">Codex</button>
           </div>
 
-          <div role="tabpanel" aria-labelledby="tab-antigravity" tabindex="0">
+          <div id="panel-antigravity" role="tabpanel" aria-labelledby="tab-antigravity" tabindex="0">
             <div class="panel-body">
-              <p class="panel-note">Add to <code>mcp_config.json</code> (always pulls the latest release):</p>
+              <p class="panel-note">Add to <code>mcp_config.json</code> (always pulls the latest release). Renders interactive <code>ui://fusion-bridge/dashboard.html</code> MCP App.</p>
               <div class="code-wrap">
                 <span class="copy">
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-antigravity" aria-label="Copy Antigravity MCP config">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-antigravity">{
+                <pre tabindex="0"><code id="cfg-antigravity">{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -927,28 +1149,28 @@
             </div>
           </div>
 
-          <div role="tabpanel" aria-labelledby="tab-claude" hidden="until-found">
+          <div id="panel-claude" role="tabpanel" aria-labelledby="tab-claude" hidden="until-found">
             <div class="panel-body">
-              <p class="panel-note">Register via the Claude Code CLI:</p>
+              <p class="panel-note">Register via the Claude Code CLI. Terminal CLI host: view telemetry with <code>npx -y fusion-bridge@latest stats --session</code>.</p>
               <div class="code-wrap">
                 <span class="copy">
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-claude" aria-label="Copy Claude Code CLI command">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
+                <pre tabindex="0"><code id="cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
               </div>
             </div>
           </div>
 
-          <div role="tabpanel" aria-labelledby="tab-cursor" hidden="until-found">
+          <div id="panel-cursor" role="tabpanel" aria-labelledby="tab-cursor" hidden="until-found">
             <div class="panel-body">
-              <p class="panel-note">Add to <code>~/.cursor/mcp.json</code>:</p>
+              <p class="panel-note">Add to <code>~/.cursor/mcp.json</code> (also reads project <code>.mcp.json</code> or <code>~/.grok/config.toml</code>). Renders interactive <code>ui://fusion-bridge/dashboard.html</code> MCP App.</p>
               <div class="code-wrap">
                 <span class="copy">
-                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-cursor" aria-label="Copy Cursor MCP config">Copy</button>
+                  <button type="button" class="copy-button" command="--copy" commandfor="cfg-cursor" aria-label="Copy Cursor (Grok Build) MCP config">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-cursor">{
+                <pre tabindex="0"><code id="cfg-cursor">{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -960,15 +1182,15 @@
             </div>
           </div>
 
-          <div role="tabpanel" aria-labelledby="tab-windsurf" hidden="until-found">
+          <div id="panel-windsurf" role="tabpanel" aria-labelledby="tab-windsurf" hidden="until-found">
             <div class="panel-body">
-              <p class="panel-note">Add to <code>~/.codeium/windsurf/mcp_config.json</code>:</p>
+              <p class="panel-note">Add to <code>~/.codeium/windsurf/mcp_config.json</code>. Renders interactive <code>ui://fusion-bridge/dashboard.html</code> MCP App.</p>
               <div class="code-wrap">
                 <span class="copy">
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-windsurf" aria-label="Copy Windsurf MCP config">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-windsurf">{
+                <pre tabindex="0"><code id="cfg-windsurf">{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -980,40 +1202,86 @@
             </div>
           </div>
 
-          <div role="tabpanel" aria-labelledby="tab-codex" hidden="until-found">
+          <div id="panel-codex" role="tabpanel" aria-labelledby="tab-codex" hidden="until-found">
             <div class="panel-body">
-              <p class="panel-note">Add to <code>~/.codex/config.toml</code>:</p>
+              <p class="panel-note">Add to <code>~/.codex/config.toml</code>. Terminal CLI host: view telemetry with <code>npx -y fusion-bridge@latest stats --session</code>.</p>
               <div class="code-wrap">
                 <span class="copy">
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-codex" aria-label="Copy Codex TOML config">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-codex">[mcp_servers.fusion-bridge]
+                <pre tabindex="0"><code id="cfg-codex">[mcp_servers.fusion-bridge]
 command = "npx"
 args = ["-y", "fusion-bridge@latest"]</code></pre>
               </div>
             </div>
           </div>
+
+          <noscript>
+            <div class="noscript-panel">
+              <details>
+                <summary>Claude Code CLI snippet</summary>
+                <pre><code>claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
+              </details>
+              <details>
+                <summary>Cursor (Grok Build) (~/.cursor/mcp.json) and Windsurf (~/.codeium/windsurf/mcp_config.json)</summary>
+                <pre><code>{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}</code></pre>
+              </details>
+              <details>
+                <summary>Codex (~/.codex/config.toml)</summary>
+                <pre><code>[mcp_servers.fusion-bridge]
+command = "npx"
+args = ["-y", "fusion-bridge@latest"]</code></pre>
+              </details>
+            </div>
+          </noscript>
         </div>
 
         <div class="card-box">
-          <div class="eyebrow">Starter Preset Preview</div>
-          <div class="preset-row" role="group" aria-label="Choose starter preset">
-            <button type="button" class="preset-btn" data-preset="local-only" aria-pressed="true">local-only ($0)</button>
-            <button type="button" class="preset-btn" data-preset="budget-hybrid" aria-pressed="false">budget-hybrid</button>
-            <button type="button" class="preset-btn" data-preset="cloud-multi-model" aria-pressed="false">cloud-multi-model</button>
-            <button type="button" class="preset-btn" data-preset="research-multicloud" aria-pressed="false">research-multicloud</button>
-          </div>
+          <h3 class="card-heading">Starter preset</h3>
+          <fieldset class="preset-fieldset">
+            <legend>Choose starter preset</legend>
+            <div class="preset-row">
+              <span class="preset-option">
+                <input type="radio" name="preset" id="preset-local-only" value="local-only" checked>
+                <label for="preset-local-only">local-only ($0)</label>
+              </span>
+              <span class="preset-option">
+                <input type="radio" name="preset" id="preset-budget-hybrid" value="budget-hybrid">
+                <label for="preset-budget-hybrid">budget-hybrid</label>
+              </span>
+              <span class="preset-option">
+                <input type="radio" name="preset" id="preset-cloud-multi-model" value="cloud-multi-model">
+                <label for="preset-cloud-multi-model">cloud-multi-model</label>
+              </span>
+              <span class="preset-option">
+                <input type="radio" name="preset" id="preset-research-multicloud" value="research-multicloud">
+                <label for="preset-research-multicloud">research-multicloud</label>
+              </span>
+            </div>
+          </fieldset>
+          <p id="preset-summary" class="preset-summary" aria-live="polite" aria-atomic="true">
+            Spend Cap: $0.00 | Cloud Egress: Blocked (loopback only) | Registered Tools: 4 core tools (fusion_dispatch hidden)
+          </p>
           <div class="code-wrap">
             <span class="copy">
               <button type="button" class="copy-button" command="--copy" commandfor="preset-json" aria-label="Copy preset config JSON">Copy</button>
               <span class="tip" role="status"></span>
             </span>
-            <pre><code id="preset-json">{
+            <pre tabindex="0"><code id="preset-json">{
   "schema_version": 1,
-  "preset": "local-only",
+  "active_preset": "local-only",
   "privacy_mode": "local-only",
+  "cloud_spend_opt_in": false,
   "max_cost_usd": 0.0,
+  "allow_adapters": false,
   "max_escalations": 2
 }</code></pre>
           </div>
@@ -1028,21 +1296,26 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       </p>
 
       <div class="card-box">
-        <div class="sim-row" role="group" aria-label="Choose routing scenario">
-          <button type="button" class="sim-btn" data-scenario="clean" aria-pressed="true">Clean code refactor</button>
-          <button type="button" class="sim-btn" data-scenario="secret" aria-pressed="false">Diff with .env API key</button>
-          <button type="button" class="sim-btn" data-scenario="large" aria-pressed="false">120 KB PR diff + lockfile</button>
-          <button type="button" class="sim-btn" data-scenario="critique" aria-pressed="false">Security auth diff (/cross-critique)</button>
+        <div class="tablist" role="tablist" aria-label="Choose routing scenario">
+          <button type="button" role="tab" id="sim-tab-clean" aria-controls="sim-panel" aria-selected="true" tabindex="0" data-scenario="clean">Clean code refactor</button>
+          <button type="button" role="tab" id="sim-tab-secret" aria-controls="sim-panel" aria-selected="false" tabindex="-1" data-scenario="secret">Diff with .env API key</button>
+          <button type="button" role="tab" id="sim-tab-large" aria-controls="sim-panel" aria-selected="false" tabindex="-1" data-scenario="large">120 KB PR diff + lockfile</button>
+          <button type="button" role="tab" id="sim-tab-critique" aria-controls="sim-panel" aria-selected="false" tabindex="-1" data-scenario="critique">Security auth diff (/cross-critique)</button>
         </div>
 
-        <div id="sim-gates" class="gate-list"></div>
+        <div id="sim-panel" role="tabpanel" aria-labelledby="sim-tab-clean" tabindex="0">
+          <p id="sim-verdict" class="sim-verdict" aria-live="polite" aria-atomic="true">
+            PASSED: Clean refactor routed to local:fast ($0.00).
+          </p>
+          <div id="sim-gates" class="gate-list"></div>
 
-        <div class="code-wrap">
-          <span class="copy">
-            <button type="button" class="copy-button" command="--copy" commandfor="sim-json" aria-label="Copy simulated provenance JSON">Copy</button>
-            <span class="tip" role="status"></span>
-          </span>
-          <pre><code id="sim-json"></code></pre>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="sim-json" aria-label="Copy simulated provenance JSON">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="sim-json"></code></pre>
+          </div>
         </div>
       </div>
     </section>
@@ -1058,34 +1331,34 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           <caption id="tools-caption">Fusion Bridge MCP Tool Surface</caption>
           <thead>
             <tr>
-              <th>Tool</th>
-              <th>Purpose</th>
-              <th>When to use</th>
+              <th scope="col">Tool</th>
+              <th scope="col">Purpose</th>
+              <th scope="col">When to use</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th><code>fusion_status</code></th>
+              <th scope="row"><code>fusion_status</code></th>
               <td>Live GPU/CPU headroom, discovered local servers, circuit breakers, and Savings Scorecard.</td>
               <td>Start of a session or before heavy delegation or fan-out.</td>
             </tr>
             <tr>
-              <th><code>fusion_delegate</code></th>
+              <th scope="row"><code>fusion_delegate</code></th>
               <td>Bounded <code>text</code> and <code>image</code> offload with <code>accept</code>, <code>constraints</code>, and <code>escalate</code>.</td>
               <td>Boilerplate, log triage, summarization, structured extraction, screenshot checks.</td>
             </tr>
             <tr>
-              <th><code>fusion_critique</code></th>
+              <th scope="row"><code>fusion_critique</code></th>
               <td>Cross-family adversarial review with <code>VERIFIED</code> / <code>VERIFIED_WITH_CAVEATS</code> / <code>REFUTED</code> verdicts.</td>
               <td>Auditing risky diffs, security changes, or architecture specs before shipping.</td>
             </tr>
             <tr>
-              <th><code>fusion_fanout</code></th>
+              <th scope="row"><code>fusion_fanout</code></th>
               <td>Parallel multi-lens critiques or batch subtasks in one call; serialized on single-GPU hosts.</td>
               <td>Running multiple independent reviews or subtasks without OOM risk.</td>
             </tr>
             <tr>
-              <th><code>fusion_dispatch</code></th>
+              <th scope="row"><code>fusion_dispatch</code></th>
               <td>Dispatches async jobs to configured CLI or HTTP adapters (Colab, Modal, RunPod, Slurm).</td>
               <td>Heavy training, evals, or batch compute when an adapter is enabled.</td>
             </tr>
@@ -1098,29 +1371,29 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           <caption id="presets-caption">Starter Presets</caption>
           <thead>
             <tr>
-              <th>Preset</th>
-              <th>Spend Default</th>
-              <th>Best For</th>
+              <th scope="col">Preset</th>
+              <th scope="col">Spend Default</th>
+              <th scope="col">Best For</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <th><code>local-only</code> (default)</th>
+              <th scope="row"><code>local-only</code> (default)</th>
               <td><code>$0.00</code></td>
               <td>Air-gapped loopback inference only (<code>llama-server</code>, Ollama, LM Studio, vLLM).</td>
             </tr>
             <tr>
-              <th><code>budget-hybrid</code></th>
+              <th scope="row"><code>budget-hybrid</code></th>
               <td>Capped</td>
               <td>Local-first routing with up to 2 escalation hops to low-cost or frontier cloud APIs.</td>
             </tr>
             <tr>
-              <th><code>cloud-multi-model</code></th>
+              <th scope="row"><code>cloud-multi-model</code></th>
               <td>Capped</td>
               <td>GPU-less laptops routing across OpenAI, Anthropic, Gemini, OpenRouter, or Groq keys.</td>
             </tr>
             <tr>
-              <th><code>research-multicloud</code></th>
+              <th scope="row"><code>research-multicloud</code></th>
               <td>Capped</td>
               <td>Enables external CLI/HTTP compute adapters (<code>fusion_dispatch</code>) alongside local/cloud models.</td>
             </tr>
@@ -1134,9 +1407,11 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       <p class="section-desc">
         Context-floor guards drop lockfiles and auto-bump oversized payloads before dispatch, keeping small local models fast and reliable.
       </p>
-      <div class="diagram-frame">
-        <img class="diagram-light" src="./assets/routing-critique-light.svg" alt="Smart routing and cross-family critique flowchart from Task or Code Diff to Verified Claim">
-        <img class="diagram-dark" src="./assets/routing-critique-dark.svg" alt="Smart routing and cross-family critique flowchart from Task or Code Diff to Verified Claim">
+      <div class="diagram-frame" tabindex="0" role="region" aria-label="Smart routing and cross-family critique diagram">
+        <picture>
+          <source data-theme-source="dark" media="(prefers-color-scheme: dark)" srcset="./assets/routing-critique-dark.svg">
+          <img src="./assets/routing-critique-light.svg" alt="Smart routing and cross-family critique flowchart from Task or Code Diff to Verified Claim">
+        </picture>
       </div>
     </section>
 
@@ -1145,9 +1420,11 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       <p class="section-desc">
         All safety boundaries run in Node.js code before any request leaves your machine instead of asking an LLM to police itself.
       </p>
-      <div class="diagram-frame">
-        <img class="diagram-light" src="./assets/safety-stack-light.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
-        <img class="diagram-dark" src="./assets/safety-stack-dark.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
+      <div class="diagram-frame" tabindex="0" role="region" aria-label="Deterministic Layer-1 safety stack diagram">
+        <picture>
+          <source data-theme-source="dark" media="(prefers-color-scheme: dark)" srcset="./assets/safety-stack-dark.svg">
+          <img src="./assets/safety-stack-light.svg" alt="Six compensating Layer-1 Node.js safety gates from Secret Redaction through Injection Fence and Path Guard">
+        </picture>
       </div>
     </section>
 
@@ -1158,35 +1435,35 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       </p>
       <div class="docs-grid">
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/quick-start.md">
-          <strong>Quick start</strong>
-          <span>5-minute setup for Antigravity, Claude Code, Cursor, Windsurf, and Codex.</span>
+          <h3>Quick start</h3>
+          <span>5-minute setup for Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/providers.md">
-          <strong>Provider cookbook</strong>
+          <h3>Provider cookbook</h3>
           <span>Configure llama-server Router Mode, Ollama, LM Studio, vLLM, or cloud keys.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/configuration.md">
-          <strong>Configuration</strong>
+          <h3>Configuration</h3>
           <span>Complete config.json schema, starter presets, VRAM limits, and env overrides.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/cli-reference.md">
-          <strong>CLI and MCP reference</strong>
+          <h3>CLI and MCP reference</h3>
           <span>All CLI flags, 5 MCP tool schemas, and provenance fields.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/troubleshooting.md">
-          <strong>Troubleshooting</strong>
+          <h3>Troubleshooting</h3>
           <span>Fix missing tools, airlock blocks, SSRF errors, and local port checks.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/ARCHITECTURE.md">
-          <strong>Architecture spec</strong>
+          <h3>Architecture spec</h3>
           <span>Capability routing, two-layer policy spine, and adapter contracts.</span>
         </a>
         <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/SECURITY_AND_PORTABILITY.md">
-          <strong>Security &amp; portability</strong>
+          <h3>Security &amp; portability</h3>
           <span>G1 through G12 hardening audit across Windows, macOS, and Linux.</span>
         </a>
-        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/SECURITY.md">
-          <strong>Security policy</strong>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/.github/SECURITY.md">
+          <h3>Security policy</h3>
           <span>Deterministic Layer-1 guarantees and vulnerability reporting.</span>
         </a>
       </div>
@@ -1241,25 +1518,36 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
         return mql.matches ? "dark" : "light";
       }
 
+      function syncPictureSources(mode) {
+        const mediaVal =
+          mode === "dark" ? "all" : mode === "light" ? "not all" : "(prefers-color-scheme: dark)";
+        document.querySelectorAll('source[data-theme-source="dark"]').forEach((src) => {
+          src.media = mediaVal;
+        });
+      }
+
+      syncPictureSources(meta.content);
+
       btn.addEventListener("click", () => {
         const target = currentRendered() === "dark" ? "light" : "dark";
         const system = mql.matches ? "dark" : "light";
+        const nextMode = target === system ? "light dark" : target;
         try {
           if (target === system) {
             localStorage.removeItem("color-scheme");
-            meta.content = "light dark";
           } else {
             localStorage.setItem("color-scheme", target);
-            meta.content = target;
           }
-        } catch {
-          meta.content = target === system ? "light dark" : target;
-        }
+        } catch {}
+        meta.content = nextMode;
+        syncPictureSources(nextMode);
       });
 
       window.addEventListener("storage", (e) => {
         if (e.key === "color-scheme") {
-          meta.content = (e.newValue === "light" || e.newValue === "dark") ? e.newValue : "light dark";
+          const nextMode = (e.newValue === "light" || e.newValue === "dark") ? e.newValue : "light dark";
+          meta.content = nextMode;
+          syncPictureSources(nextMode);
         }
       });
     })();
@@ -1275,7 +1563,7 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           nav_guides: "Guides",
           nav_faq: "FAQ",
           hero_title: "Local-first task routing and cross-family critique for MCP agents",
-          hero_lead: "Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs (llama-server, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters, with secret redaction and a $0.00 local-only default enforced in Node.js code.",
+          hero_lead: "Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex to your local GPUs (llama-server, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters, with secret redaction and a $0.00 local-only default enforced in Node.js code.",
           walk_title: "First 5 minutes walkthrough",
           walk_desc: "Check off each step as you go. Your progress stays saved in this browser.",
           arch_title: "How Fusion Bridge works",
@@ -1415,6 +1703,8 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
     (function () {
       const boxes = Array.from(document.querySelectorAll("[data-walk-id]"));
       const readout = document.getElementById("walk-progress");
+      const meter = document.getElementById("walk-meter");
+      const resetBtn = document.getElementById("walk-reset");
       const KEY = "fusion-bridge-walkthrough";
 
       function loadState() {
@@ -1437,10 +1727,11 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           if (box.checked) done++;
           box.closest(".walk-step").classList.toggle("is-done", box.checked);
         });
+        if (meter) meter.value = done;
         readout.textContent = done + " of " + boxes.length + " steps complete";
       }
 
-      const state = loadState();
+      let state = loadState();
       boxes.forEach((box) => {
         box.checked = Boolean(state[box.dataset.walkId]);
         box.addEventListener("change", () => {
@@ -1450,16 +1741,45 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
         });
       });
 
+      if (resetBtn) {
+        resetBtn.addEventListener("click", () => {
+          state = {};
+          try {
+            localStorage.removeItem(KEY);
+          } catch {}
+          boxes.forEach((box) => {
+            box.checked = false;
+          });
+          syncUI();
+        });
+      }
+
       syncUI();
     })();
 
-    // 4. Host Config Tabs (modern-web-guidance: hidden="until-found" + beforematch + keyboard nav)
+    // 4. Host Config Tabs + Walkthrough Step 3 Dynamic Sync
     (function () {
-      const tablist = document.querySelector('[role="tablist"]');
+      const setupSection = document.getElementById("setup");
+      const tablist = setupSection.querySelector('[role="tablist"]');
       const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
-      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+      const panels = Array.from(setupSection.querySelectorAll('[role="tabpanel"]'));
+      const walkCmd3 = document.getElementById("walk-cmd-3");
+      const walkHostLabel = document.getElementById("walk-host-label");
+      const walkCopy3 = document.getElementById("walk-copy-3");
+
+      function syncWalkthroughStep3(tab, panel) {
+        if (!walkCmd3 || !panel) return;
+        const snippetEl = panel.querySelector("pre code");
+        if (snippetEl) {
+          walkCmd3.textContent = snippetEl.textContent.trim();
+        }
+        const hostName = tab.textContent.trim();
+        if (walkHostLabel) walkHostLabel.textContent = hostName;
+        if (walkCopy3) walkCopy3.setAttribute("aria-label", `Copy ${hostName} host setup snippet`);
+      }
 
       function selectTab(tab) {
+        let activePanel = null;
         tabs.forEach((t, i) => {
           const active = t === tab;
           t.setAttribute("aria-selected", String(active));
@@ -1468,11 +1788,13 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           if (active) {
             panel.hidden = false;
             panel.tabIndex = 0;
+            activePanel = panel;
           } else {
             panel.hidden = "until-found";
             panel.removeAttribute("tabindex");
           }
         });
+        syncWalkthroughStep3(tab, activePanel);
       }
 
       tabs.forEach((tab) => {
@@ -1495,63 +1817,96 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       panels.forEach((panel, i) => {
         panel.addEventListener("beforematch", () => selectTab(tabs[i]));
       });
+
+      const initialTab = tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabs[0];
+      if (initialTab) selectTab(initialTab);
     })();
 
-    // 5. Preset Preview Switcher
+    // 5. Preset Preview Switcher (native radio fieldset + aria-live summary)
     (function () {
       const PRESETS = {
         "local-only": {
-          schema_version: 1,
-          preset: "local-only",
-          privacy_mode: "local-only",
-          max_cost_usd: 0.0,
-          max_escalations: 2
+          config: {
+            schema_version: 1,
+            active_preset: "local-only",
+            privacy_mode: "local-only",
+            cloud_spend_opt_in: false,
+            max_cost_usd: 0.0,
+            allow_adapters: false,
+            max_escalations: 2
+          },
+          summary: "Spend Cap: $0.00 | Cloud Egress: Blocked (loopback only) | Registered Tools: 4 core tools (fusion_dispatch hidden)"
         },
         "budget-hybrid": {
-          schema_version: 1,
-          preset: "budget-hybrid",
-          privacy_mode: "hybrid-capped",
-          max_cost_usd: 2.0,
-          max_escalations: 2
+          config: {
+            schema_version: 1,
+            active_preset: "budget-hybrid",
+            privacy_mode: "hybrid",
+            cloud_spend_opt_in: true,
+            max_cost_usd: 2.0,
+            allow_adapters: false,
+            max_escalations: 2
+          },
+          summary: "Spend Cap: $2.00 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 4 core tools (fusion_dispatch hidden)"
         },
         "cloud-multi-model": {
-          schema_version: 1,
-          preset: "cloud-multi-model",
-          privacy_mode: "cloud-capped",
-          max_cost_usd: 5.0,
-          max_escalations: 2
+          config: {
+            schema_version: 1,
+            active_preset: "cloud-multi-model",
+            privacy_mode: "cloud",
+            cloud_spend_opt_in: true,
+            max_cost_usd: 5.0,
+            allow_adapters: false,
+            max_escalations: 2
+          },
+          summary: "Spend Cap: $5.00 | Cloud Egress: Enabled for non-secret payloads | Registered Tools: 4 core tools (fusion_dispatch hidden)"
         },
         "research-multicloud": {
-          schema_version: 1,
-          preset: "research-multicloud",
-          privacy_mode: "hybrid-capped",
-          max_cost_usd: 5.0,
-          max_escalations: 2,
-          adapters: { enabled: true }
+          config: {
+            schema_version: 1,
+            active_preset: "research-multicloud",
+            privacy_mode: "hybrid",
+            cloud_spend_opt_in: true,
+            max_cost_usd: 5.0,
+            allow_adapters: true,
+            max_escalations: 2
+          },
+          summary: "Spend Cap: $5.00 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 5 tools (fusion_dispatch active when adapters configured)"
         }
       };
 
-      const buttons = Array.from(document.querySelectorAll(".preset-btn"));
+      const radios = Array.from(document.querySelectorAll('input[name="preset"]'));
       const code = document.getElementById("preset-json");
-      buttons.forEach((btn) => {
-        btn.addEventListener("click", () => {
-          buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
-          code.textContent = JSON.stringify(PRESETS[btn.dataset.preset], null, 2);
+      const summaryEl = document.getElementById("preset-summary");
+
+      function applyPreset(key) {
+        const entry = PRESETS[key] || PRESETS["local-only"];
+        code.textContent = JSON.stringify(entry.config, null, 2);
+        if (summaryEl) summaryEl.textContent = entry.summary;
+      }
+
+      radios.forEach((radio) => {
+        radio.addEventListener("change", () => {
+          if (radio.checked) applyPreset(radio.value);
         });
       });
+
+      const checked = radios.find((r) => r.checked) || radios[0];
+      if (checked) applyPreset(checked.value);
     })();
 
-    // 6. Interactive Layer-1 Safety & Routing Simulator
+    // 6. Interactive Layer-1 Safety & Routing Simulator (WAI-ARIA APG Tabs)
     (function () {
       const SCENARIOS = {
         clean: {
+          verdict: "PASSED: Clean refactor routed to local:fast ($0.00).",
           gates: [
-            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
-            { name: "L2 Airlock", state: "LOCAL ONLY", cls: "pass" },
-            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
-            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
-            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
-            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+            { name: "L1 Redact", state: "PASSED (0 secrets)", cls: "pass", sym: "[OK]" },
+            { name: "L2 Airlock", state: "PASSED (local only)", cls: "pass", sym: "[OK]" },
+            { name: "L3 Budget", state: "PASSED ($0.00)", cls: "pass", sym: "[OK]" },
+            { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", cls: "pass", sym: "[OK]" },
+            { name: "L5 SSRF", state: "PASSED (loopback)", cls: "pass", sym: "[OK]" },
+            { name: "L6 Fence & Path", state: "PASSED (fenced)", cls: "pass", sym: "[OK]" }
           ],
           output: {
             tool: "fusion_delegate",
@@ -1569,20 +1924,21 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           }
         },
         secret: {
+          verdict: "BLOCKED: Sensitive .env hunk stripped and cloud egress blocked by Layer-1 airlock.",
           gates: [
-            { name: "L1 Redact", state: "STRIPPED (.env hunk)", cls: "block" },
-            { name: "L2 Airlock", state: "CLOUD BLOCKED", cls: "block" },
-            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
-            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
-            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
-            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+            { name: "L1 Redact", state: "TRIGGERED (.env stripped)", cls: "block", sym: "[!]" },
+            { name: "L2 Airlock", state: "BLOCKED (cloud denied)", cls: "block", sym: "[X]" },
+            { name: "L3 Budget", state: "PASSED ($0.00)", cls: "pass", sym: "[OK]" },
+            { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", cls: "pass", sym: "[OK]" },
+            { name: "L5 SSRF", state: "PASSED (loopback)", cls: "pass", sym: "[OK]" },
+            { name: "L6 Fence & Path", state: "PASSED (fenced)", cls: "pass", sym: "[OK]" }
           ],
           output: {
             tool: "fusion_delegate",
             route: "local:fast (cloud egress blocked by airlock)",
             provenance: {
-              backend_used: "ollama",
-              model_used: "qwen2.5-coder:7b",
+              backend_used: "llama-server",
+              model_used: "gemma4-26b",
               locality: "local",
               tier: "fast",
               escalated: false,
@@ -1594,13 +1950,14 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           }
         },
         large: {
+          verdict: "TRIGGERED: Lockfile dropped and payload auto-bumped from fast to deep before dispatch.",
           gates: [
-            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
-            { name: "Smart Pack", state: "DROPPED lockfile", cls: "pass" },
-            { name: "Context Floor", state: "AUTO-BUMPED to deep", cls: "block" },
-            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
-            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
-            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+            { name: "L1 Redact", state: "PASSED (0 secrets)", cls: "pass", sym: "[OK]" },
+            { name: "Smart Pack", state: "TRIGGERED (lockfile dropped)", cls: "block", sym: "[!]" },
+            { name: "Context Floor", state: "TRIGGERED (bumped to deep)", cls: "block", sym: "[!]" },
+            { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", cls: "pass", sym: "[OK]" },
+            { name: "L5 SSRF", state: "PASSED (loopback)", cls: "pass", sym: "[OK]" },
+            { name: "L6 Fence & Path", state: "PASSED (fenced)", cls: "pass", sym: "[OK]" }
           ],
           output: {
             tool: "fusion_delegate",
@@ -1619,13 +1976,14 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
           }
         },
         critique: {
+          verdict: "PASSED: Single-GPU critique serialized with strict JSON schema and diff anchor checks.",
           gates: [
-            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
-            { name: "L2 Airlock", state: "LOCAL ONLY", cls: "pass" },
-            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
-            { name: "L4 VRAM Guard", state: "SERIALIZED (conc=1)", cls: "pass" },
-            { name: "JSON Grammar", state: "STRICT SCHEMA", cls: "pass" },
-            { name: "Diff Anchor", state: "VERIFIED SPANS", cls: "pass" }
+            { name: "L1 Redact", state: "PASSED (0 secrets)", cls: "pass", sym: "[OK]" },
+            { name: "L2 Airlock", state: "PASSED (local only)", cls: "pass", sym: "[OK]" },
+            { name: "L3 Budget", state: "PASSED ($0.00)", cls: "pass", sym: "[OK]" },
+            { name: "L4 VRAM Guard", state: "PASSED (serialized conc=1)", cls: "pass", sym: "[OK]" },
+            { name: "JSON Grammar", state: "PASSED (strict schema)", cls: "pass", sym: "[OK]" },
+            { name: "Diff Anchor", state: "PASSED (verified spans)", cls: "pass", sym: "[OK]" }
           ],
           output: {
             tool: "fusion_critique",
@@ -1650,21 +2008,47 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
         }
       };
 
-      const buttons = Array.from(document.querySelectorAll(".sim-btn"));
+      const simSection = document.getElementById("simulator");
+      const tabs = Array.from(simSection.querySelectorAll('[role="tab"]'));
+      const panel = document.getElementById("sim-panel");
+      const verdictEl = document.getElementById("sim-verdict");
       const gatesEl = document.getElementById("sim-gates");
       const jsonEl = document.getElementById("sim-json");
 
-      function renderScenario(key) {
+      function selectScenarioTab(tab) {
+        const key = tab.dataset.scenario;
         const s = SCENARIOS[key] || SCENARIOS.clean;
-        buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scenario === key)));
+        tabs.forEach((t) => {
+          const active = t === tab;
+          t.setAttribute("aria-selected", String(active));
+          t.tabIndex = active ? 0 : -1;
+        });
+        if (panel) panel.setAttribute("aria-labelledby", tab.id);
+        if (verdictEl) verdictEl.textContent = s.verdict;
         gatesEl.innerHTML = s.gates.map((g) => (
-          `<div class="gate-item"><strong>${g.name}</strong><span class="gate-status-${g.cls}">${g.state}</span></div>`
+          `<div class="gate-item"><strong>${g.name}</strong><span class="gate-status-${g.cls}"><span aria-hidden="true">${g.sym} </span>${g.state}</span></div>`
         )).join("");
         jsonEl.textContent = JSON.stringify(s.output, null, 2);
       }
 
-      buttons.forEach((b) => b.addEventListener("click", () => renderScenario(b.dataset.scenario)));
-      renderScenario("clean");
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => selectScenarioTab(tab));
+        tab.addEventListener("keydown", (e) => {
+          const idx = tabs.indexOf(tab);
+          let next = null;
+          if (e.key === "ArrowRight") next = tabs[(idx + 1) % tabs.length];
+          else if (e.key === "ArrowLeft") next = tabs[(idx - 1 + tabs.length) % tabs.length];
+          else if (e.key === "Home") next = tabs[0];
+          else if (e.key === "End") next = tabs[tabs.length - 1];
+          if (next) {
+            e.preventDefault();
+            next.focus();
+            selectScenarioTab(next);
+          }
+        });
+      });
+
+      selectScenarioTab(tabs[0]);
     })();
 
     // 7. Copy Buttons (modern-web-guidance: Invoker Commands + CommandEvent fallback + VoiceOver dedup)

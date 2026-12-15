@@ -423,7 +423,7 @@ export async function probeHardware(options = {}) {
   const osMod = options.osMod ?? os;
   const execFn = options.execImpl ?? defaultExecFileAsync;
   const fsImpl = options.fsImpl ?? fs;
-  const timeoutMs = options.timeoutMs ?? 2000;
+  const timeoutMs = options.timeoutMs ?? 4500;
   const hasCustomMock = Boolean(
     options.execImpl || options.osMod || options.platform || options.arch || options.fsImpl
   );
@@ -470,7 +470,7 @@ export async function probeHardware(options = {}) {
     freeRamMib = 0;
   }
 
-  const powerState = await probePowerState({ platform, execFn, fsImpl, timeoutMs });
+  const powerState = await probePowerState({ platform, execFn, fsImpl, timeoutMs: Math.min(timeoutMs, 2000) });
 
   const buildResult = ({ accelerator, gpu_vendor, unified_memory, gpus }) => {
     const totalVramMib = gpus.reduce((sum, g) => sum + (g.total_vram_mib || 0), 0);

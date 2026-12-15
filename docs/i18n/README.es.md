@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <p>
     <a href="../../README.md">English</a> |
     <a href="./README.zh-CN.md">简体中文</a> |
@@ -11,7 +11,7 @@
 
 # Fusion Bridge (Guía en Español)
 
-Fusion Bridge es un servidor MCP local por `stdio` sin dependencias de ejecución para Antigravity, Claude Code, Cursor, Windsurf y Codex en Windows, macOS y Linux.
+Fusion Bridge es un servidor MCP local por `stdio` sin dependencias de ejecución para Antigravity, Claude Code, Cursor (Grok Build), Windsurf y Codex en Windows, macOS y Linux.
 
 Enruta tareas rutinarias a modelos locales (`llama-server`, Ollama, LM Studio, vLLM), ejecuta críticas entre familias de modelos y aplica redacción de secretos y límites de presupuesto de `$0.00` en código Node.js antes de que nada salga de tu equipo.
 

@@ -1,0 +1,141 @@
+name: Docs Quality
+
+on:
+  pull_request:
+    paths:
+      - "README.md"
+      - "docs/**"
+      - "recipes/**"
+      - "adapters/**/*.md"
+      - ".github/**/*.md"
+      - "website/**"
+      - ".github/workflows/docs-quality.yml"
+      - ".markdownlint-cli2.jsonc"
+      - ".htmlvalidate.json"
+      - ".vale.ini"
+  push:
+    branches: [main]
+    paths:
+      - "README.md"
+      - "docs/**"
+      - "recipes/**"
+      - "adapters/**/*.md"
+      - ".github/**/*.md"
+      - "website/**"
+      - ".github/workflows/docs-quality.yml"
+  schedule:
+    - cron: "0 4 * * *"
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  layer1-markup-and-local-links:
+    name: Layer 1 - Build, HTML, Markdown & Local Links
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install website dependencies
+        run: npm --prefix website ci
+      - name: Build Starlight docs
+        run: npm --prefix website run build
+      - name: Validate HTML
+        run: npm --prefix website run lint:html
+      - name: Lint Markdown
+        uses: DavidAnson/markdownlint-cli2-action@v25
+        with:
+          globs: |
+            README.md
+            docs/**/*.md
+            recipes/**/*.md
+            adapters/**/*.md
+            .github/*.md
+            website/src/content/docs/**/*.{md,mdx}
+      - name: Check local links and assets
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress --root-dir ${{ github.workspace }}/website/dist --exclude '^https?://' website/dist docs/index.html
+          fail: true
+
+  layer2-a11y-and-readability:
+    name: Layer 2 - WCAG 2.2 AA Playwright & Vale
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install website dependencies
+        run: npm --prefix website ci
+      - name: Install Playwright Chromium
+        run: npx --prefix website playwright install --with-deps chromium
+      - name: Build Starlight docs
+        run: npm --prefix website run build
+      - name: Run Playwright WCAG 2.2 AA & reflow suite
+        run: npm --prefix website run test:a11y
+      - name: Run Vale prose & readability check
+        uses: errata-ai/vale-action@v3
+        with:
+          files: '["README.md", "docs", "website/src/content/docs"]'
+          fail_on_error: false
+
+  layer3-nightly-external-links:
+    name: Layer 3 - Nightly External Link Check
+    if: github.event_name == 'schedule' && github.event.schedule == '0 4 * * *'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check external links
+        id: lychee
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --no-progress --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
+          fail: false
+      - name: Open issue on broken external links
+        if: steps.lychee.outputs.exit_code != 0
+        uses: peter-evans/create-issue-from-file@v5
+        with:
+          title: "Nightly docs external link check found broken URLs"
+          content-filepath: ./lychee/out.md
+          labels: documentation
+
+  layer3-weekly-pa11y-lighthouse:
+    name: Layer 3 - Weekly pa11y-ci & Lighthouse CI
+    if: github.event_name == 'schedule' && github.event.schedule == '0 5 * * 1'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install and build website
+        run: npm --prefix website ci && npm --prefix website run build
+      - name: Run pa11y-ci across built index pages
+        run: |
+          npx --prefix website astro preview --host 127.0.0.1 --port 4321 &
+          PREVIEW_PID=$!
+          sleep 3
+          npx --yes pa11y-ci --sitemap http://127.0.0.1:4321/fusion-bridge/sitemap-0.xml || true
+          kill "${PREVIEW_PID}" || true
+      - name: Run Lighthouse CI
+        run: npx --yes @lhci/cli@0.14.x autorun --collect.staticDistDir=website/dist --assert.preset=lighthouse:recommended || true

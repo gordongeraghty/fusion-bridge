@@ -16,7 +16,7 @@ Fusion Bridge keeps your code private on your computer, needs zero runtime depen
 
 | Goal | Guide |
 | :--- | :--- |
-| Run a 5-minute first setup on Antigravity, Claude Code, Cursor, Windsurf, or Codex | [Quick start](quick-start.md) |
+| Run a 5-minute first setup on Antigravity, Claude Code, Cursor (Grok Build), Windsurf, or Codex | [Quick start](quick-start.md) |
 | Set up dual-model `llama-server` Router Mode or Ollama on your GPU | [Provider cookbook](providers.md) |
 | Offload bounded subtasks from your primary agent (`/fusion-offload`) | [Fusion offload skill](../skills/fusion-offload/SKILL.md) |
 | Run cross-family code and spec reviews (`/cross-critique`) | [Cross-critique skill](../skills/cross-critique/SKILL.md) |
@@ -33,5 +33,5 @@ Fusion Bridge keeps your code private on your computer, needs zero runtime depen
 | Zero-dependency roadmap (Phases 1 to 4 shipped in `v2.1`) and non-goals | [Improvement roadmap](ROADMAP.md) |
 | `G1` through `G12` security and cross-OS audit | [Security and portability audit](SECURITY_AND_PORTABILITY.md) |
 | Universal instructions for MCP host agents | [Host agent guide](../AGENTS.md) |
-| Vulnerability reporting and Layer-1 guarantees | [Security policy](../SECURITY.md) |
-| Contributing adapters, recipes, or core fixes | [Contributing guide](../CONTRIBUTING.md) |
+| Vulnerability reporting and Layer-1 guarantees | [Security policy](../.github/SECURITY.md) |
+| Contributing adapters, recipes, or core fixes | [Contributing guide](../.github/CONTRIBUTING.md) |

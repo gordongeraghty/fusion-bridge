@@ -294,6 +294,25 @@ function createHttpError(status, endpoint, model, rawBody, sanitizeErrFn, header
   return err;
 }
 
+function extractOpenAICompatibleUsage(data) {
+  const promptRaw =
+    data?.usage?.prompt_tokens ??
+    data?.usage?.input_tokens ??
+    data?.timings?.prompt_n ??
+    data?.prompt_eval_count ??
+    0;
+  const completionRaw =
+    data?.usage?.completion_tokens ??
+    data?.usage?.output_tokens ??
+    data?.timings?.predicted_n ??
+    data?.eval_count ??
+    0;
+  return {
+    promptTokens: Math.max(0, Number(promptRaw) || 0),
+    completionTokens: Math.max(0, Number(completionRaw) || 0),
+  };
+}
+
 async function callOpenAICompatible({
   baseUrl,
   apiKey,
@@ -389,10 +408,7 @@ async function callOpenAICompatible({
       text: rawText,
       finishReason,
       reasoningExhausted,
-      usage: {
-        promptTokens: Number(data?.usage?.prompt_tokens ?? 0),
-        completionTokens: Number(data?.usage?.completion_tokens ?? 0),
-      },
+      usage: extractOpenAICompatibleUsage(data),
     };
   } catch (err) {
     throw classifyAbortOrTimeout(err, { linked, parentSignal, timeoutMs });

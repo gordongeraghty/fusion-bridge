@@ -1,0 +1,57 @@
+---
+title: Fusion Bridge
+description: Zero-dependency Node.js 18+ stdio MCP router for local GPUs, cross-family critiques, and deterministic Layer-1 safety gates.
+---
+
+import WalkthroughChecklist from "../../components/WalkthroughChecklist.astro";
+import SetupAndPresetBuilder from "../../components/SetupAndPresetBuilder.astro";
+import SafetySimulator from "../../components/SafetySimulator.astro";
+import DiagramPicture from "../../components/DiagramPicture.astro";
+
+Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex to local GPUs (`llama-server`, Ollama, LM Studio, vLLM), opt-in cloud APIs, and compute adapters. Every safety gate runs in deterministic Node.js code with `dependencies: {}` and a `$0.00` `local-only` default.
+
+:::note[Plain-language guide]
+
+- **Layer-1 safety airlock:** Node.js code that strips secrets from prompts and blocks external network calls before any model sees your data.
+- **Context-floor guard:** Automatic size check that moves oversized payloads to a larger-context model before dispatch.
+- **Single-GPU serialization:** `fusion_fanout` runs batch tasks one at a time when one local GPU is present so your desktop stays responsive.
+- **Provenance (`verification_needed: true`):** Every reply marks local-model output as a claim your main agent must check against real files and tests.
+- **Conditional `fusion_dispatch`:** The external compute tool stays hidden from `tools/list` until you enable a CLI or HTTP adapter.
+
+:::
+
+## Start by role
+
+- **New user:** Follow the [5-Minute Quick Start](/fusion-bridge/tutorials/quick-start/) or [First Local GPU Offload](/fusion-bridge/tutorials/first-local-offload/).
+- **Local GPU operator:** Configure `llama-server` Router Mode or Ollama in the [Provider Cookbook](/fusion-bridge/guides/providers/).
+- **Team & workflow builder:** Copy [Community Recipes](/fusion-bridge/guides/recipes/) or wire [Skills & Subagents](/fusion-bridge/guides/skills-and-subagents/).
+- **Security & architecture reviewer:** Inspect [Architecture & Routing](/fusion-bridge/explanation/architecture/) and [Security & Portability](/fusion-bridge/explanation/security-and-portability/).
+
+<WalkthroughChecklist />
+
+## Interactive host setup and preset builder
+
+<SetupAndPresetBuilder />
+
+## Interactive Layer-1 safety simulator
+
+<SafetySimulator />
+
+## Architecture overview
+
+<DiagramPicture
+  lightSrc="/fusion-bridge/assets/architecture-light.svg"
+  darkSrc="/fusion-bridge/assets/architecture-dark.svg"
+  alt="How Fusion Bridge routes tasks safely from host agents through the Layer-1 Safety Gate to local inference, opt-in cloud providers, or compute adapters"
+  label="Fusion Bridge architecture diagram"
+/>
+
+## Measured local GPU savings
+
+Measured on Windows 11 with an `NVIDIA GeForce RTX 5070 Laptop GPU` (`12,231 MiB` VRAM, `58°C`), `ollama`, and `llama-server` in `$0.00` `local-only` mode (`26` events, `478.6K` tokens kept out of the host prompt, `98.8%` context avoided, `29` redactions, `4` airlock blocks):
+
+| Workload scope | Local GPU spend | Standard (`$3/$15`) | Flagship (`$5/$25`) | Deep Reasoning (`$15/$75`) |
+| :--- | :--- | :--- | :--- | :--- |
+| Measured 11-minute audit (`1` pass) | `$0.00` | `$1.23` | `$2.06` | `$6.17` |
+| `15`-turn coding session (`50%` cache replay, `8x` input) | `$0.00` | `$9.30` | `$15.49` | `$46.48` |
+| `20`-day active month (`40` heavy sessions) | `$0.00` | `$371.82` | `$619.70` | `$1,859.09` |

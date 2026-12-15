@@ -1,4 +1,4 @@
-<div align="center">
+﻿<div align="center">
   <p>
     <a href="../../README.md">English</a> |
     <a href="./README.zh-CN.md">简体中文</a> |
@@ -11,7 +11,7 @@
 
 # Fusion Bridge (日本語ガイド)
 
-Fusion Bridge は、Antigravity、Claude Code、Cursor、Windsurf、Codex 向けのゼロ依存ローカル `stdio` MCP サーバーです（Windows、macOS、Linux 対応）。
+Fusion Bridge は、Antigravity、Claude Code、Cursor (Grok Build)、Windsurf、Codex 向けのゼロ依存ローカル `stdio` MCP サーバーです（Windows、macOS、Linux 対応）。
 
 日常的なサブタスクをローカルモデル（`llama-server`、Ollama、LM Studio、vLLM）にルーティングし、異なるモデルファミリー間でのレビューを実行し、外部送信前に Node.js コードでシークレット除去と `$0.00` 予算上限を強制します。
 

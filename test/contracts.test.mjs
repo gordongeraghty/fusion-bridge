@@ -109,10 +109,9 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "mcp_config.json",
     "AGENTS.md",
     "README.md",
-    "CONTRIBUTING.md",
+    ".github/CONTRIBUTING.md",
     "LICENSE",
-    "SECURITY.md",
-    "fusion-bridge.env.example",
+    ".github/SECURITY.md",
   ]);
   assert.deepEqual(pkg.scripts, {
     test: "node --test",
@@ -125,6 +124,15 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   assert.equal(serverJson.version, pkg.version);
   assert.equal(serverJson.packages?.[0]?.identifier, pkg.name);
   assert.equal(serverJson.packages?.[0]?.version, pkg.version);
+
+  // Antigravity & Claude Code manifests remain intact at their required locations and version-locked
+  const antigravityPlugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
+  const claudePlugin = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "plugin.json"), "utf8")
+  );
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, "mcp_config.json")), true);
+  assert.equal(antigravityPlugin.version, pkg.version);
+  assert.equal(claudePlugin.version, pkg.version);
 });
 
 test("STARTER_PRESETS and DEFAULT_CONFIG match frozen Layer-1 safe defaults", () => {
@@ -413,8 +421,8 @@ test("loadLegacyEnvConfig maps legacy FUSION_LOCAL_* and OpenAI keys cleanly", (
   assert.equal(singleOllama.fast_model, "llama3.2:latest");
   assert.equal(singleOllama.deep_model, "llama3.2:latest");
 
-  // Shipped fusion-bridge.env.example parses cleanly and preserves auto_manage=true
-  const examplePath = path.join(REPO_ROOT, "fusion-bridge.env.example");
+  // Shipped examples/fusion-bridge.env.example parses cleanly and preserves auto_manage=true
+  const examplePath = path.join(REPO_ROOT, "examples", "fusion-bridge.env.example");
   const exampleValidated = validateConfig(loadLegacyEnvConfig(examplePath));
   assert.equal(exampleValidated.ok, true, exampleValidated.errors.join("; "));
   const exampleLlama = exampleValidated.config.local_backends.find((b) => b.id === "llama-server");

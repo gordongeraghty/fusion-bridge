@@ -1,0 +1,207 @@
+<div class="fb-grid-2 not-content" id="fb-setup-builder">
+  <div class="fb-widget-card" style="margin:0;">
+    <h3 style="margin:0 0 10px;font-size:1.05rem;">Host configuration</h3>
+    <div class="fb-tablist" role="tablist" aria-label="MCP host configuration">
+      <button type="button" role="tab" class="fb-tab" id="fb-tab-antigravity" aria-controls="fb-panel-antigravity" aria-selected="true" tabindex="0">Antigravity</button>
+      <button type="button" role="tab" class="fb-tab" id="fb-tab-claude" aria-controls="fb-panel-claude" aria-selected="false" tabindex="-1">Claude Code</button>
+      <button type="button" role="tab" class="fb-tab" id="fb-tab-cursor" aria-controls="fb-panel-cursor" aria-selected="false" tabindex="-1">Cursor (Grok Build)</button>
+      <button type="button" role="tab" class="fb-tab" id="fb-tab-windsurf" aria-controls="fb-panel-windsurf" aria-selected="false" tabindex="-1">Windsurf</button>
+      <button type="button" role="tab" class="fb-tab" id="fb-tab-codex" aria-controls="fb-panel-codex" aria-selected="false" tabindex="-1">Codex</button>
+    </div>
+
+    <div id="fb-panel-antigravity" role="tabpanel" aria-labelledby="fb-tab-antigravity" tabindex="0">
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>mcp_config.json</code>. Renders interactive <code>ui://fusion-bridge/dashboard.html</code> MCP App.</p>
+      <div class="fb-code-wrap">
+        <span class="fb-copy-wrap">
+          <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-antigravity" aria-label="Copy Antigravity MCP config">Copy</button>
+          <span class="fb-copy-tip" role="status"></span>
+        </span>
+        <pre tabindex="0"><code id="fb-cfg-antigravity" is:raw>{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}</code></pre>
+      </div>
+    </div>
+
+    <div id="fb-panel-claude" role="tabpanel" aria-labelledby="fb-tab-claude" hidden>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Register via Claude Code CLI. View telemetry with <code>npx -y fusion-bridge@latest stats --session</code>.</p>
+      <div class="fb-code-wrap">
+        <span class="fb-copy-wrap">
+          <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-claude" aria-label="Copy Claude Code CLI command">Copy</button>
+          <span class="fb-copy-tip" role="status"></span>
+        </span>
+        <pre tabindex="0"><code id="fb-cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
+      </div>
+    </div>
+
+    <div id="fb-panel-cursor" role="tabpanel" aria-labelledby="fb-tab-cursor" hidden>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.cursor/mcp.json</code> (also reads <code>.mcp.json</code> or <code>~/.grok/config.toml</code>). Renders <code>ui://fusion-bridge/dashboard.html</code>.</p>
+      <div class="fb-code-wrap">
+        <span class="fb-copy-wrap">
+          <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-cursor" aria-label="Copy Cursor (Grok Build) MCP config">Copy</button>
+          <span class="fb-copy-tip" role="status"></span>
+        </span>
+        <pre tabindex="0"><code id="fb-cfg-cursor" is:raw>{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}</code></pre>
+      </div>
+    </div>
+
+    <div id="fb-panel-windsurf" role="tabpanel" aria-labelledby="fb-tab-windsurf" hidden>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.codeium/windsurf/mcp_config.json</code>. Renders <code>ui://fusion-bridge/dashboard.html</code>.</p>
+      <div class="fb-code-wrap">
+        <span class="fb-copy-wrap">
+          <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-windsurf" aria-label="Copy Windsurf MCP config">Copy</button>
+          <span class="fb-copy-tip" role="status"></span>
+        </span>
+        <pre tabindex="0"><code id="fb-cfg-windsurf" is:raw>{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}</code></pre>
+      </div>
+    </div>
+
+    <div id="fb-panel-codex" role="tabpanel" aria-labelledby="fb-tab-codex" hidden>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.codex/config.toml</code>. View telemetry with <code>npx -y fusion-bridge@latest stats --session</code>.</p>
+      <div class="fb-code-wrap">
+        <span class="fb-copy-wrap">
+          <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-codex" aria-label="Copy Codex TOML config">Copy</button>
+          <span class="fb-copy-tip" role="status"></span>
+        </span>
+        <pre tabindex="0"><code id="fb-cfg-codex">[mcp_servers.fusion-bridge]
+command = "npx"
+args = ["-y", "fusion-bridge@latest"]</code></pre>
+      </div>
+    </div>
+
+    <noscript>
+      <details><summary>Claude Code CLI</summary><pre><code>claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre></details>
+      <details><summary>Cursor (Grok Build) / Windsurf JSON</summary><pre><code is:raw>{"mcpServers":{"fusion-bridge":{"command":"npx","args":["-y","fusion-bridge@latest"]}}}</code></pre></details>
+      <details><summary>Codex TOML</summary><pre><code>[mcp_servers.fusion-bridge]
+command = "npx"
+args = ["-y", "fusion-bridge@latest"]</code></pre></details>
+    </noscript>
+  </div>
+
+  <div class="fb-widget-card" style="margin:0;">
+    <h3 style="margin:0 0 10px;font-size:1.05rem;">Starter preset</h3>
+    <fieldset style="border:0;margin:0 0 10px;padding:0;">
+      <legend style="font-size:0.8125rem;font-weight:700;margin-bottom:8px;">Choose starter preset</legend>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;font-size:0.875rem;">
+          <input type="radio" name="fb-preset" value="local-only" checked /> local-only ($0)
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;font-size:0.875rem;">
+          <input type="radio" name="fb-preset" value="budget-hybrid" /> budget-hybrid
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;font-size:0.875rem;">
+          <input type="radio" name="fb-preset" value="cloud-multi-model" /> cloud-multi-model
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;min-height:32px;cursor:pointer;font-size:0.875rem;">
+          <input type="radio" name="fb-preset" value="research-multicloud" /> research-multicloud
+        </label>
+      </div>
+    </fieldset>
+    <p id="fb-preset-summary" aria-live="polite" aria-atomic="true" style="font-size:0.8125rem;margin:0 0 10px;padding:8px 10px;border:1px solid var(--fb-border);border-radius:6px;">
+      Spend Cap: $0.00 | Cloud Egress: Blocked (loopback only) | Registered Tools: 4 core tools (fusion_dispatch hidden)
+    </p>
+    <div class="fb-code-wrap">
+      <span class="fb-copy-wrap">
+        <button type="button" class="fb-copy-btn" data-fb-copy="fb-preset-json" aria-label="Copy preset JSON">Copy</button>
+        <span class="fb-copy-tip" role="status"></span>
+      </span>
+      <pre tabindex="0"><code id="fb-preset-json" is:raw>{
+  "schema_version": 1,
+  "active_preset": "local-only",
+  "privacy_mode": "local-only",
+  "cloud_spend_opt_in": false,
+  "max_cost_usd": 0,
+  "allow_adapters": false,
+  "max_escalations": 2
+}</code></pre>
+    </div>
+  </div>
+</div>
+
+<script>
+  (() => {
+    const root = document.getElementById("fb-setup-builder");
+    if (!root) return;
+    const tabs = Array.from(root.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    const panels = Array.from(root.querySelectorAll('[role="tabpanel"]')) as HTMLElement[];
+
+    function selectTab(tab: HTMLButtonElement) {
+      let activePanel: HTMLElement | null = null;
+      tabs.forEach((t, i) => {
+        const active = t === tab;
+        t.setAttribute("aria-selected", String(active));
+        t.tabIndex = active ? 0 : -1;
+        const p = panels[i];
+        if (p) {
+          p.hidden = !active;
+          if (active) { p.tabIndex = 0; activePanel = p; }
+          else p.removeAttribute("tabindex");
+        }
+      });
+      const snippet = activePanel?.querySelector("pre code")?.textContent?.trim() || "";
+      window.dispatchEvent(new CustomEvent("fb:host-change", { detail: { host: tab.textContent?.trim() || "", snippet } }));
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => selectTab(tab));
+      tab.addEventListener("keydown", (e) => {
+        const idx = tabs.indexOf(tab);
+        let next: HTMLButtonElement | null = null;
+        if (e.key === "ArrowRight") next = tabs[(idx + 1) % tabs.length];
+        else if (e.key === "ArrowLeft") next = tabs[(idx - 1 + tabs.length) % tabs.length];
+        else if (e.key === "Home") next = tabs[0];
+        else if (e.key === "End") next = tabs[tabs.length - 1];
+        if (next) { e.preventDefault(); next.focus(); selectTab(next); }
+      });
+    });
+
+    const PRESETS: Record<string, { config: Record<string, unknown>; summary: string }> = {
+      "local-only": {
+        config: { schema_version: 1, active_preset: "local-only", privacy_mode: "local-only", cloud_spend_opt_in: false, max_cost_usd: 0, allow_adapters: false, max_escalations: 2 },
+        summary: "Spend Cap: $0.00 | Cloud Egress: Blocked (loopback only) | Registered Tools: 4 core tools (fusion_dispatch hidden)",
+      },
+      "budget-hybrid": {
+        config: { schema_version: 1, active_preset: "budget-hybrid", privacy_mode: "hybrid", cloud_spend_opt_in: true, max_cost_usd: 0.5, allow_adapters: false, max_escalations: 2 },
+        summary: "Spend Cap: $0.50 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 4 core tools (fusion_dispatch hidden)",
+      },
+      "cloud-multi-model": {
+        config: { schema_version: 1, active_preset: "cloud-multi-model", privacy_mode: "cloud", cloud_spend_opt_in: true, max_cost_usd: 1.0, allow_adapters: false, max_escalations: 2 },
+        summary: "Spend Cap: $1.00 | Cloud Egress: Enabled for non-secret payloads | Registered Tools: 4 core tools (fusion_dispatch hidden)",
+      },
+      "research-multicloud": {
+        config: { schema_version: 1, active_preset: "research-multicloud", privacy_mode: "hybrid", cloud_spend_opt_in: true, max_cost_usd: 1.0, allow_adapters: true, max_escalations: 2 },
+        summary: "Spend Cap: $1.00 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 5 tools (fusion_dispatch active when adapters configured)",
+      },
+    };
+
+    const radios = Array.from(root.querySelectorAll('input[name="fb-preset"]')) as HTMLInputElement[];
+    const presetJson = document.getElementById("fb-preset-json");
+    const presetSummary = document.getElementById("fb-preset-summary");
+    radios.forEach((r) => {
+      r.addEventListener("change", () => {
+        if (!r.checked) return;
+        const entry = PRESETS[r.value] || PRESETS["local-only"];
+        if (presetJson) presetJson.textContent = JSON.stringify(entry.config, null, 2);
+        if (presetSummary) presetSummary.textContent = entry.summary;
+      });
+    });
+  })();
+</script>

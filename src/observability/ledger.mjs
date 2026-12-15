@@ -152,7 +152,13 @@ export function createLedger(options = {}) {
           ? event.retryAfterMs
           : null;
     const estimatedCostUsd = Number(event.estimated_cost_usd ?? event.estimatedCostUsd ?? 0);
-    const baselineUsd = estimateFrontierBaselineUsd(promptTokens, completionTokens);
+    const offloadedFileBytes = Math.max(
+      0,
+      Math.round(Number(event.offloaded_file_bytes ?? event.offloadedFileBytes ?? 0) || 0)
+    );
+    const fileTokenFloor = ok && offloadedFileBytes > 0 ? Math.ceil(offloadedFileBytes / 4) : 0;
+    const effectivePromptTokens = Math.max(promptTokens, fileTokenFloor);
+    const baselineUsd = estimateFrontierBaselineUsd(effectivePromptTokens, completionTokens);
     const defaultSavings =
       ok && (locality === "local" || estimatedCostUsd < baselineUsd)
         ? Math.max(0, Number((baselineUsd - estimatedCostUsd).toFixed(6)))
@@ -163,11 +169,6 @@ export function createLedger(options = {}) {
         : event.estimatedSavingsUsd !== undefined
           ? Number(event.estimatedSavingsUsd)
           : defaultSavings;
-
-    const offloadedFileBytes = Math.max(
-      0,
-      Math.round(Number(event.offloaded_file_bytes ?? event.offloadedFileBytes ?? 0) || 0)
-    );
     const taskLabel = sanitizeTaskLabel(event.task_label ?? event.taskLabel ?? null);
     const sessionId =
       typeof (event.session_id ?? event.sessionId) === "string" &&
@@ -529,12 +530,13 @@ export function createLedger(options = {}) {
         contextTokensAvoided += avoidedForCall;
       }
 
+      const effectivePromptTokens = ok && fileBytes > 0 ? Math.max(pTok, fileTokens) : pTok;
       const cost = Number(entry.estimated_cost_usd) || 0;
       totalCostUsd += cost;
       let baseline = 0;
       let savings = 0;
       if (ok) {
-        baseline = estimateFrontierBaselineUsd(pTok, cTok, frontierInputPerM, frontierOutputPerM);
+        baseline = estimateFrontierBaselineUsd(effectivePromptTokens, cTok, frontierInputPerM, frontierOutputPerM);
         savings =
           locality === "local" || cost < baseline
             ? Math.max(0, Number((baseline - cost).toFixed(6)))
@@ -549,30 +551,40 @@ export function createLedger(options = {}) {
       if (entry.escalated) escalationsTotal += 1;
       if (entry.http_status === 429 || entry.error_code === "HTTP_429") rateLimitHitsTotal += 1;
 
-      const mKey = `${entry.backend_id || "unknown"}::${entry.model || "unknown"}::${entry.tier || "fast"}::${locality}`;
-      const mStat = modelMap.get(mKey) || {
-        backend_id: entry.backend_id || "unknown",
-        model: entry.model || "unknown",
-        tier: entry.tier || "fast",
-        locality,
-        calls: 0,
-        succeeded_calls: 0,
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        offloaded_file_bytes: 0,
-        total_latency_ms: 0,
-        estimated_cost_usd: 0,
-        estimated_savings_usd: 0,
-      };
-      mStat.calls += 1;
-      if (ok) mStat.succeeded_calls += 1;
-      mStat.prompt_tokens += pTok;
-      mStat.completion_tokens += cTok;
-      mStat.offloaded_file_bytes += fileBytes;
-      mStat.total_latency_ms += latency;
-      mStat.estimated_cost_usd = Number((mStat.estimated_cost_usd + cost).toFixed(6));
-      mStat.estimated_savings_usd = Number((mStat.estimated_savings_usd + savings).toFixed(6));
-      modelMap.set(mKey, mStat);
+      const backendId = entry.backend_id || "unknown";
+      const modelName = entry.model || "unknown";
+      const isPlaceholderRow =
+        (backendId === "none" && modelName === "none") ||
+        (!ok &&
+          (backendId === "none" || backendId === "unknown") &&
+          (modelName === "none" || modelName === "unknown"));
+
+      if (!isPlaceholderRow) {
+        const mKey = `${backendId}::${modelName}::${entry.tier || "fast"}::${locality}`;
+        const mStat = modelMap.get(mKey) || {
+          backend_id: backendId,
+          model: modelName,
+          tier: entry.tier || "fast",
+          locality,
+          calls: 0,
+          succeeded_calls: 0,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          offloaded_file_bytes: 0,
+          total_latency_ms: 0,
+          estimated_cost_usd: 0,
+          estimated_savings_usd: 0,
+        };
+        mStat.calls += 1;
+        if (ok) mStat.succeeded_calls += 1;
+        mStat.prompt_tokens += effectivePromptTokens;
+        mStat.completion_tokens += cTok;
+        mStat.offloaded_file_bytes += fileBytes;
+        mStat.total_latency_ms += latency;
+        mStat.estimated_cost_usd = Number((mStat.estimated_cost_usd + cost).toFixed(6));
+        mStat.estimated_savings_usd = Number((mStat.estimated_savings_usd + savings).toFixed(6));
+        modelMap.set(mKey, mStat);
+      }
     }
 
     const byModel = [...modelMap.values()]

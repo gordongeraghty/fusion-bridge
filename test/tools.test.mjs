@@ -9,6 +9,7 @@ import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoi
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { validateToolOutput } from "../src/contracts/tool_schemas.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
+import { callLlm } from "../src/providers/llm_client.mjs";
 import { arbitrateCritiques, parseCritiqueVerdict, runCritiqueTool } from "../src/tools/critique.mjs";
 import { runDispatchTool } from "../src/tools/dispatch.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
@@ -1302,5 +1303,88 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("filters placeholder none · none rows from by_model and estimates tokens from offloaded_file_bytes when usage is zero", () => {
+    const dir = makeTempDir("fusion-ledger-filter-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      ledger.recordEvent({
+        session_id: "sess_1",
+        tool: "fusion_delegate",
+        backend_id: "none",
+        model: "none",
+        locality: "local",
+        tier: "fast",
+        ok: false,
+        error_code: "AIRLOCK_SECRET_DETECTED",
+        secret_detected: true,
+        secret_blocked: true,
+      });
+      ledger.recordEvent({
+        session_id: "sess_1",
+        tool: "fusion_delegate",
+        backend_id: "llama-server",
+        model: "gemma4-26b",
+        locality: "local",
+        tier: "fast",
+        ok: true,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        offloaded_file_bytes: 8000,
+      });
+      ledger.recordEvent({
+        session_id: "sess_1",
+        tool: "fusion_delegate",
+        backend_id: "ollama",
+        model: "gemma4:12b",
+        locality: "local",
+        tier: "fast",
+        ok: true,
+        prompt_tokens: 300,
+        completion_tokens: 0,
+        offloaded_file_bytes: 80000,
+      });
+
+      const stats = ledger.getSessionStats({ sessionId: "sess_1" });
+      assert.equal(stats.total_calls, 3);
+      assert.equal(stats.secrets_blocked_total, 1);
+      assert.equal(stats.by_model.length, 2);
+      assert.equal(stats.by_model[0].backend_id, "ollama");
+      assert.equal(stats.by_model[0].model, "gemma4:12b");
+      assert.equal(stats.by_model[0].prompt_tokens, 20000);
+      assert.equal(stats.by_model[0].estimated_savings_usd, 0.06);
+      assert.equal(stats.by_model[1].backend_id, "llama-server");
+      assert.equal(stats.by_model[1].model, "gemma4-26b");
+      assert.equal(stats.by_model[1].prompt_tokens, 2000);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts llama-server timings.prompt_n and timings.predicted_n when usage is omitted", async () => {
+    const res = await callLlm(
+      {
+        provider: "llama-server",
+        backend: "llama-server",
+        baseUrl: "http://127.0.0.1:8080/v1",
+        model: "gemma4-26b",
+        systemPrompt: "Return ok.",
+        userPrompt: "Ping",
+      },
+      {
+        safeFetch: async () =>
+          new Response(
+            JSON.stringify({
+              model: "gemma4-26b",
+              choices: [{ message: { content: "pong" }, finish_reason: "stop" }],
+              timings: { prompt_n: 312, predicted_n: 44 },
+            }),
+            { status: 200 }
+          ),
+      }
+    );
+    assert.equal(res.usage.promptTokens, 312);
+    assert.equal(res.usage.completionTokens, 44);
   });
 });

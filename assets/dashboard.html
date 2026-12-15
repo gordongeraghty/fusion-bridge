@@ -174,6 +174,7 @@
           <select id="rate-select">
             <option value="3,15">Standard Frontier ($3 / $15 per 1M)</option>
             <option value="5,25">Flagship Frontier ($5 / $25 per 1M)</option>
+            <option value="15,75">Deep Reasoning / Opus ($15 / $75 per 1M)</option>
             <option value="0.4,1.6">Low-Cost Cloud ($0.40 / $1.60 per 1M)</option>
           </select>
         </label>
@@ -359,8 +360,12 @@
         const totalSaved = byModel.reduce((acc, m) => acc + m.estimated_savings_usd, 0);
         const recomputedTasks = tasks.map((t) => {
           if (!t.ok) return { ...t, estimated_savings_usd: 0 };
+          const effectiveTaskPrompt = Math.max(
+            toFiniteNum(t.prompt_tokens, 0),
+            Math.ceil(toFiniteNum(t.offloaded_file_bytes, 0) / 4)
+          );
           const { saved } = computeRateSavings(
-            t.prompt_tokens || 0,
+            effectiveTaskPrompt,
             t.completion_tokens || 0,
             1,
             t.locality,
@@ -567,9 +572,9 @@
         document.getElementById("kpi-safety").textContent = String(safetyTotal);
         document.getElementById("kpi-safety-sub").textContent =
           `${redactionsTotal} redacted · ${blockedTotal} blocked · ${rateLimitTotal} 429s`;
-        document.getElementById("model-count").textContent = `${toFiniteNum(stats.total_calls, 0)} tasks`;
-
         const models = Array.isArray(stats.by_model) ? stats.by_model : [];
+        const modelTaskSum = models.reduce((a, m) => a + toFiniteNum(m.calls, 0), 0);
+        document.getElementById("model-count").textContent = `${models.length > 0 ? modelTaskSum : toFiniteNum(stats.total_calls, 0)} tasks`;
         const maxCalls = Math.max(...models.map((m) => toFiniteNum(m.calls, 0)), 1);
         const modelNodes = models.map((m, i) => {
           const c = COLORS[i % COLORS.length];
@@ -660,7 +665,11 @@
             top.append(topLeft, mkSavedPill(t.estimated_savings_usd));
 
             const sub = mk("div", "task-sub");
-            const modelSpan = mk("span", "mono", `${t.backend_id || ""} · ${t.model || ""}`);
+            const modelLabel =
+              (t.backend_id === "none" && t.model === "none")
+                ? (t.secret_blocked ? "layer1-airlock · blocked" : "unrouted")
+                : `${t.backend_id || ""} · ${t.model || ""}`;
+            const modelSpan = mk("span", "mono", modelLabel);
             modelSpan.style.color = "var(--fg)";
             sub.append(
               modelSpan,

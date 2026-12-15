@@ -24,9 +24,13 @@
   </p>
 </div>
 
-Fusion Bridge is a local `stdio` MCP server for Antigravity, Claude Code, Cursor, Windsurf, and Codex on Windows, macOS, and Linux. It sends routine coding tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), checks code with a second model, and runs safety checks in Node.js code before any data leaves your computer.
+Fusion Bridge is a local `stdio` MCP server for **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex** on Windows, macOS, and Linux. It sends bounded coding tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), checks code with a second model, and runs safety checks in Node.js code before any data leaves your computer.
 
 Without a config file, it detects your GPU and local model servers and stays in `$0.00` `local-only` mode.
+
+<p align="center">
+  <img src="./docs/assets/demo-quickstart.gif" width="100%" alt="Fusion Bridge 32-second quickstart demo: offline doctor pass, guarded file_paths offload with Layer-1 secret redaction, live RTX 5070 telemetry dashboard, and stats --session output">
+</p>
 
 ## What Fusion Bridge solves
 
@@ -92,7 +96,7 @@ Add `fusion-bridge` to your MCP host config. Your client pulls the latest releas
 | :--- | :--- |
 | Antigravity | Add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json). |
 | Claude Code | Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`, or run `/plugin marketplace add gordongeraghty/fusion-bridge` using [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json). |
-| Cursor and Windsurf | Paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`. |
+| Cursor (Grok Build) and Windsurf | Paste the JSON above into `~/.cursor/mcp.json` (also reads `.mcp.json` or `~/.grok/config.toml` via `grok mcp add`) or `~/.codeium/windsurf/mcp_config.json`. |
 | Codex | Add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`. |
 
 ### Pinned or offline install
@@ -172,6 +176,40 @@ npx -y fusion-bridge@latest stats --all --json
 
 ---
 
+## Reproducible local GPU benchmark
+
+Measured locally on `Windows 11` with an `NVIDIA GeForce RTX 5070 Laptop GPU` (`12,231 MiB` VRAM, `10.0 / 11.9 GiB` in use while hot, `58°C`), `Intel Core Ultra 9 290HX Plus` (`24` cores), `ollama` (`32K` ctx), and `llama-server` (`65K` ctx) in `$0.00` `local-only` mode (`redact_always: true`). Across `26` audit events (`22` local GPU calls packing `1.42 MiB` of workspace `file_paths` plus `4` cloud-egress attempts blocked by the Layer-1 airlock):
+
+| Backend & model | Tier / context | Calls | Effective prompt / completion tokens | Offloaded file bytes | Avg latency | Frontier saved (`$3/$15`) |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `ollama · gemma4:12b` | `fast · local` (`32K` ctx) | `12` | `192,988` / `5,174` (`198.2K`) | `733,098 bytes` | `29,176 ms` | `+$0.66` |
+| `llama-server · gemma4-26b` | `fast · local` (`65K` ctx) | `6` | `136,367` / `182` (`136.5K`) | `511,633 bytes` | `34,724 ms` | `+$0.41` |
+| `llama-server · qwen3.8-27b` | `deep · local` (`65K` ctx) | `4` | `54,509` / `159` (`54.7K`) | `218,028 bytes` | `25,602 ms` | `+$0.17` |
+| `layer1-airlock` (cloud blocked) | `AIRLOCK_SECRET_DETECTED` | `4` | `0` (blocked pre-dispatch) | `22,632 bytes` | `0 ms` | `$0.00` (leak prevented) |
+
+Session totals from `npx -y fusion-bridge@latest stats --session`: `478.6K` tokens kept out of the host prompt (`98.8%` context avoided), `$0.00` spent vs `$1.23` Standard Frontier baseline (`$3 / $15` per 1M tokens; `$2.06` on Flagship `$5 / $25`; `$6.17` on Deep Reasoning `$15 / $75`), `29` Layer-1 redactions, and `4` airlock blocks.
+
+### Single-pass vs. multi-turn agent session savings
+
+A coding agent replays its prompt history on every turn. Keeping `383,864` effective input tokens and `5,515` output tokens off the host prompt prevents repeated context billing across turns:
+
+| Workload scope | Local GPU spend | Standard (`$3/$15`) | Flagship (`$5/$25`) | Deep Reasoning (`$15/$75`) |
+| :--- | :--- | :--- | :--- | :--- |
+| Measured 11-minute audit (`1` pass) | `$0.00` | `$1.23` | `$2.06` | `$6.17` |
+| `15`-turn coding session (`50%` cache replay, `8x` input) | `$0.00` | `$9.30` | `$15.49` | `$46.48` |
+| `20`-day active month (`2` sessions/day = `40` sessions) | `$0.00` | `$371.82` | `$619.70` | `$1,859.09` |
+
+Formula for the `15`-turn projection: `(383,864 * 8 / 1,000,000) * input_rate + (5,515 / 1,000,000) * output_rate` (`1` uncached turn plus `14` turns at `50%` prompt-cache replay = `8x` input).
+
+Reproduce locally:
+
+```bash
+npx -y fusion-bridge@latest doctor --offline
+npx -y fusion-bridge@latest stats --session
+```
+
+---
+
 ## Smart routing and cross-family critique
 
 Before sending a prompt, `fusion-bridge` strips lockfiles, checks the small-tier context window, tries your `$0.00` local tier first, and escalates at most twice:
@@ -247,8 +285,8 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [Quick start](docs/quick-start.md), [Provider cookbook](docs/providers.md), [Configuration](docs/configuration.md), [CLI and MCP reference](docs/cli-reference.md), and [Troubleshooting](docs/troubleshooting.md)
 - [Universal host agent guide](AGENTS.md) and [Community recipes](recipes/README.md)
 - [Compute adapter templates](adapters/examples/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
-- [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), and [Security policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md) and [MIT License](LICENSE)
+- [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), and [Security policy](.github/SECURITY.md)
+- [Contributing](.github/CONTRIBUTING.md) and [MIT License](LICENSE)
 
 ---
 

@@ -106,7 +106,7 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 ### Included in Core
 1. **Local-Only Savings & Health Ledger:** Append-only local JSONL ledger in the user config directory tracking outcomes, estimated savings, secrets caught, short-term circuit-breakers (auto-cooling endpoints after consecutive failures), and read-only tuning hints. Zero remote telemetry.
 2. **Built-in Safety Self-Test (`npx fusion-bridge doctor`):** A 15-second live verification on any unknown machine that tests synthetic secret redaction, privacy airlock enforcement, structured JSON parsing, local model reachability, and configured adapters.
-3. **Community Adapter & Recipe Templates:** Clean templates in `adapters/examples/` and `recipes/` plus `CONTRIBUTING.md` so contributors can add adapters (Modal, RunPod, Colab, Kaggle, Slurm) and workflow skills without touching core.
+3. **Community Adapter & Recipe Templates:** Clean templates in `adapters/examples/` and `recipes/` plus `.github/CONTRIBUTING.md` so contributors can add adapters (Modal, RunPod, Colab, Kaggle, Slurm) and workflow skills without touching core.
 
 ### Explicit Non-Goals
 - **No autonomous self-rewriting:** `fusion-bridge` never silently mutates user presets, routing weights, or prompts.

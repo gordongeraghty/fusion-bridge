@@ -22,3 +22,9 @@ Thumbs.db
 
 # Local planning & build handoffs (excluded from public repo)
 handoff/
+
+# Isolated Astro Starlight build & test outputs
+website/dist/
+website/.astro/
+website/playwright-report/
+website/test-results/
