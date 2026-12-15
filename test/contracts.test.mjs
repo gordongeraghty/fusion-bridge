@@ -546,7 +546,7 @@ test("tool_schemas freezes all 5 MCP inputSchemas and conditionally registers fu
   }
 
   assert.deepEqual(TOOL_SCHEMAS.fusion_delegate.inputSchema.required, ["task"]);
-  assert.deepEqual(TOOL_SCHEMAS.fusion_critique.inputSchema.required, ["content"]);
+  assert.deepEqual(TOOL_SCHEMAS.fusion_critique.inputSchema.required, []);
   assert.deepEqual(TOOL_SCHEMAS.fusion_fanout.inputSchema.required, ["items"]);
   assert.deepEqual(TOOL_SCHEMAS.fusion_dispatch.inputSchema.required, ["operation"]);
 
@@ -669,6 +669,19 @@ test("validateToolArguments enforces recursive strict schema validation across a
     false
   );
   assert.equal(
+    validateToolArguments("fusion_critique", {
+      file_paths: ["src/app.mjs"],
+      lenses: ["correctness"],
+    }).ok,
+    true
+  );
+  assert.equal(
+    validateToolArguments("fusion_critique", {
+      lenses: ["correctness"],
+    }).ok,
+    false
+  );
+  assert.equal(
     validateToolArguments("fusion_fanout", {
       items: [],
     }).ok,
@@ -722,6 +735,14 @@ test("buildProvenanceEnvelope returns normalized provenance with verification_ne
     latency_ms: 842,
     verification_needed: true,
   });
+
+  const withOpt = buildProvenanceEnvelope({
+    backend_used: "llama-server",
+    routing_reason: "structural_auto_deep",
+    continuation_id: "cont_abc",
+  });
+  assert.equal(withOpt.routing_reason, "structural_auto_deep");
+  assert.equal(withOpt.continuation_id, "cont_abc");
 });
 
 test("bin/fusion-bridge.mjs CLI stub handles --version, --help, subcommands, and unknown args", (t) => {

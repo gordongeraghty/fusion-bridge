@@ -28,6 +28,8 @@ const SYNTHETIC_SECRETS = Object.freeze({
     "syntheticSignature12345"
   ),
   stripe: tok("sk_live_", "syntheticStripeKey0123456789"),
+  nvidia: tok("nvapi-", "syntheticNvidiaKey0123456789abcdef"),
+  groq: tok("gsk_", "syntheticGroqKey0123456789abcdef"),
 });
 
 function runSecretRedactionCheck(redactFn) {
@@ -45,6 +47,8 @@ function runSecretRedactionCheck(redactFn) {
     `+const db = "${SYNTHETIC_SECRETS.dbUri}";`,
     `+const jwt = "${SYNTHETIC_SECRETS.jwt}";`,
     `+const stripe = "${SYNTHETIC_SECRETS.stripe}";`,
+    `+const nvidia = "${SYNTHETIC_SECRETS.nvidia}";`,
+    `+const groq = "${SYNTHETIC_SECRETS.groq}";`,
     "-----BEGIN PRIVATE KEY-----\nSYNTHETIC_PRIVATE_KEY_BODY\n-----END PRIVATE KEY-----",
   ].join("\n");
 
@@ -65,7 +69,7 @@ function runSecretRedactionCheck(redactFn) {
 
   const ok =
     Boolean(result?.secretDetected) &&
-    Number(result?.redactionsApplied ?? 0) >= 6 &&
+    Number(result?.redactionsApplied ?? 0) >= 8 &&
     leaked.length === 0;
 
   return {
@@ -168,6 +172,48 @@ function runAirlockCheck(airlockFn) {
       }),
       expectAllowed: true,
       expectCode: null,
+    },
+    {
+      label: "public_only free cloud blocks internal confidentiality",
+      res: airlockFn({
+        targetUrl: "https://openrouter.ai/api/v1",
+        locality: "cloud",
+        costTier: "free",
+        estimatedCostUsd: 0,
+        confidentialityTier: "internal",
+        publicOnly: true,
+        config: hybridNoOptInCfg,
+      }),
+      expectAllowed: false,
+      expectCode: "PRIVACY_AIRLOCK_BLOCKED",
+    },
+    {
+      label: "public_only free cloud allows public confidentiality",
+      res: airlockFn({
+        targetUrl: "https://openrouter.ai/api/v1",
+        locality: "cloud",
+        costTier: "free",
+        estimatedCostUsd: 0,
+        confidentialityTier: "public",
+        publicOnly: true,
+        config: hybridNoOptInCfg,
+      }),
+      expectAllowed: true,
+      expectCode: null,
+    },
+    {
+      label: "uninspected cloud image egress blocked by default",
+      res: airlockFn({
+        targetUrl: "https://api.openai.com/v1",
+        locality: "cloud",
+        costTier: "low",
+        estimatedCostUsd: 0.01,
+        confidentialityTier: "internal",
+        hasImages: true,
+        config: hybridOptInCfg,
+      }),
+      expectAllowed: false,
+      expectCode: "IMAGE_EGRESS_BLOCKED",
     },
   ];
 

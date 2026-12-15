@@ -4,6 +4,7 @@ import {
   REFUTATION_LENSES,
 } from "../contracts/tool_schemas.mjs";
 import { routeAndExecute } from "../router/capability_router.mjs";
+import { loadGuardedFilePaths } from "../safety/path_guard.mjs";
 
 const LENS_INSTRUCTIONS = {
   correctness:
@@ -473,6 +474,10 @@ async function runSinglePoolCritique({
   tier,
   confidentiality,
   escalate,
+  filePathsCount = 0,
+  offloadedFileBytes = 0,
+  taskLabel = null,
+  forceSecretDetected = false,
   runtime,
 }) {
   const systemPrompt = buildCritiqueSystemPrompt(lenses);
@@ -491,6 +496,11 @@ async function runSinglePoolCritique({
       escalate: Boolean(escalate),
       targetLocality,
       responseFormat: "json",
+      filePathsCount,
+      offloadedFileBytes,
+      taskLabel,
+      lenses,
+      forceSecretDetected,
       signal: runtime.signal,
       onProgress: runtime.onProgress,
       shouldEscalate: (res) => {
@@ -546,8 +556,11 @@ async function runSinglePoolCritique({
 }
 
 export async function runCritiqueTool(args = {}, runtime = {}) {
+  const explicitConfidentiality = Object.hasOwn(args, "confidentiality") && args.confidentiality !== undefined;
   const {
-    content,
+    content = "",
+    file_paths = [],
+    continuation_id = null,
     context = "",
     lenses: rawLenses,
     target = "auto",
@@ -556,22 +569,46 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     escalate = false,
   } = args;
 
+  const continuationStore = runtime.continuationStore || null;
+  const contTurn = continuationStore
+    ? continuationStore.resolveTurn({
+        continuationId: continuation_id,
+        requestedConfidentiality: confidentiality,
+        explicitConfidentiality,
+      })
+    : null;
+
+  const effectiveConfidentiality = contTurn ? contTurn.effectiveConfidentiality : confidentiality;
+  const effectiveContext = [contTurn?.priorContext, context].filter(Boolean).join("\n\n");
+
+  const offloaded = loadGuardedFilePaths(file_paths, runtime.pathGuardOptions);
+  const effectiveContent = [content, offloaded.mergedText].filter(Boolean).join("\n\n");
+
   const lenses =
     Array.isArray(rawLenses) && rawLenses.length > 0 ? rawLenses : ["correctness", "security"];
 
   const startedAt = Date.now();
   const pools = target === "both" ? ["local", "cloud"] : [target];
 
+  const taskLabel =
+    offloaded.loadedFiles.length > 0
+      ? `critique [${lenses.join(", ")}] (${offloaded.loadedFiles.length} file(s))`
+      : `critique [${lenses.join(", ")}]`;
+
   const poolResults = await Promise.all(
     pools.map((poolLocality) =>
       runSinglePoolCritique({
-        content,
-        context,
+        content: effectiveContent,
+        context: effectiveContext,
         lenses,
         targetLocality: poolLocality,
         tier,
-        confidentiality,
+        confidentiality: effectiveConfidentiality,
         escalate,
+        filePathsCount: offloaded.loadedFiles.length,
+        offloadedFileBytes: offloaded.totalBytes,
+        taskLabel,
+        forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
         runtime,
       }).catch((err) => ({
         ok: false,
@@ -590,16 +627,30 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     throw err;
   }
 
-  const arbitrated = arbitrateCritiques(succeeded, { content });
+  const arbitrated = arbitrateCritiques(succeeded, { content: effectiveContent });
   const primary = succeeded[0].routed;
   const totalCost = succeeded.reduce((acc, s) => acc + (s.routed?.estimated_cost_usd ?? 0), 0);
   const totalRedactions = Math.max(
     ...succeeded.map((s) => s.routed?.redactions_applied ?? 0),
     0
   );
-  const anySecret = succeeded.some((s) => Boolean(s.routed?.secret_detected));
+  const anySecret = Boolean(
+    contTurn?.inheritedSecretDetected ||
+      succeeded.some((s) => Boolean(s.routed?.secret_detected))
+  );
   const anyEscalated = succeeded.some((s) => Boolean(s.routed?.escalated));
   const combinedChain = succeeded.flatMap((s) => s.routed?.escalation_chain || []);
+
+  const activeContinuationId = continuationStore && contTurn
+    ? continuationStore.commitTurn({
+        continuationId: contTurn.continuationId,
+        tool: "fusion_critique",
+        task: `Critique [${lenses.join(", ")}]`,
+        responseText: `${arbitrated.verdict}: ${arbitrated.summary}`,
+        effectiveConfidentiality,
+        secretDetected: anySecret,
+      })
+    : undefined;
 
   const provenance = buildProvenanceEnvelope({
     backend_used: succeeded.map((s) => s.backend_used).join("+"),
@@ -612,6 +663,8 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     secret_detected: anySecret,
     estimated_cost_usd: Number(totalCost.toFixed(6)),
     latency_ms: Date.now() - startedAt,
+    routing_reason: primary.routing_reason,
+    continuation_id: activeContinuationId,
   });
 
   return {
@@ -621,6 +674,8 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     summary: arbitrated.summary,
     lenses,
     findings: arbitrated.findings,
+    ...(primary.routing_reason ? { routing_reason: primary.routing_reason } : {}),
+    ...(activeContinuationId ? { continuation_id: activeContinuationId } : {}),
     per_critic: poolResults.map((r) =>
       r.ok
         ? {

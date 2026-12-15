@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fusion Bridge Telemetry</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: var(--color-background-primary, #0f141c);
+      --card: var(--color-background-secondary, #171e29);
+      --fg: var(--color-text-primary, #f3f6fa);
+      --fg-muted: var(--color-text-secondary, #b8c2d1);
+      --border: var(--color-border-primary, #2c3748);
+      --accent: var(--color-text-info, #38bdf8);
+      --accent-fg: #0b1220;
+      --success: var(--color-text-success, #34d399);
+      --warning: var(--color-text-warning, #fbbf24);
+      --danger: var(--color-text-danger, #f87171);
+      --c1: #38bdf8;
+      --c2: #a78bfa;
+      --c3: #34d399;
+      --c4: #fbbf24;
+      --sans: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    html[data-theme="light"] {
+      --bg: var(--color-background-primary, #f8fafc);
+      --card: var(--color-background-secondary, #ffffff);
+      --fg: var(--color-text-primary, #0f172a);
+      --fg-muted: var(--color-text-secondary, #475569);
+      --border: var(--color-border-primary, #cbd5e1);
+      --accent: var(--color-text-info, #0284c7);
+      --accent-fg: #ffffff;
+      --success: var(--color-text-success, #059669);
+      --warning: var(--color-text-warning, #d97706);
+      --danger: var(--color-text-danger, #dc2626);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .brand h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--card);
+      font-size: 12px; font-weight: 500; color: var(--fg);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
+    }
+    .controls-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    select, button {
+      font-family: inherit; font-size: 12px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--fg); padding: 5px 9px; cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600;
+    }
+    button.active {
+      background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600;
+    }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+    @media (max-width: 780px) {
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 440px) {
+      .grid-4 { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-width: 0;
+    }
+    .card-pad { padding: 12px; }
+    .strip { height: 3px; width: 100%; }
+    .kpi-label { font-size: 12px; color: var(--fg-muted); font-weight: 500; }
+    .kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
+    .kpi-sub { font-size: 12px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+    .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
+    .sec-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    .muted { color: var(--fg-muted); font-size: 12px; }
+    .mono { font-family: var(--mono); }
+    .bar-track {
+      width: 100%; height: 9px; border-radius: 999px; background: var(--bg);
+      border: 1px solid var(--border); overflow: hidden;
+    }
+    .bar-fill { height: 100%; border-radius: 999px; }
+    .model-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .model-row:last-child { margin-bottom: 0; }
+    .model-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px;
+      border-radius: 5px; border: 1px solid var(--border); background: var(--bg); font-size: 12px;
+    }
+    .saved-pill {
+      display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px;
+      border-radius: 5px; border: 1px solid var(--success); background: var(--bg);
+      font-family: var(--mono); font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums;
+    }
+    .task-btn {
+      width: 100%; text-align: left; padding: 9px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg); margin-bottom: 7px;
+      display: flex; flex-direction: column; gap: 4px;
+    }
+    .task-btn.selected {
+      background: var(--card); border: 2px solid var(--accent); border-left-width: 4px;
+    }
+    .task-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .task-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .task-sub { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-muted); }
+    .kv-row {
+      display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border);
+    }
+    .kv-row:last-child { border-bottom: none; }
+    .kv-val { font-family: var(--mono); font-size: 12px; word-break: break-word; font-weight: 500; }
+    .filter-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .empty { padding: 18px 10px; text-align: center; color: var(--fg-muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <div class="brand">
+        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <rect width="64" height="64" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2"/>
+          <path d="M18 22h28M18 32h20M18 42h28" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="46" cy="32" r="5" fill="var(--c2)"/>
+        </svg>
+        <h1>Fusion Bridge Telemetry</h1>
+        <span id="preset-pill" class="pill">
+          <span class="dot" style="background:var(--success)"></span>
+          <span id="preset-text">local-only · $0.00</span>
+        </span>
+      </div>
+      <div class="controls-left">
+        <span id="session-badge" class="pill mono">session: —</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="controls-left">
+        <label class="muted">Scope
+          <select id="scope-select">
+            <option value="session">This Session</option>
+            <option value="7d">Last 7 Days</option>
+            <option value="all">All-Time</option>
+          </select>
+        </label>
+        <label class="muted">Frontier Baseline
+          <select id="rate-select">
+            <option value="3,15">Standard Frontier ($3 / $15 per 1M)</option>
+            <option value="5,25">Flagship Frontier ($5 / $25 per 1M)</option>
+            <option value="0.4,1.6">Low-Cost Cloud ($0.40 / $1.60 per 1M)</option>
+          </select>
+        </label>
+      </div>
+      <button id="refresh-btn" class="primary" type="button">Refresh Live Data</button>
+    </div>
+
+    <div class="grid-4">
+      <div class="card">
+        <div class="strip" style="background:var(--success)"></div>
+        <div class="card-pad">
+          <div class="kpi-label">Frontier Spend Saved</div>
+          <div id="kpi-saved" class="kpi-val">$0.00</div>
+          <div id="kpi-saved-sub" class="kpi-sub">$0.00 spent vs $0.00 baseline</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="strip" style="background:var(--c1)"></div>
+        <div class="card-pad">
+          <div class="kpi-label">Frontier Context Avoided</div>
+          <div id="kpi-ctx" class="kpi-val">0%</div>
+          <div id="kpi-ctx-sub" class="kpi-sub">0 tokens kept out of host</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="strip" style="background:var(--c2)"></div>
+        <div class="card-pad">
+          <div class="kpi-label">Local Execution Share</div>
+          <div id="kpi-local" class="kpi-val">0%</div>
+          <div id="kpi-local-sub" class="kpi-sub">0 local · 0 cloud</div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="strip" style="background:var(--warning)"></div>
+        <div class="card-pad">
+          <div class="kpi-label">Layer-1 Safety &amp; Failover</div>
+          <div id="kpi-safety" class="kpi-val">0</div>
+          <div id="kpi-safety-sub" class="kpi-sub">0 redacted · 0 blocked · 0 429s</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card card-pad">
+        <div class="sec-head">
+          <h2>Models Used &amp; Offload Efficiency</h2>
+          <span id="model-count" class="muted mono">0 tasks</span>
+        </div>
+        <div id="model-list"></div>
+      </div>
+      <div class="card card-pad">
+        <div class="sec-head">
+          <h2>Machine &amp; VRAM Guard</h2>
+          <span id="hw-pill" class="pill"><span class="dot" id="hw-dot" style="background:var(--success)"></span><span id="hw-status">Ready</span></span>
+        </div>
+        <div id="hw-body"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card card-pad">
+        <div class="sec-head">
+          <h2>Session Task Feed</h2>
+          <div id="filter-bar" class="filter-row"></div>
+        </div>
+        <div id="task-list"></div>
+      </div>
+      <div class="card card-pad">
+        <div class="sec-head">
+          <h2>Provenance Inspector</h2>
+          <span class="pill mono"><span class="dot" style="background:var(--success)"></span>verification_needed: true</span>
+        </div>
+        <div id="inspector"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
+      let statusPayload = null;
+      let scopeValue = "session";
+      let scopeTouchedByUser = false;
+      let initialResultReceived = false;
+      let filterValue = "All";
+      let selectedIdx = 0;
+      let reqCounter = 1;
+      const pending = new Map();
+
+      function postRpc(msg) {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(msg, "*");
+        }
+      }
+
+      function sendRequest(method, params) {
+        const id = "fb_" + (reqCounter++);
+        return new Promise((resolve, reject) => {
+          pending.set(id, { resolve, reject });
+          postRpc({ jsonrpc: "2.0", id, method, params });
+        });
+      }
+
+      function sendNotification(method, params) {
+        postRpc({ jsonrpc: "2.0", method, params });
+      }
+
+      function applyHostContext(ctx) {
+        if (!ctx || typeof ctx !== "object") return;
+        if (ctx.theme === "light" || ctx.theme === "dark") {
+          document.documentElement.setAttribute("data-theme", ctx.theme);
+        }
+        const vars = ctx.styles && ctx.styles.variables;
+        if (vars && typeof vars === "object") {
+          for (const [k, v] of Object.entries(vars)) {
+            if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
+              document.documentElement.style.setProperty(k, v);
+            }
+          }
+        }
+      }
+
+      function fmtTokens(n) {
+        if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+        if (n >= 1000) return (n / 1000).toFixed(1) + "K";
+        return String(n);
+      }
+
+      function fmtMoney(n) {
+        return "$" + Number(n || 0).toFixed(2);
+      }
+
+      function getRatePair() {
+        const raw = document.getElementById("rate-select").value || "3,15";
+        const parts = raw.split(",").map(Number);
+        return { inPerM: parts[0] || 3, outPerM: parts[1] || 15 };
+      }
+
+      function computeRateSavings(promptTokens, completionTokens, succeededCalls, locality, estimatedCostUsd, rates) {
+        const base =
+          promptTokens > 0 || completionTokens > 0
+            ? (promptTokens / 1e6) * rates.inPerM + (completionTokens / 1e6) * rates.outPerM
+            : succeededCalls * 0.03;
+        const saved =
+          locality === "local" || estimatedCostUsd < base ? Math.max(0, base - estimatedCostUsd) : 0;
+        return { base, saved: Number(saved.toFixed(6)) };
+      }
+
+      function recomputeWithRate(stats, rates) {
+        if (!stats) return null;
+        const tasks = Array.isArray(stats.recent_tasks) ? stats.recent_tasks : [];
+        const scaleMatches = rates.inPerM === 3 && rates.outPerM === 15;
+        if (scaleMatches) return stats;
+
+        // Recompute model, task, & total savings from recorded token counts under chosen frontier rate
+        const byModel = (stats.by_model || []).map((m) => {
+          const { saved } = computeRateSavings(
+            m.prompt_tokens || 0,
+            m.completion_tokens || 0,
+            m.succeeded_calls || 0,
+            m.locality,
+            m.estimated_cost_usd || 0,
+            rates
+          );
+          return { ...m, estimated_savings_usd: saved };
+        });
+        const totalBase = byModel.reduce(
+          (acc, m) =>
+            acc +
+            (m.prompt_tokens > 0 || m.completion_tokens > 0
+              ? (m.prompt_tokens / 1e6) * rates.inPerM + (m.completion_tokens / 1e6) * rates.outPerM
+              : m.succeeded_calls * 0.03),
+          0
+        );
+        const totalSaved = byModel.reduce((acc, m) => acc + m.estimated_savings_usd, 0);
+        const recomputedTasks = tasks.map((t) => {
+          if (!t.ok) return { ...t, estimated_savings_usd: 0 };
+          const { saved } = computeRateSavings(
+            t.prompt_tokens || 0,
+            t.completion_tokens || 0,
+            1,
+            t.locality,
+            t.estimated_cost_usd || 0,
+            rates
+          );
+          return { ...t, estimated_savings_usd: saved };
+        });
+        return {
+          ...stats,
+          total_frontier_baseline_usd: Number(totalBase.toFixed(6)),
+          total_estimated_savings_usd: Number(totalSaved.toFixed(6)),
+          by_model: byModel,
+          recent_tasks: recomputedTasks,
+        };
+      }
+
+      function pickStats() {
+        if (!statusPayload) return null;
+        const all = statusPayload.telemetry_all || null;
+        const sess = statusPayload.telemetry || null;
+        let base;
+        if (scopeValue === "session") base = sess || all;
+        else if (scopeValue === "7d") base = statusPayload.telemetry_7d || all;
+        else base = all || sess;
+        return recomputeWithRate(base, getRatePair());
+      }
+
+      function applyStatusPayload(sc) {
+        if (!sc || typeof sc !== "object") return;
+        initialResultReceived = true;
+        statusPayload = sc;
+        if (
+          !scopeTouchedByUser &&
+          scopeValue === "session" &&
+          (!sc.telemetry || sc.telemetry.total_calls === 0) &&
+          sc.telemetry_all &&
+          sc.telemetry_all.total_calls > 0
+        ) {
+          scopeValue = "all";
+          document.getElementById("scope-select").value = "all";
+        }
+        render();
+      }
+
+      function renderHardware(hw, cfg) {
+        const el = document.getElementById("hw-body");
+        if (!hw) {
+          el.innerHTML = '<div class="empty">Hardware telemetry unavailable.</div>';
+          return;
+        }
+        const isBatt = hw.power_source === "battery";
+        document.getElementById("hw-status").textContent = isBatt ? "Battery Guard" : "Healthy";
+        document.getElementById("hw-dot").style.background = isBatt ? "var(--warning)" : "var(--success)";
+
+        const hasVram = Number(hw.total_vram_mib || 0) > 0;
+        const usedVram = hasVram ? Math.max(0, Number(hw.total_vram_mib) - Number(hw.free_vram_mib || 0)) : 0;
+        const vramPct = hasVram ? Math.min(100, Math.round((usedVram / hw.total_vram_mib) * 100)) : 0;
+
+        el.innerHTML = [
+          hasVram
+            ? `<div style="margin-bottom:8px">
+                 <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">
+                   <span class="muted">${hw.accelerator || "GPU"} VRAM</span>
+                   <span class="mono">${(usedVram / 1024).toFixed(1)} / ${(hw.total_vram_mib / 1024).toFixed(1)} GiB</span>
+                 </div>
+                 <div class="bar-track"><div class="bar-fill" style="width:${vramPct}%;background:var(--c1)"></div></div>
+               </div>`
+            : `<div class="muted" style="margin-bottom:8px">Accelerator: <span class="mono">${hw.accelerator || "cpu-only"}</span></div>`,
+          `<div class="kv-row"><span class="muted">System RAM Free</span><span class="kv-val">${((hw.free_ram_mib || 0) / 1024).toFixed(1)} / ${((hw.total_ram_mib || 0) / 1024).toFixed(1)} GiB</span></div>`,
+          `<div class="kv-row"><span class="muted">Power Source</span><span class="kv-val">${hw.power_source || "unknown"}${hw.battery_percent != null ? " (" + hw.battery_percent + "%)" : ""}</span></div>`,
+          `<div class="kv-row"><span class="muted">GPU Temp</span><span class="kv-val">${hw.gpu_temp_c != null ? hw.gpu_temp_c + "°C" : "n/a"}</span></div>`,
+        ].join("");
+      }
+
+      function escapeHtml(s) {
+        return String(s ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function render() {
+        if (!statusPayload) return;
+        document.getElementById("preset-text").textContent =
+          `${statusPayload.active_preset || "local-only"} · ${statusPayload.privacy_mode || "local-only"}`;
+        document.getElementById("session-badge").textContent =
+          `session: ${statusPayload.session_id || "cli"}`;
+
+        renderHardware(statusPayload.hardware, statusPayload);
+        const stats = pickStats();
+        if (!stats || stats.total_calls === 0) {
+          document.getElementById("kpi-saved").textContent = "$0.00";
+          document.getElementById("kpi-saved-sub").textContent = "Run fusion_delegate or fusion_critique to populate";
+          document.getElementById("kpi-ctx").textContent = "0%";
+          document.getElementById("kpi-ctx-sub").textContent = "0 tokens offloaded";
+          document.getElementById("kpi-local").textContent = "0%";
+          document.getElementById("kpi-local-sub").textContent = "0 local · 0 cloud";
+          document.getElementById("kpi-safety").textContent = "0";
+          document.getElementById("kpi-safety-sub").textContent = "No intercepts yet";
+          document.getElementById("model-count").textContent = "0 tasks";
+          document.getElementById("model-list").innerHTML = '<div class="empty">No tasks recorded in this scope yet.</div>';
+          document.getElementById("task-list").innerHTML = '<div class="empty">No tasks recorded in this scope yet.</div>';
+          document.getElementById("inspector").innerHTML = '<div class="empty">Select a task to inspect provenance.</div>';
+          return;
+        }
+
+        document.getElementById("kpi-saved").textContent = fmtMoney(stats.total_estimated_savings_usd);
+        document.getElementById("kpi-saved-sub").textContent =
+          `${fmtMoney(stats.total_estimated_cost_usd)} spent vs ${fmtMoney(stats.total_frontier_baseline_usd)} baseline`;
+        document.getElementById("kpi-ctx").textContent = `${stats.context_avoided_pct}%`;
+        document.getElementById("kpi-ctx-sub").textContent = `${fmtTokens(stats.context_tokens_avoided)} tokens kept out of host`;
+        document.getElementById("kpi-local").textContent = `${stats.local_share_pct}%`;
+        document.getElementById("kpi-local-sub").textContent = `${stats.local_calls} local · ${stats.cloud_calls} cloud`;
+        const safetyTotal =
+          (stats.redactions_applied_total || 0) +
+          (stats.secrets_blocked_total || 0) +
+          (stats.rate_limit_hits_total || 0);
+        document.getElementById("kpi-safety").textContent = String(safetyTotal);
+        document.getElementById("kpi-safety-sub").textContent =
+          `${stats.redactions_applied_total} redacted · ${stats.secrets_blocked_total} blocked · ${stats.rate_limit_hits_total} 429s`;
+        document.getElementById("model-count").textContent = `${stats.total_calls} tasks`;
+
+        const models = stats.by_model || [];
+        const maxCalls = Math.max(...models.map((m) => m.calls), 1);
+        document.getElementById("model-list").innerHTML = models
+          .map((m, i) => {
+            const c = COLORS[i % COLORS.length];
+            const w = Math.max(6, Math.round((m.calls / maxCalls) * 100));
+            const tok = (m.prompt_tokens || 0) + (m.completion_tokens || 0);
+            return `<div class="model-row">
+              <div class="model-meta">
+                <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                  <span class="dot" style="background:${c}"></span>
+                  <span style="font-weight:600">${escapeHtml(m.backend_id)} · ${escapeHtml(m.model)}</span>
+                  <span class="chip mono">${escapeHtml(m.tier)} · ${escapeHtml(m.locality)}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px" class="mono">
+                  <span class="muted">${m.calls} calls · ${fmtTokens(tok)} tok · ${m.avg_latency_ms}ms</span>
+                  <span class="saved-pill"><span class="dot" style="background:var(--success)"></span>+${fmtMoney(m.estimated_savings_usd)}</span>
+                </div>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:${w}%;background:${c}"></div></div>
+            </div>`;
+          })
+          .join("");
+
+        const filters = ["All", "Delegate", "Critique", "Safety", "Escalated"];
+        document.getElementById("filter-bar").innerHTML = filters
+          .map(
+            (f) =>
+              `<button type="button" data-filter="${f}" class="${f === filterValue ? "active" : ""}">${f}</button>`
+          )
+          .join("");
+
+        const tasks = (stats.recent_tasks || []).filter((t) => {
+          if (filterValue === "All") return true;
+          if (filterValue === "Delegate") return t.tool === "fusion_delegate";
+          if (filterValue === "Critique") return t.tool === "fusion_critique" || t.tool === "fusion_fanout";
+          if (filterValue === "Safety") return t.redactions_applied > 0 || t.secret_blocked || t.secret_detected;
+          if (filterValue === "Escalated") return t.escalated;
+          return true;
+        });
+
+        if (selectedIdx >= tasks.length) selectedIdx = 0;
+        document.getElementById("task-list").innerHTML =
+          tasks.length === 0
+            ? `<div class="empty">No tasks match "${escapeHtml(filterValue)}".</div>`
+            : tasks
+                .map((t, idx) => {
+                  const sel = idx === selectedIdx ? " selected" : "";
+                  const label = t.task_label || t.tool;
+                  const tok = (t.prompt_tokens || 0) + (t.completion_tokens || 0) + Math.ceil((t.offloaded_file_bytes || 0) / 4);
+                  return `<button type="button" data-idx="${idx}" class="task-btn${sel}">
+                    <div class="task-top">
+                      <div style="display:flex;align-items:center;gap:6px;min-width:0">
+                        <span class="chip mono">${escapeHtml(t.tool)}</span>
+                        <span class="task-title">${escapeHtml(label)}</span>
+                      </div>
+                      <span class="saved-pill"><span class="dot" style="background:var(--success)"></span>+${fmtMoney(t.estimated_savings_usd)}</span>
+                    </div>
+                    <div class="task-sub">
+                      <span class="mono" style="color:var(--fg)">${escapeHtml(t.backend_id)} · ${escapeHtml(t.model)}</span>
+                      <span>${fmtTokens(tok)} tok</span>
+                      <span>${t.latency_ms}ms</span>
+                      ${t.redactions_applied > 0 ? `<span>· ${t.redactions_applied} redacted</span>` : ""}
+                    </div>
+                  </button>`;
+                })
+                .join("");
+
+        const active = tasks[selectedIdx];
+        document.getElementById("inspector").innerHTML = active
+          ? `<div>
+               <div class="kv-row"><span class="muted">model_used</span><span class="kv-val">${escapeHtml(active.backend_id)} · ${escapeHtml(active.model)} (${escapeHtml(active.tier)} / ${escapeHtml(active.locality)})</span></div>
+               <div class="kv-row"><span class="muted">routing_reason</span><span class="kv-val">${escapeHtml(active.routing_reason || "default")}</span></div>
+               <div class="kv-row"><span class="muted">offloaded_file_bytes</span><span class="kv-val">${active.offloaded_file_bytes || 0} bytes</span></div>
+               <div class="kv-row"><span class="muted">redactions_applied</span><span class="kv-val">${active.redactions_applied || 0}</span></div>
+               <div class="kv-row"><span class="muted">status</span><span class="kv-val">${active.ok ? "ok" : escapeHtml(active.error_code || "failed")}</span></div>
+             </div>`
+          : '<div class="empty">Select a task to inspect provenance.</div>';
+      }
+
+      async function refreshStatus() {
+        const btn = document.getElementById("refresh-btn");
+        btn.textContent = "Refreshing...";
+        btn.disabled = true;
+        try {
+          const res = await sendRequest("tools/call", {
+            name: "fusion_status",
+            arguments: { refresh: true, include_hints: true },
+          });
+          if (res && res.structuredContent) {
+            applyStatusPayload(res.structuredContent);
+          }
+          btn.textContent = "Refresh Live Data";
+        } catch {
+          btn.textContent = "Refresh unavailable";
+          setTimeout(() => {
+            btn.textContent = "Refresh Live Data";
+          }, 2000);
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      document.getElementById("scope-select").addEventListener("change", (e) => {
+        scopeTouchedByUser = true;
+        scopeValue = e.target.value;
+        selectedIdx = 0;
+        render();
+      });
+      document.getElementById("rate-select").addEventListener("change", render);
+      document.getElementById("filter-bar").addEventListener("click", (e) => {
+        const f = e.target && e.target.getAttribute("data-filter");
+        if (f) {
+          filterValue = f;
+          selectedIdx = 0;
+          render();
+        }
+      });
+      document.getElementById("task-list").addEventListener("click", (e) => {
+        const btn = e.target && e.target.closest("[data-idx]");
+        if (btn) {
+          selectedIdx = Number(btn.getAttribute("data-idx")) || 0;
+          render();
+        }
+      });
+      document.getElementById("refresh-btn").addEventListener("click", () => {
+        void refreshStatus();
+      });
+
+      window.addEventListener("message", (event) => {
+        const msg = event.data;
+        if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+
+        if (msg.id !== undefined && pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) p.reject(msg.error);
+          else p.resolve(msg.result);
+          return;
+        }
+
+        if (msg.method === "ping" && msg.id !== undefined) {
+          postRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
+          return;
+        }
+
+        if (msg.method === "ui/notifications/tool-result" && msg.params) {
+          const sc = msg.params.structuredContent || msg.params;
+          if (sc && typeof sc === "object") {
+            applyStatusPayload(sc);
+          }
+          return;
+        }
+
+        if (msg.method === "ui/notifications/host-context-changed" && msg.params) {
+          applyHostContext(msg.params);
+        }
+      });
+
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(() => {
+          sendNotification("ui/notifications/size-changed", {
+            width: document.documentElement.scrollWidth,
+            height: document.documentElement.scrollHeight,
+          });
+        });
+        ro.observe(document.body);
+      }
+
+      sendRequest("ui/initialize", {
+        protocolVersion: "2026-01-26",
+        appInfo: { name: "fusion-bridge-dashboard", version: "2.0.1" },
+        appCapabilities: {},
+      })
+        .then((res) => {
+          if (res && res.hostContext) applyHostContext(res.hostContext);
+          sendNotification("ui/notifications/initialized", {});
+          setTimeout(() => {
+            if (!initialResultReceived) void refreshStatus();
+          }, 300);
+        })
+        .catch(() => {
+          // Standalone browser preview fallback
+        });
+    })();
+  </script>
+</body>
+</html>

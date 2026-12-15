@@ -22,7 +22,8 @@
   },
   "skills": [
     "skills/cross-critique/SKILL.md",
-    "skills/fusion-offload/SKILL.md"
+    "skills/fusion-offload/SKILL.md",
+    "skills/fusion-stats/SKILL.md"
   ],
   "agents": [
     "agents/repo-scout.md",

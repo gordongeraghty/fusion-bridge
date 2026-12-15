@@ -188,6 +188,16 @@ export function redactSensitiveContent(text) {
     return "[REDACTED_TOKEN]";
   });
 
+  // 11b. NVIDIA NIM keys (nvapi-) & Groq keys (gsk_)
+  out = out.replace(/\bnvapi-[A-Za-z0-9_-]{16,}\b/g, () => {
+    recordMatch("nvidia_key");
+    return "[REDACTED_TOKEN]";
+  });
+  out = out.replace(/\bgsk_[A-Za-z0-9]{16,}\b/g, () => {
+    recordMatch("groq_key");
+    return "[REDACTED_TOKEN]";
+  });
+
   // 12. HTTP Authorization Bearer tokens
   out = out.replace(/\b(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})/gi, (full, prefix, token) => {
     if (token.includes("REDACTED_")) {

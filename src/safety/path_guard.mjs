@@ -235,3 +235,118 @@ export function validateLocalFilePath(targetPath, options = {}) {
     mimeType,
   };
 }
+
+export const MAX_OFFLOAD_FILES = 32;
+export const MAX_SINGLE_FILE_BYTES = 512 * 1024;
+export const MAX_TOTAL_FILES_BYTES = 2 * 1024 * 1024;
+
+function isProbablyBinaryBuffer(buf) {
+  const sampleLen = Math.min(buf.length, 8192);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (buf[i] === 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validates, deduplicates, size-caps, and reads local text files for fusion_delegate / fusion_critique.
+ * Rejects traversal, sensitive files, binary/image files, and oversized payloads.
+ *
+ * @param {string[]} filePaths
+ * @param {{ allowedRoots?: string[], baseDir?: string, maxFiles?: number, maxFileBytes?: number, maxTotalBytes?: number, fs?: typeof fs }} options
+ * @returns {{ loadedFiles: Array<{ requestedPath: string, resolvedPath: string, displayPath: string, bytes: number, text: string }>, mergedText: string, totalBytes: number }}
+ */
+export function loadGuardedFilePaths(filePaths = [], options = {}) {
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return { loadedFiles: [], mergedText: "", totalBytes: 0 };
+  }
+
+  const maxFiles = options.maxFiles ?? MAX_OFFLOAD_FILES;
+  const maxFileBytes = options.maxFileBytes ?? MAX_SINGLE_FILE_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_FILES_BYTES;
+  const fsImpl = options.fs || fs;
+  const baseDir =
+    typeof options.baseDir === "string" && options.baseDir.trim().length > 0
+      ? path.resolve(options.baseDir.trim())
+      : process.cwd();
+  const allowedRoots =
+    options.allowedRoots !== undefined ? options.allowedRoots : [baseDir];
+
+  if (filePaths.length > maxFiles) {
+    const err = new Error(`file_paths exceeds maximum count of ${maxFiles} file(s).`);
+    err.code = "FILE_OFFLOAD_LIMIT_EXCEEDED";
+    throw err;
+  }
+
+  const seenResolved = new Set();
+  const loadedFiles = [];
+  let totalBytes = 0;
+
+  for (let i = 0; i < filePaths.length; i += 1) {
+    const rawPath = filePaths[i];
+    const check = validateLocalFilePath(rawPath, {
+      allowedRoots,
+      baseDir,
+      allowImagesOnly: false,
+      mustExist: true,
+    });
+    if (!check.ok || !check.resolvedPath) {
+      const err = new Error(`file_paths[${i}] rejected: ${check.reason || "invalid path"}`);
+      err.code = "PATH_GUARD_BLOCKED";
+      throw err;
+    }
+
+    const ext = path.extname(check.resolvedPath).toLowerCase();
+    if (IMAGE_MIME_BY_EXT[ext] || ext === ".pdf" || ext === ".zip" || ext === ".gz" || ext === ".exe" || ext === ".dll" || ext === ".bin") {
+      const err = new Error(`file_paths[${i}] rejected: binary/non-text extension "${ext}" is not supported for text offload.`);
+      err.code = "BINARY_FILE_REJECTED";
+      throw err;
+    }
+
+    const dedupeKey = process.platform === "win32" ? check.resolvedPath.toLowerCase() : check.resolvedPath;
+    if (seenResolved.has(dedupeKey)) {
+      continue;
+    }
+    seenResolved.add(dedupeKey);
+
+    const stat = fsImpl.statSync(check.resolvedPath);
+    if (stat.size > maxFileBytes) {
+      const err = new Error(`file_paths[${i}] ("${rawPath}") exceeds max single-file size of ${maxFileBytes} bytes.`);
+      err.code = "FILE_OFFLOAD_LIMIT_EXCEEDED";
+      throw err;
+    }
+    if (totalBytes + stat.size > maxTotalBytes) {
+      const err = new Error(`Aggregate file_paths size exceeds maximum of ${maxTotalBytes} bytes.`);
+      err.code = "FILE_OFFLOAD_LIMIT_EXCEEDED";
+      throw err;
+    }
+
+    const rawBuf = fsImpl.readFileSync(check.resolvedPath);
+    if (isProbablyBinaryBuffer(rawBuf)) {
+      const err = new Error(`file_paths[${i}] ("${rawPath}") appears to be binary (contains null bytes).`);
+      err.code = "BINARY_FILE_REJECTED";
+      throw err;
+    }
+
+    totalBytes += rawBuf.length;
+    const rel = path.relative(baseDir, check.resolvedPath).replace(/\\/g, "/");
+    const displayPath = rel && !rel.startsWith("..") ? rel : String(rawPath).replace(/\\/g, "/").trim();
+    const text = rawBuf.toString("utf8");
+
+    loadedFiles.push({
+      requestedPath: rawPath,
+      resolvedPath: check.resolvedPath,
+      displayPath,
+      bytes: rawBuf.length,
+      text,
+    });
+  }
+
+  const mergedText = loadedFiles
+    .map((f) => `=== File: ${f.displayPath} ===\n${f.text}`)
+    .join("\n\n");
+
+  return { loadedFiles, mergedText, totalBytes };
+}

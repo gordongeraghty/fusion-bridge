@@ -4,13 +4,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor } from "../src/cli/doctor.mjs";
 import { runInit } from "../src/cli/init.mjs";
+import { runStats } from "../src/cli/stats.mjs";
 import { loadConfig } from "../src/contracts/config_schema.mjs";
 import { getRegisteredTools } from "../src/contracts/tool_schemas.mjs";
 import { startMcpServer } from "../src/mcp/server.mjs";
 import { checkForUpdates } from "../src/observability/update_check.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
-const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status"]);
+const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status", "stats"]);
 
 function readPackageVersion() {
   try {
@@ -39,6 +40,7 @@ export function formatHelpText() {
     "  init             Run optional interactive machine scan and config setup",
     "  doctor           Run Layer-1 safety, schema, parser, and reachability self-tests",
     "  status           Print active preset, policy state, hardware, tools, and update notice",
+    "  stats            Show cost savings, context avoided, and per-model usage from ledger",
     "",
     "Options:",
     "  --config <path>      Override path to config.json",
@@ -47,7 +49,10 @@ export function formatHelpText() {
     "  --overwrite          Allow init to overwrite existing custom config fields",
     "  --offline            Skip network/endpoint/update probes during doctor/status/init",
     "  --refresh            Force live endpoint/adapter probe during status",
-    "  --json               Emit machine-readable JSON output for status/doctor/init",
+    "  --session            Filter stats to the most recent MCP session",
+    "  --all                Show all-time stats across all recorded sessions",
+    "  --days <n>           Filter stats to the last <n> day(s)",
+    "  --json               Emit machine-readable JSON output for status/doctor/init/stats",
     "  -v, --version        Print fusion-bridge version and exit",
     "  -h, --help           Show this help message and exit",
     "",
@@ -67,6 +72,9 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     nonInteractive: false,
     overwrite: false,
     refresh: false,
+    session: false,
+    all: false,
+    days: null,
     preset: null,
     configPath: null,
   };
@@ -90,6 +98,25 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       flags.overwrite = true;
     } else if (arg === "--refresh") {
       flags.refresh = true;
+    } else if (arg === "--session") {
+      flags.session = true;
+    } else if (arg === "--all") {
+      flags.all = true;
+    } else if (arg === "--days") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        missingValueFlags.push("--days");
+      } else {
+        flags.days = Number(next);
+        i += 1;
+      }
+    } else if (arg.startsWith("--days=")) {
+      const val = arg.slice("--days=".length);
+      if (!val) {
+        missingValueFlags.push("--days");
+      } else {
+        flags.days = Number(val);
+      }
     } else if (arg === "--preset") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
@@ -236,6 +263,24 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       deps,
     });
     return result.exitCode;
+  }
+
+  if (command === "stats") {
+    if (flags.days !== null && (!Number.isInteger(flags.days) || flags.days <= 0)) {
+      stderr.write('Invalid value for "--days": expected a positive integer.\n');
+      return 1;
+    }
+    await runStats({
+      session: flags.session,
+      all: flags.all,
+      days: flags.days,
+      json: flags.json,
+      configPath,
+      env,
+      stdout,
+      ...(deps.ledger ? { ledger: deps.ledger } : {}),
+    });
+    return 0;
   }
 
   if (command === "status") {

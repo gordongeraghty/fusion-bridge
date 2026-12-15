@@ -574,3 +574,67 @@ test("Plane-1 150 KB lockfile-first diff packing drops package-lock.json and pre
   assert.ok(reqPacked.content.includes(authSentinel));
   assert.equal(reqPacked.content.includes("node_modules/example-pkg-0000"), false);
 });
+
+test("Plane-1 rejects spoofed base64 image magic bytes and falls back to local vision when cloud image egress is blocked", async () => {
+  assert.throws(
+    () =>
+      normalizeImageAttachments([
+        { data: Buffer.from("NOT_A_PNG").toString("base64"), mime_type: "image/png" },
+      ]),
+    /magic bytes/i
+  );
+  assert.throws(
+    () =>
+      normalizeImageAttachments([
+        { data: "!!!not-base64!!!", mime_type: "image/png" },
+      ]),
+    /invalid base64/i
+  );
+
+  const hybridConfig = makeHybridCloudConfig();
+  const validPngB64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64");
+  const calledBackends = [];
+  const res = await routeAndExecute(
+    {
+      task: "Describe screenshot",
+      images: [{ data: validPngB64, mime_type: "image/png" }],
+      confidentiality: "internal",
+      tier: "fast",
+    },
+    {
+      config: hybridConfig,
+      candidates: [
+        makeCloudCandidate(),
+        {
+          candidate_id: "local:fast",
+          backend_id: "llama-server",
+          provider: "llama-server",
+          base_url: "http://127.0.0.1:8080/v1",
+          model: "gemma4-26b",
+          modalities: ["text", "image"],
+          locality: "local",
+          cost_tier: "free",
+          tier: "fast",
+          context_window: 32768,
+          reachable: true,
+        },
+      ],
+      hardware: { accelerator: "cpu-only", free_ram_mib: 8192, total_ram_mib: 16384 },
+      deps: {
+        callLlm: async (req) => {
+          calledBackends.push(req.provider);
+          return {
+            ok: true,
+            model: req.model,
+            text: "Local vision handled it",
+            usage: { promptTokens: 100, completionTokens: 10 },
+            estimatedCostUsd: 0,
+            latencyMs: 5,
+          };
+        },
+      },
+    }
+  );
+  assert.equal(res.text, "Local vision handled it");
+  assert.deepEqual(calledBackends, ["llama-server"]);
+});

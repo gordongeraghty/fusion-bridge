@@ -285,6 +285,15 @@ function extractOpenAiModelDescriptor(rawModel, fallbackCtx) {
       ? Math.round(candidateCtx)
       : fallbackCtx;
 
+  const sizeBytes = Number(rawModel?.size ?? rawModel?.meta?.size ?? 0);
+  const vramMib =
+    typeof rawModel?.vram_mib === "number" && Number.isFinite(rawModel.vram_mib) && rawModel.vram_mib > 0
+      ? Math.round(rawModel.vram_mib)
+      : Number.isFinite(sizeBytes) && sizeBytes > 0
+        ? Math.ceil(sizeBytes / (1024 * 1024))
+        : undefined;
+  const residentInVram = rawModel?.status?.value === "loaded" || Boolean(rawModel?.resident_in_vram);
+
   return {
     id,
     name: id,
@@ -295,6 +304,8 @@ function extractOpenAiModelDescriptor(rawModel, fallbackCtx) {
     supports_tools: hasTools,
     context_window: contextWindow,
     num_ctx: contextWindow,
+    ...(vramMib !== undefined ? { vram_mib: vramMib } : {}),
+    resident_in_vram: residentInVram,
     locality: "local",
     cost_tier: "free",
   };
@@ -456,9 +467,41 @@ async function probeSingleLocalTarget(target, options) {
       const candidateNames = rawList
         .map((m) => String(m?.name ?? m?.model ?? m?.id ?? "").trim())
         .filter((id) => id.length > 0 && !EXCLUDED_LOCAL_MODEL_RE.test(id));
+      const tagSizeByName = new Map();
+      for (const m of rawList) {
+        const mName = String(m?.name ?? m?.model ?? m?.id ?? "").trim();
+        if (mName && typeof m?.size === "number" && m.size > 0) {
+          tagSizeByName.set(mName, Math.ceil(m.size / (1024 * 1024)));
+        }
+      }
+
+      const residentVramByName = new Map();
+      try {
+        const psRes = await fetchJsonWithAbort(`${rootUrl}/api/ps`, {
+          signal: controller.signal,
+          fetchImpl,
+        });
+        if (psRes?.ok) {
+          const psJson = await psRes.json();
+          const running = Array.isArray(psJson?.models) ? psJson.models : [];
+          for (const rm of running) {
+            const rName = String(rm?.name ?? rm?.model ?? "").trim();
+            if (rName) {
+              const vramBytes = Number(rm?.size_vram ?? rm?.size ?? 0);
+              residentVramByName.set(
+                rName,
+                Number.isFinite(vramBytes) && vramBytes > 0 ? Math.ceil(vramBytes / (1024 * 1024)) : 0
+              );
+            }
+          }
+        }
+      } catch {
+        // /api/ps is optional; degrade gracefully
+      }
 
       const models = await Promise.all(
         candidateNames.map(async (modelId) => {
+          let cap;
           try {
             const showRes = await fetchJsonWithAbort(`${rootUrl}/api/show`, {
               method: "POST",
@@ -468,12 +511,22 @@ async function probeSingleLocalTarget(target, options) {
             });
             if (showRes.ok) {
               const showJson = await showRes.json();
-              return extractOllamaShowCapabilities(modelId, showJson, target.num_ctx);
+              cap = extractOllamaShowCapabilities(modelId, showJson, target.num_ctx);
             }
           } catch {
             // Degrade gracefully when /api/show is unavailable for a model
           }
-          return extractOllamaShowCapabilities(modelId, null, target.num_ctx);
+          if (!cap) {
+            cap = extractOllamaShowCapabilities(modelId, null, target.num_ctx);
+          }
+          const residentVram = residentVramByName.get(modelId);
+          const tagVram = tagSizeByName.get(modelId);
+          const resolvedVram = residentVram && residentVram > 0 ? residentVram : tagVram;
+          return {
+            ...cap,
+            ...(resolvedVram !== undefined ? { vram_mib: resolvedVram } : {}),
+            resident_in_vram: residentVramByName.has(modelId),
+          };
         })
       );
 

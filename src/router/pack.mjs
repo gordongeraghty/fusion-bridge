@@ -215,12 +215,78 @@ export function packContent(content, { maxChars = 48000, preserveOrder = true } 
 }
 
 /**
+ * Deterministically deduplicates identical `diff --git` hunks and `=== File: <path> ===` blocks
+ * across content/context before budget checks. Never drops a diff hunk against a raw file block.
+ */
+export function deduplicateDiffAndFileBlocks({ content = "", context = "" } = {}) {
+  const seenDiffPaths = new Set();
+  const seenFileBlocks = new Set();
+  let deduplicatedCount = 0;
+
+  const dedupeText = (rawText) => {
+    const str = String(rawText ?? "");
+    if (!str) return "";
+
+    let out = str;
+    if (out.includes("diff --git ")) {
+      // Split at diff --git OR === File: boundaries so a trailing file block is never swallowed by a dropped diff hunk
+      const parts = out.split(/(?=^(?:diff --git\s+|=== File: .+ ===$))/m);
+      out = parts
+        .filter((part) => {
+          const firstNl = part.indexOf("\n");
+          const header = (firstNl === -1 ? part : part.slice(0, firstNl)).trim();
+          const m = header.match(DIFF_HEADER_RE);
+          if (!m) return true;
+          const key = `${m[1]}->${m[2]}`;
+          if (seenDiffPaths.has(key)) {
+            deduplicatedCount += 1;
+            return false;
+          }
+          seenDiffPaths.add(key);
+          return true;
+        })
+        .join("");
+    }
+
+    if (out.includes("=== File: ")) {
+      const fileParts = out.split(/(?=^(?:diff --git\s+|=== File: .+ ===$))/m);
+      out = fileParts
+        .filter((part) => {
+          const firstNl = part.indexOf("\n");
+          const header = (firstNl === -1 ? part : part.slice(0, firstNl)).trim();
+          const fm = header.match(/^=== File: (.+?) ===$/);
+          if (!fm) return true;
+          const fileKey = fm[1].trim();
+          if (seenFileBlocks.has(fileKey)) {
+            deduplicatedCount += 1;
+            return false;
+          }
+          seenFileBlocks.add(fileKey);
+          return true;
+        })
+        .join("")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+
+    return out;
+  };
+
+  return {
+    content: dedupeText(content),
+    context: dedupeText(context),
+    deduplicatedCount,
+  };
+}
+
+/**
  * Packs content and context together to fit within a combined character budget while keeping task intact.
  */
 export function packRequestContext({ task = "", content = "", context = "", maxChars = 48000 } = {}) {
   const taskStr = String(task ?? "");
-  const contentStr = String(content ?? "");
-  const contextStr = String(context ?? "");
+  const deduped = deduplicateDiffAndFileBlocks({ content, context });
+  const contentStr = deduped.content;
+  const contextStr = deduped.context;
   const totalLen = taskStr.length + contentStr.length + contextStr.length;
 
   if (totalLen <= maxChars) {

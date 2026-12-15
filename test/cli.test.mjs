@@ -780,3 +780,80 @@ test("GitHub Actions CI and release workflows enforce cross-OS matrix, offline d
   assert.match(releaseYml, /node bin\/fusion-bridge\.mjs doctor --offline/);
   assert.match(releaseYml, /npm publish --provenance --access public/);
 });
+
+test("fusion-bridge stats CLI reports --session, --days, and --json savings and model usage", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-cli-stats-"));
+  try {
+    const env = {
+      ...process.env,
+      FUSION_CONFIG_DIR: tmpDir,
+      FUSION_LEGACY_ENV_PATH: path.join(tmpDir, "missing.env"),
+    };
+    const ledgerPath = path.join(tmpDir, "ledger.jsonl");
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 20 * 86_400_000).toISOString();
+    fs.writeFileSync(
+      ledgerPath,
+      [
+        JSON.stringify({
+          ts: oldIso,
+          session_id: "sess_old",
+          tool: "fusion_delegate",
+          backend_id: "ollama",
+          model: "qwen2.5-coder:14b",
+          locality: "local",
+          tier: "fast",
+          ok: true,
+          prompt_tokens: 10_000,
+          completion_tokens: 1_000,
+          estimated_cost_usd: 0,
+          estimated_savings_usd: 0.045,
+        }),
+        JSON.stringify({
+          ts: nowIso,
+          session_id: "sess_latest",
+          tool: "fusion_critique",
+          backend_id: "llama-server",
+          model: "qwen3.8-27b",
+          locality: "local",
+          tier: "deep",
+          ok: true,
+          prompt_tokens: 100_000,
+          completion_tokens: 10_000,
+          offloaded_file_bytes: 40_000,
+          estimated_cost_usd: 0,
+          estimated_savings_usd: 0.45,
+        }),
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const helpRes = spawnSync(process.execPath, [CLI_BIN, "--help"], { encoding: "utf8", env });
+    assert.equal(helpRes.status, 0);
+    assert.match(helpRes.stdout, /\bstats\b/);
+
+    const sessJson = spawnSync(
+      process.execPath,
+      [CLI_BIN, "stats", "--session", "--json"],
+      { encoding: "utf8", env }
+    );
+    assert.equal(sessJson.status, 0, sessJson.stderr);
+    const parsedSess = JSON.parse(sessJson.stdout);
+    assert.equal(parsedSess.scope, "session");
+    assert.equal(parsedSess.total_calls, 1);
+    assert.equal(parsedSess.total_estimated_savings_usd, 0.45);
+    assert.equal(parsedSess.by_model[0].model, "qwen3.8-27b");
+
+    const daysText = spawnSync(
+      process.execPath,
+      [CLI_BIN, "stats", "--days", "7"],
+      { encoding: "utf8", env }
+    );
+    assert.equal(daysText.status, 0, daysText.stderr);
+    assert.match(daysText.stdout, /Estimated Saved:\s+\$0\.45/);
+    assert.match(daysText.stdout, /qwen3\.8-27b/);
+    assert.equal(daysText.stdout.includes("qwen2.5-coder"), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

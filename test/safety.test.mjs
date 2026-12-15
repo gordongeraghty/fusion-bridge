@@ -11,7 +11,7 @@ import {
   sanitizeModelOutput,
   wrapUntrustedContent,
 } from "../src/safety/fence.mjs";
-import { validateLocalFilePath } from "../src/safety/path_guard.mjs";
+import { loadGuardedFilePaths, validateLocalFilePath } from "../src/safety/path_guard.mjs";
 import {
   isSensitiveFilePath,
   redactSensitiveContent,
@@ -515,4 +515,125 @@ test("path_guard.mjs: blocks path traversal, sibling prefix bypasses, non-images
   } catch {
     // Unprivileged symlink creation unavailable
   }
+});
+
+test("Phase 1: redact.mjs strips nvapi- and gsk_ keys, and airlock enforces public_only, free-cloud, and image egress", () => {
+  const nvToken = tok("nvapi-", "SyntheticNvidiaNimKey0123456789abcd");
+  const gskToken = tok("gsk_", "SyntheticGroqApiKey0123456789abcd");
+  const redacted = redactSensitiveContent(`NV=${nvToken}\nGROQ=${gskToken}`);
+  assert.equal(redacted.secretDetected, true);
+  assert.equal(redacted.text.includes(nvToken), false);
+  assert.equal(redacted.text.includes(gskToken), false);
+  assert.ok(redacted.redactionTypes.includes("nvidia_key"));
+  assert.ok(redacted.redactionTypes.includes("groq_key"));
+
+  const freeHybridCfg = {
+    ...DEFAULT_CONFIG,
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: false,
+    max_cost_usd: 0,
+    block_cloud_on_secret: true,
+    allow_cloud_images: false,
+  };
+
+  // Free public_only cloud endpoint blocks "internal" even without paid spend
+  const blockInternal = evaluateAirlock({
+    targetUrl: "https://openrouter.ai/api/v1",
+    locality: "cloud",
+    costTier: "free",
+    estimatedCostUsd: 0,
+    confidentialityTier: "internal",
+    publicOnly: true,
+    config: freeHybridCfg,
+  });
+  assert.equal(blockInternal.allowed, false);
+  assert.equal(blockInternal.code, "PRIVACY_AIRLOCK_BLOCKED");
+
+  // Free public_only cloud endpoint allows "public" without cloud_spend_opt_in
+  const allowPublic = evaluateAirlock({
+    targetUrl: "https://openrouter.ai/api/v1",
+    locality: "cloud",
+    costTier: "free",
+    estimatedCostUsd: 0,
+    confidentialityTier: "public",
+    publicOnly: true,
+    config: freeHybridCfg,
+  });
+  assert.deepEqual(allowPublic, { allowed: true, reason: null, code: null });
+
+  // Uninspected cloud image egress blocked when confidentiality !== "public" unless allow_cloud_images=true
+  const paidHybridCfg = {
+    ...DEFAULT_CONFIG,
+    ...STARTER_PRESETS["budget-hybrid"],
+    block_cloud_on_secret: true,
+    allow_cloud_images: false,
+  };
+  const imgBlocked = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.01,
+    confidentialityTier: "internal",
+    hasImages: true,
+    config: paidHybridCfg,
+  });
+  assert.equal(imgBlocked.allowed, false);
+  assert.equal(imgBlocked.code, "IMAGE_EGRESS_BLOCKED");
+
+  const imgAllowedPublic = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.01,
+    confidentialityTier: "public",
+    hasImages: true,
+    config: paidHybridCfg,
+  });
+  assert.equal(imgAllowedPublic.allowed, true);
+});
+
+test("Phase 3: loadGuardedFilePaths enforces path_guard, binary/size limits, and exact-path dedup", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-offload-paths-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const okFile = path.join(dir, "app.mjs");
+  const envFile = path.join(dir, ".env");
+  const binFile = path.join(dir, "blob.dat");
+  const bigFile = path.join(dir, "huge.txt");
+
+  fs.writeFileSync(okFile, "export const val = 42;\n", "utf8");
+  fs.writeFileSync(envFile, "SECRET=123\n", "utf8");
+  fs.writeFileSync(binFile, Buffer.from([0x41, 0x00, 0x42]));
+  fs.writeFileSync(bigFile, "x".repeat(2048), "utf8");
+
+  // Deduplicates exact duplicate resolved paths
+  const loaded = loadGuardedFilePaths([okFile, "./app.mjs"], {
+    allowedRoots: [dir],
+    baseDir: dir,
+  });
+  assert.equal(loaded.loadedFiles.length, 1);
+  assert.ok(loaded.mergedText.includes("=== File: app.mjs ==="));
+
+  // Rejects .env
+  assert.throws(
+    () => loadGuardedFilePaths([envFile], { allowedRoots: [dir], baseDir: dir }),
+    /PATH_GUARD_BLOCKED|sensitive file/i
+  );
+
+  // Rejects binary null-byte files
+  assert.throws(
+    () => loadGuardedFilePaths([binFile], { allowedRoots: [dir], baseDir: dir }),
+    /binary|null bytes/i
+  );
+
+  // Rejects oversized files
+  assert.throws(
+    () =>
+      loadGuardedFilePaths([bigFile], {
+        allowedRoots: [dir],
+        baseDir: dir,
+        maxFileBytes: 1024,
+      }),
+    /exceeds max single-file size/i
+  );
 });

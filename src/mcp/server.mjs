@@ -1,12 +1,18 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
 import readline from "node:readline";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "../contracts/config_schema.mjs";
 import {
   buildProvenanceEnvelope,
+  DASHBOARD_RESOURCE_URI,
   getRegisteredTools,
+  MCP_APP_MIME_TYPE,
   validateToolArguments,
 } from "../contracts/tool_schemas.mjs";
 import { createLedger } from "../observability/ledger.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
+import { createContinuationStore } from "../router/continuation.mjs";
 import { createRequestQueue } from "../router/queue.mjs";
 import { runCritiqueTool } from "../tools/critique.mjs";
 import { runDelegateTool } from "../tools/delegate.mjs";
@@ -35,6 +41,8 @@ export function createMcpServer(options = {}) {
 
   const ledger = options.ledger || createLedger({ env, configDir: options.configDir });
   const localManager = options.localManager || defaultLocalManager;
+  const continuationStore = options.continuationStore || createContinuationStore();
+  const sessionId = options.sessionId || `sess_${crypto.randomBytes(6).toString("hex")}`;
   const deps = options.deps || {};
   const candidates = options.candidates || null;
   const hardware = options.hardware || null;
@@ -87,6 +95,8 @@ export function createMcpServer(options = {}) {
       config,
       ledger,
       localManager,
+      continuationStore,
+      sessionId,
       env,
       signal,
       onProgress,
@@ -177,7 +187,7 @@ export function createMcpServer(options = {}) {
           id: req.id,
           result: {
             protocolVersion: MCP_PROTOCOL_VERSION,
-            capabilities: { tools: {} },
+            capabilities: { tools: {}, resources: {} },
             serverInfo: MCP_SERVER_INFO,
           },
         });
@@ -185,6 +195,67 @@ export function createMcpServer(options = {}) {
 
       if (req.method === "ping") {
         return reply({ jsonrpc: "2.0", id: req.id, result: {} });
+      }
+
+      if (req.method === "resources/list") {
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            resources: [
+              {
+                uri: DASHBOARD_RESOURCE_URI,
+                name: "Fusion Bridge Telemetry Dashboard",
+                description:
+                  "Interactive session & all-time cost savings, context avoidance, model attribution, and hardware guard.",
+                mimeType: MCP_APP_MIME_TYPE,
+                _meta: {
+                  ui: {
+                    prefersBorder: false,
+                  },
+                },
+              },
+            ],
+          },
+        });
+      }
+
+      if (req.method === "resources/read") {
+        const uri = req.params?.uri;
+        if (uri !== DASHBOARD_RESOURCE_URI) {
+          return reply({
+            jsonrpc: "2.0",
+            id: req.id,
+            error: {
+              code: -32602,
+              message: `Unknown resource URI "${String(uri)}".`,
+            },
+          });
+        }
+        const overridePath = env?.FUSION_DASHBOARD_HTML;
+        const htmlPath =
+          typeof overridePath === "string" && overridePath.trim() && fs.existsSync(overridePath.trim())
+            ? overridePath.trim()
+            : fileURLToPath(new URL("../../assets/dashboard.html", import.meta.url));
+        const html = fs.readFileSync(htmlPath, "utf8");
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            contents: [
+              {
+                uri: DASHBOARD_RESOURCE_URI,
+                mimeType: MCP_APP_MIME_TYPE,
+                text: html,
+                _meta: {
+                  ui: {
+                    prefersBorder: false,
+                  },
+                },
+              },
+            ],
+          },
+        });
       }
 
       if (req.method === "tools/list") {
@@ -322,6 +393,7 @@ export function createMcpServer(options = {}) {
     getTools,
     shutdown,
     context: {
+      sessionId,
       ledger,
       localManager,
       requestQueue,

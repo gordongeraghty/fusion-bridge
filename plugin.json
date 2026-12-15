@@ -9,6 +9,7 @@
     "Check fusion_status to inspect discovered local models, hardware headroom, and active preset",
     "Run /cross-critique on my current changes using fusion_critique with structured arbitration",
     "Use /fusion-offload to delegate bounded subtasks with fusion_delegate or fusion_fanout",
+    "Run /fusion-stats to inspect session cost savings, context avoided, and model attribution",
     "Delegate to @repo-scout to trace callers and return a compact cited brief"
   ]
 }

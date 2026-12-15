@@ -6,6 +6,8 @@ import { validateAdapterDefinition } from "./adapter_contract.mjs";
 export const CONFIG_SCHEMA_VERSION = 1;
 
 export const PRIVACY_MODES = Object.freeze(["local-only", "hybrid", "cloud"]);
+export const COST_TIERS = Object.freeze(["free", "low", "frontier"]);
+export const ON_BATTERY_POLICIES = Object.freeze(["allow", "fast_only", "prefer_cloud", "block_local"]);
 
 function deepFreeze(obj) {
   if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
@@ -88,6 +90,11 @@ export const DEFAULT_CONFIG = deepFreeze({
   max_cost_usd: 0.0,
   block_cloud_on_secret: true,
   redact_always: false,
+  allow_cloud_images: false,
+  on_battery_policy: "allow",
+  max_gpu_temp_c: 85,
+  battery_idle_stop_ms: 120000,
+  min_free_ram_mib: 2048,
   min_free_vram_mib: 4096,
   max_gpu_util_pct: 85,
   timeout_ms: 150000,
@@ -305,6 +312,16 @@ function validateLocalBackends(rawBackends, errors) {
       entry.llama_models_max = modelsMax;
     }
 
+    for (const vramField of ["vram_mib", "fast_vram_mib", "deep_vram_mib"]) {
+      if (item[vramField] !== undefined) {
+        if (typeof item[vramField] !== "number" || !Number.isFinite(item[vramField]) || item[vramField] < 0) {
+          errors.push(`${label}.${vramField} must be a finite non-negative number.`);
+        } else {
+          entry[vramField] = item[vramField];
+        }
+      }
+    }
+
     normalized.push(entry);
   }
 
@@ -353,6 +370,11 @@ function validateCloudProviders(rawProviders, errors) {
       model: rawEntry.model ?? base.model,
       frontier_model: rawEntry.frontier_model ?? base.frontier_model,
       api_key_env: rawEntry.api_key_env ?? base.api_key_env,
+      cost_tier: rawEntry.cost_tier ?? base.cost_tier ?? "low",
+      frontier_cost_tier: rawEntry.frontier_cost_tier ?? base.frontier_cost_tier,
+      public_only: rawEntry.public_only,
+      context_window: rawEntry.context_window ?? base.context_window,
+      frontier_context_window: rawEntry.frontier_context_window ?? base.frontier_context_window,
     };
 
     if (typeof merged.enabled !== "boolean") {
@@ -376,6 +398,54 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
+    const normalizedCostTier =
+      typeof merged.cost_tier === "string" ? merged.cost_tier.trim().toLowerCase() : merged.cost_tier;
+    if (typeof normalizedCostTier !== "string" || !COST_TIERS.includes(normalizedCostTier)) {
+      errors.push(`cloud_providers.${name}.cost_tier must be one of: ${COST_TIERS.join(", ")}.`);
+    }
+
+    const effectiveFrontierCostTier =
+      merged.frontier_cost_tier !== undefined
+        ? typeof merged.frontier_cost_tier === "string"
+          ? merged.frontier_cost_tier.trim().toLowerCase()
+          : merged.frontier_cost_tier
+        : normalizedCostTier === "free"
+          ? "free"
+          : "frontier";
+    if (
+      typeof effectiveFrontierCostTier !== "string" ||
+      !COST_TIERS.includes(effectiveFrontierCostTier)
+    ) {
+      errors.push(
+        `cloud_providers.${name}.frontier_cost_tier must be one of: ${COST_TIERS.join(", ")}.`
+      );
+    }
+
+    const effectivePublicOnly =
+      merged.public_only !== undefined
+        ? merged.public_only
+        : normalizedCostTier === "free";
+    if (typeof effectivePublicOnly !== "boolean") {
+      errors.push(`cloud_providers.${name}.public_only must be a boolean.`);
+    }
+
+    if (
+      merged.context_window !== undefined &&
+      (typeof merged.context_window !== "number" ||
+        !Number.isInteger(merged.context_window) ||
+        merged.context_window <= 0)
+    ) {
+      errors.push(`cloud_providers.${name}.context_window must be a positive integer.`);
+    }
+    if (
+      merged.frontier_context_window !== undefined &&
+      (typeof merged.frontier_context_window !== "number" ||
+        !Number.isInteger(merged.frontier_context_window) ||
+        merged.frontier_context_window <= 0)
+    ) {
+      errors.push(`cloud_providers.${name}.frontier_context_window must be a positive integer.`);
+    }
+
     normalized[name] = {
       enabled: merged.enabled,
       base_url: typeof merged.base_url === "string" ? merged.base_url.trim() : "",
@@ -383,6 +453,19 @@ function validateCloudProviders(rawProviders, errors) {
       frontier_model:
         typeof merged.frontier_model === "string" ? merged.frontier_model.trim() : "",
       api_key_env: typeof merged.api_key_env === "string" ? merged.api_key_env : "",
+      ...(rawEntry.cost_tier !== undefined || normalizedCostTier !== "low"
+        ? { cost_tier: normalizedCostTier }
+        : {}),
+      ...(rawEntry.frontier_cost_tier !== undefined || normalizedCostTier === "free"
+        ? { frontier_cost_tier: effectiveFrontierCostTier }
+        : {}),
+      ...(rawEntry.public_only !== undefined || normalizedCostTier === "free"
+        ? { public_only: effectivePublicOnly }
+        : {}),
+      ...(merged.context_window !== undefined ? { context_window: merged.context_window } : {}),
+      ...(merged.frontier_context_window !== undefined
+        ? { frontier_context_window: merged.frontier_context_window }
+        : {}),
     };
   }
 
@@ -463,6 +546,11 @@ export function validateConfig(raw = {}) {
   const escalationEnabled = raw.escalation_enabled ?? presetBase.escalation_enabled;
   const blockCloudOnSecret = raw.block_cloud_on_secret ?? DEFAULT_CONFIG.block_cloud_on_secret;
   const redactAlways = raw.redact_always ?? DEFAULT_CONFIG.redact_always;
+  const allowCloudImages = raw.allow_cloud_images ?? DEFAULT_CONFIG.allow_cloud_images;
+  const onBatteryPolicy = raw.on_battery_policy ?? DEFAULT_CONFIG.on_battery_policy;
+  const maxGpuTempC = raw.max_gpu_temp_c ?? DEFAULT_CONFIG.max_gpu_temp_c;
+  const batteryIdleStopMs = raw.battery_idle_stop_ms ?? DEFAULT_CONFIG.battery_idle_stop_ms;
+  const minFreeRamMib = raw.min_free_ram_mib ?? DEFAULT_CONFIG.min_free_ram_mib;
   const minFreeVramMib = raw.min_free_vram_mib ?? DEFAULT_CONFIG.min_free_vram_mib;
   const maxGpuUtilPct = raw.max_gpu_util_pct ?? DEFAULT_CONFIG.max_gpu_util_pct;
   const timeoutMs = raw.timeout_ms ?? DEFAULT_CONFIG.timeout_ms;
@@ -488,6 +576,34 @@ export function validateConfig(raw = {}) {
   }
   if (typeof redactAlways !== "boolean") {
     errors.push('"redact_always" must be a boolean.');
+  }
+  if (typeof allowCloudImages !== "boolean") {
+    errors.push('"allow_cloud_images" must be a boolean.');
+  }
+  if (typeof onBatteryPolicy !== "string" || !ON_BATTERY_POLICIES.includes(onBatteryPolicy)) {
+    errors.push(`"on_battery_policy" must be one of: ${ON_BATTERY_POLICIES.join(", ")}.`);
+  }
+  if (
+    typeof maxGpuTempC !== "number" ||
+    !Number.isFinite(maxGpuTempC) ||
+    maxGpuTempC < 0 ||
+    maxGpuTempC > 120
+  ) {
+    errors.push('"max_gpu_temp_c" must be a finite number between 0 and 120.');
+  }
+  if (
+    typeof batteryIdleStopMs !== "number" ||
+    !Number.isFinite(batteryIdleStopMs) ||
+    batteryIdleStopMs < 0
+  ) {
+    errors.push('"battery_idle_stop_ms" must be a finite non-negative number.');
+  }
+  if (
+    typeof minFreeRamMib !== "number" ||
+    !Number.isFinite(minFreeRamMib) ||
+    minFreeRamMib < 0
+  ) {
+    errors.push('"min_free_ram_mib" must be a finite non-negative number.');
   }
   if (
     typeof minFreeVramMib !== "number" ||
@@ -552,6 +668,11 @@ export function validateConfig(raw = {}) {
     escalation_enabled: escalationEnabled,
     block_cloud_on_secret: blockCloudOnSecret,
     redact_always: redactAlways,
+    allow_cloud_images: allowCloudImages,
+    on_battery_policy: onBatteryPolicy,
+    max_gpu_temp_c: maxGpuTempC,
+    battery_idle_stop_ms: batteryIdleStopMs,
+    min_free_ram_mib: minFreeRamMib,
     min_free_vram_mib: minFreeVramMib,
     max_gpu_util_pct: maxGpuUtilPct,
     timeout_ms: timeoutMs,
@@ -653,12 +774,18 @@ function mapFusionEnvToPartialConfig(envMap) {
     partial.privacy_mode = privacyMode;
   }
 
+  const onBatteryPolicy = getNonEmpty("FUSION_ON_BATTERY_POLICY");
+  if (onBatteryPolicy !== undefined) {
+    partial.on_battery_policy = onBatteryPolicy;
+  }
+
   const boolMappings = [
     ["FUSION_CLOUD_SPEND_OPT_IN", "cloud_spend_opt_in"],
     ["FUSION_ALLOW_ADAPTERS", "allow_adapters"],
     ["FUSION_ESCALATION_ENABLED", "escalation_enabled"],
     ["FUSION_BLOCK_CLOUD_ON_SECRET", "block_cloud_on_secret"],
     ["FUSION_REDACT_ALWAYS", "redact_always"],
+    ["FUSION_ALLOW_CLOUD_IMAGES", "allow_cloud_images"],
   ];
   for (const [envKey, propKey] of boolMappings) {
     const raw = getNonEmpty(envKey);
@@ -670,7 +797,10 @@ function mapFusionEnvToPartialConfig(envMap) {
   const numMappings = [
     ["FUSION_MAX_COST_USD", "max_cost_usd", false],
     ["FUSION_MIN_FREE_VRAM_MIB", "min_free_vram_mib", false],
+    ["FUSION_MIN_FREE_RAM_MIB", "min_free_ram_mib", false],
     ["FUSION_MAX_GPU_UTIL_PCT", "max_gpu_util_pct", false],
+    ["FUSION_MAX_GPU_TEMP_C", "max_gpu_temp_c", false],
+    ["FUSION_BATTERY_IDLE_STOP_MS", "battery_idle_stop_ms", false],
     ["FUSION_TIMEOUT_MS", "timeout_ms", false],
     ["FUSION_MAX_ESCALATIONS", "max_escalations", true],
   ];

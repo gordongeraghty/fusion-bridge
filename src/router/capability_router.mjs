@@ -6,6 +6,7 @@ import { evaluateAirlock } from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
+import { gradeRequestDifficulty } from "./difficulty.mjs";
 import { estimatePayloadTokens, packRequestContext } from "./pack.mjs";
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
@@ -98,6 +99,12 @@ export function buildCandidateDescriptors({
         probed && (probed.reachable ?? probed.ok ?? modelIds.length > 0)
       );
 
+      const tierVram =
+        tier === "fast"
+          ? backend.fast_vram_mib ?? backend.vram_mib
+          : backend.deep_vram_mib ?? backend.vram_mib;
+      const resolvedVram = Number(meta?.vram_mib ?? tierVram) || undefined;
+
       candidates.push({
         candidate_id: `${backend.id}:${tier}`,
         backend_id: backend.id,
@@ -112,7 +119,8 @@ export function buildCandidateDescriptors({
         cost_tier: "free",
         tier,
         context_window: modelCtx,
-        vram_mib: Number(meta?.vram_mib || backend.vram_mib) || undefined,
+        vram_mib: resolvedVram,
+        resident_in_vram: Boolean(meta?.resident_in_vram),
         reachable: probed ? probedReachable : true,
         probed_reachable: probedReachable,
         backendConfig: backend,
@@ -138,6 +146,15 @@ export function buildCandidateDescriptors({
 
     const apiKey = env?.[apiKeyEnv] || "";
     const baseUrl = String(def.base_url || "").replace(/\/+$/, "");
+    const providerCostTier = typeof def.cost_tier === "string" ? def.cost_tier : "low";
+    const frontierCostTier =
+      typeof def.frontier_cost_tier === "string"
+        ? def.frontier_cost_tier
+        : providerCostTier === "free"
+          ? "free"
+          : "frontier";
+    const publicOnly =
+      def.public_only !== undefined ? Boolean(def.public_only) : providerCostTier === "free";
 
     if (def.model) {
       candidates.push({
@@ -151,7 +168,8 @@ export function buildCandidateDescriptors({
         fallback_model: def.frontier_model && def.frontier_model !== def.model ? def.frontier_model : "",
         modalities: inferModalities(def.model),
         locality: "cloud",
-        cost_tier: "low",
+        cost_tier: providerCostTier,
+        public_only: publicOnly,
         tier: "deep",
         context_window: Number(def.context_window) || 128000,
         reachable: true,
@@ -170,7 +188,8 @@ export function buildCandidateDescriptors({
         fallback_model: def.model && def.model !== def.frontier_model ? def.model : "",
         modalities: inferModalities(def.frontier_model),
         locality: "cloud",
-        cost_tier: "frontier",
+        cost_tier: frontierCostTier,
+        public_only: publicOnly,
         tier: "frontier",
         context_window: Number(def.frontier_context_window || def.context_window) || 200000,
         reachable: true,
@@ -187,6 +206,7 @@ export function buildCandidateDescriptors({
 export function filterEligibleCandidates({
   candidates = [],
   requiredModality = "text",
+  hasImages = false,
   confidentialityTier = "internal",
   secretDetected = false,
   estimatedInputChars = 0,
@@ -249,11 +269,16 @@ export function filterEligibleCandidates({
     }
 
     if (ledger && typeof ledger.isCircuitOpen === "function") {
-      const circuit = ledger.isCircuitOpen(candidate.backend_id);
-      if (circuit.open) {
+      const circuit = ledger.isCircuitOpen(candidate.backend_id, Date.now(), { model: candidate.model });
+      const modelCool =
+        typeof ledger.isModelCooledDown === "function"
+          ? ledger.isModelCooledDown(candidate.backend_id, candidate.model)
+          : { open: false };
+      if (circuit.open || modelCool.open) {
+        const remainingMs = circuit.open ? circuit.cooldownRemainingMs : modelCool.cooldownRemainingMs;
         rejected.push({
           candidate_id: candidate.candidate_id,
-          reason: `Circuit breaker open for "${candidate.backend_id}" (${Math.ceil(circuit.cooldownRemainingMs / 1000)}s remaining).`,
+          reason: `Circuit breaker / cooldown open for "${candidate.backend_id}" (${Math.ceil(remainingMs / 1000)}s remaining).`,
           code: "CIRCUIT_BREAKER_OPEN",
         });
         continue;
@@ -274,6 +299,8 @@ export function filterEligibleCandidates({
       estimatedCostUsd,
       confidentialityTier,
       secretDetected,
+      publicOnly: Boolean(candidate.public_only),
+      hasImages: Boolean(hasImages || requiredModality === "image"),
       config: effectiveConfig,
     });
 
@@ -295,6 +322,26 @@ export function filterEligibleCandidates({
 
     let isManagedRunning = false;
     if (candidate.locality === "local") {
+      if (hardware?.power_source === "battery") {
+        const batteryPolicy = config?.on_battery_policy || "allow";
+        if (batteryPolicy === "block_local") {
+          rejected.push({
+            candidate_id: candidate.candidate_id,
+            reason: 'Local inference blocked while on battery (on_battery_policy="block_local").',
+            code: "BATTERY_POLICY_BLOCKED",
+          });
+          continue;
+        }
+        if (batteryPolicy === "fast_only" && candidate.tier !== "fast") {
+          rejected.push({
+            candidate_id: candidate.candidate_id,
+            reason: 'Non-fast local tier blocked while on battery (on_battery_policy="fast_only").',
+            code: "BATTERY_POLICY_BLOCKED",
+          });
+          continue;
+        }
+      }
+
       const normalizedCandidateUrl = String(candidate.base_url || "").replace(/\/+$/, "");
       isManagedRunning = managedEntries.some((entry) => {
         if (!entry || typeof entry !== "object") return false;
@@ -310,6 +357,7 @@ export function filterEligibleCandidates({
 
       const headroom = headroomImpl(hardware, config, {
         requiredVramMib: candidate.vram_mib,
+        modelResident: Boolean(candidate.resident_in_vram),
         serverAlreadyHot: Boolean(candidate.reachable || isManagedRunning),
         managedServerActive: isManagedRunning,
       });
@@ -428,7 +476,7 @@ export function applyContextFloorGuard({
 /**
  * Orders eligible candidates cheap-first starting from effectiveTier for escalation ladder dispatch.
  */
-export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalate = false, maxEscalations = 2 } = {}) {
+export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalate = false, maxEscalations = 2, preferCloud = false } = {}) {
   const minRank = TIER_ORDER[effectiveTier] ?? 0;
 
   // Prefer candidates at or above effectiveTier; fallback to any eligible if none >= effectiveTier
@@ -440,6 +488,9 @@ export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalat
   pool.sort((a, b) => {
     const tierDiff = (TIER_ORDER[a.tier] ?? 0) - (TIER_ORDER[b.tier] ?? 0);
     if (tierDiff !== 0) return tierDiff;
+    if (preferCloud && a.locality !== b.locality) {
+      return a.locality === "cloud" ? -1 : 1;
+    }
     const costDiff = (COST_ORDER[a.cost_tier] ?? 0) - (COST_ORDER[b.cost_tier] ?? 0);
     if (costDiff !== 0) return costDiff;
     // Prefer local over cloud when tied
@@ -455,6 +506,18 @@ export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalat
 
   const cappedHops = Math.max(0, Math.floor(Number(maxEscalations) || 0));
   return pool.slice(0, 1 + cappedHops);
+}
+
+function isTransientTransportError(err) {
+  if (!err) return false;
+  if (err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504) {
+    return true;
+  }
+  if (err.code === "LLM_TIMEOUT" || err.name === "TimeoutError") {
+    return true;
+  }
+  const msg = typeof err.message === "string" ? err.message : "";
+  return /fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket hang up/i.test(msg);
 }
 
 /**
@@ -486,6 +549,14 @@ export async function routeAndExecute(request, runtime = {}) {
     modelOverride = null,
     temperature = 0.1,
     responseFormat = null,
+    filePathsCount = 0,
+    accept = "",
+    constraints = [],
+    lenses = [],
+    forceSecretDetected = false,
+    sessionId = null,
+    offloadedFileBytes = 0,
+    taskLabel = null,
     shouldEscalate = null,
     signal = null,
     onProgress = null,
@@ -502,6 +573,7 @@ export async function routeAndExecute(request, runtime = {}) {
     deps = {},
   } = runtime;
 
+  const activeSessionId = sessionId ?? runtime.sessionId ?? null;
   const redactImpl = deps.redactSensitiveContent || redactSensitiveContent;
   const wrapImpl = deps.wrapUntrustedContent || wrapUntrustedContent;
   const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
@@ -510,8 +582,9 @@ export async function routeAndExecute(request, runtime = {}) {
   const probeEpImpl = deps.probeLocalEndpoints || probeLocalEndpoints;
   const detectKeysImpl = deps.detectCloudEnvKeys || detectCloudEnvKeys;
 
+  const hasImages = Array.isArray(images) && images.length > 0;
   const requiredModality =
-    (Array.isArray(images) && images.length > 0) || modality === "image" ? "image" : "text";
+    hasImages || modality === "image" ? "image" : "text";
 
   // Always scan outbound text (including systemPrompt) for secrets so Layer-1 airlock has deterministic signal
   const systemPromptScan = redactImpl(String(systemPrompt || ""));
@@ -519,7 +592,8 @@ export async function routeAndExecute(request, runtime = {}) {
   const contentScan = redactImpl(String(content || ""));
   const contextScan = redactImpl(String(context || ""));
   const secretDetected = Boolean(
-    systemPromptScan.secretDetected ||
+    forceSecretDetected ||
+      systemPromptScan.secretDetected ||
       taskScan.secretDetected ||
       contentScan.secretDetected ||
       contextScan.secretDetected
@@ -550,6 +624,7 @@ export async function routeAndExecute(request, runtime = {}) {
   const { eligible, rejected, secretBlocked } = filterEligibleCandidates({
     candidates: allCandidates,
     requiredModality,
+    hasImages,
     confidentialityTier: confidentiality,
     secretDetected,
     estimatedInputChars: rawChars,
@@ -568,10 +643,13 @@ export async function routeAndExecute(request, runtime = {}) {
     if (ledger) {
       ledger.recordEvent({
         tool: toolName,
+        session_id: activeSessionId,
         backend_id: backendId || "none",
         model: modelOverride || "none",
         locality: targetLocality === "cloud" ? "cloud" : "local",
         tier: tier === "auto" ? "fast" : tier,
+        offloaded_file_bytes: offloadedFileBytes,
+        task_label: taskLabel,
         ok: false,
         error_code: secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE",
         secret_detected: secretDetected,
@@ -589,13 +667,29 @@ export async function routeAndExecute(request, runtime = {}) {
     throw err;
   }
 
-  // Apply Small-Tier Context-Floor Guard BEFORE dispatch
+  // Apply deterministic structural + telemetry difficulty grading (for tier === "auto"), then Context-Floor Guard
   const payloadTokens = estimatePayloadTokens({ task, content, context, images });
-  const floorDecision = applyContextFloorGuard({
+  const difficulty = gradeRequestDifficulty({
+    toolName,
     requestedTier: tier,
     eligibleCandidates: eligible,
     payloadTokens,
+    content,
+    filePathsCount,
+    accept,
+    constraints,
+    lenses,
+    hasImages,
+    ledger,
   });
+  const floorDecision = applyContextFloorGuard({
+    requestedTier: difficulty.recommendedTier,
+    eligibleCandidates: eligible,
+    payloadTokens,
+  });
+  const routingReason = floorDecision.contextFloorBumped
+    ? `${difficulty.routingReason}+context_floor(${floorDecision.bumpedFromTier}->${floorDecision.effectiveTier})`
+    : difficulty.routingReason;
 
   const configMaxEscalations = config.max_escalations ?? 2;
   const effectiveMaxEscalations =
@@ -604,10 +698,32 @@ export async function routeAndExecute(request, runtime = {}) {
       : configMaxEscalations;
 
   const allowEscalation = Boolean(escalate);
+  const preferCloudOnBattery =
+    hardware?.power_source === "battery" && config?.on_battery_policy === "prefer_cloud";
   const plan = buildEscalationPlan(eligible, floorDecision.effectiveTier, {
     escalate: allowEscalation,
     maxEscalations: effectiveMaxEscalations,
+    preferCloud: preferCloudOnBattery,
   });
+
+  // Safe transient transport failover peers (same locality, non-increasing cost_tier) when escalate=false
+  const primaryCandidate = plan[0];
+  const transportFailoverPeers =
+    !allowEscalation && primaryCandidate && effectiveMaxEscalations > 0
+      ? buildEscalationPlan(eligible, floorDecision.effectiveTier, {
+          escalate: true,
+          maxEscalations: effectiveMaxEscalations,
+          preferCloud: preferCloudOnBattery,
+        })
+          .slice(1)
+          .filter(
+            (peer) =>
+              peer.locality === primaryCandidate.locality &&
+              (COST_ORDER[peer.cost_tier] ?? Number.MAX_SAFE_INTEGER) <=
+                (COST_ORDER[primaryCandidate.cost_tier] ?? 0)
+          )
+      : [];
+  let transportFailoverExpanded = false;
 
   const effectiveMaxCost =
     typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd)
@@ -633,6 +749,15 @@ export async function routeAndExecute(request, runtime = {}) {
     const candidate = plan[attemptIdx];
     const activeModel =
       attemptIdx === 0 && modelOverride ? modelOverride : candidate.model;
+
+    if (
+      attemptIdx > 0 &&
+      ledger &&
+      typeof ledger.isCircuitOpen === "function" &&
+      ledger.isCircuitOpen(candidate.backend_id, Date.now(), { model: activeModel }).open
+    ) {
+      continue;
+    }
 
     if (typeof onProgress === "function") {
       onProgress({
@@ -687,7 +812,7 @@ export async function routeAndExecute(request, runtime = {}) {
     const finalSystemPrompt = [effSystemPrompt, ...new Set(warnings)].filter(Boolean).join("\n\n");
     const finalUserPrompt = parts.join("\n\n");
 
-    const isPaidCandidate = candidate.locality === "cloud" || candidate.cost_tier !== "free";
+    const isPaidCandidate = candidate.cost_tier !== "free";
     const candidateMaxTokens =
       typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
         ? maxTokens
@@ -715,10 +840,14 @@ export async function routeAndExecute(request, runtime = {}) {
         if (ledger) {
           ledger.recordEvent({
             tool: toolName,
+            session_id: activeSessionId,
             backend_id: candidate.backend_id,
             model: activeModel,
             locality: candidate.locality,
             tier: candidate.tier,
+            routing_reason: routingReason,
+            offloaded_file_bytes: offloadedFileBytes,
+            task_label: taskLabel,
             ok: false,
             error_code: "BUDGET_CAP_EXCEEDED",
             escalated: attemptIdx > 0,
@@ -731,6 +860,13 @@ export async function routeAndExecute(request, runtime = {}) {
         throw budgetErr;
       }
     }
+
+    const effectiveIdleStopMs =
+      hardware?.power_source === "battery" &&
+      typeof config?.battery_idle_stop_ms === "number" &&
+      Number.isFinite(config.battery_idle_stop_ms)
+        ? Math.min(candidate.backendConfig?.idle_stop_ms ?? 900000, config.battery_idle_stop_ms)
+        : (candidate.backendConfig?.idle_stop_ms ?? 900000);
 
     const attemptStart = Date.now();
     try {
@@ -759,17 +895,24 @@ export async function routeAndExecute(request, runtime = {}) {
             responseFormat,
             numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
             keepAlive:
-              candidate.backendConfig?.auto_manage && (candidate.backendConfig?.idle_stop_ms ?? 0) > 0
-                ? `${Math.ceil(candidate.backendConfig.idle_stop_ms / 1000)}s`
-                : "5m",
+              candidate.backendConfig?.auto_manage && effectiveIdleStopMs > 0
+                ? `${Math.max(1, Math.ceil(effectiveIdleStopMs / 1000))}s`
+                : hardware?.power_source === "battery" && effectiveIdleStopMs > 0
+                  ? `${Math.max(1, Math.ceil(effectiveIdleStopMs / 1000))}s`
+                  : "5m",
             signal,
           },
-          deps
+          runtime.pathGuardOptions && !deps.pathGuardOptions
+            ? { ...deps, pathGuardOptions: runtime.pathGuardOptions }
+            : deps
         );
 
       const res =
         candidate.locality === "local" && candidate.backendConfig?.auto_manage && localManager
-          ? await localManager.withManagedBackend(candidate.backendConfig, invoke, { signal })
+          ? await localManager.withManagedBackend(candidate.backendConfig, invoke, {
+              signal,
+              idleStopMs: effectiveIdleStopMs,
+            })
           : await invoke();
 
       const attemptActualCost = isPaidCandidate
@@ -800,6 +943,15 @@ export async function routeAndExecute(request, runtime = {}) {
           ? shouldEscalate(res, candidate, attemptIdx)
           : { escalate: false };
 
+      const resolvedPromptTokens =
+        Number(res.usage?.promptTokens || 0) > 0
+          ? Number(res.usage.promptTokens)
+          : Math.ceil(attemptInputChars / 4);
+      const resolvedCompletionTokens =
+        Number(res.usage?.completionTokens || 0) > 0
+          ? Number(res.usage.completionTokens)
+          : Math.max(1, Math.ceil(String(res.text || "").length / 4));
+
       if (escalationDecision?.escalate) {
         escalationChain.push({
           backend_id: candidate.backend_id,
@@ -811,17 +963,25 @@ export async function routeAndExecute(request, runtime = {}) {
         if (ledger) {
           ledger.recordEvent({
             tool: toolName,
+            session_id: activeSessionId,
             backend_id: candidate.backend_id,
             model: res.model || activeModel,
             locality: candidate.locality,
             tier: candidate.tier,
+            routing_reason: routingReason,
+            offloaded_file_bytes: offloadedFileBytes,
+            task_label: taskLabel,
             ok: true,
+            refused: /UNCERTAIN_REFUSAL|refus/i.test(String(escalationDecision.reason || "")),
+            parse_fallback: /JSON/i.test(String(escalationDecision.reason || "")),
+            prompt_tokens: resolvedPromptTokens,
+            completion_tokens: resolvedCompletionTokens,
             latency_ms: res.latencyMs ?? Date.now() - attemptStart,
             escalated: true,
             escalation_hops: attemptIdx + 1,
             redactions_applied: redactionsApplied,
             secret_detected: secretDetected,
-            estimated_cost_usd: res.estimatedCostUsd ?? 0,
+            estimated_cost_usd: attemptActualCost,
           });
         }
         continue;
@@ -838,17 +998,23 @@ export async function routeAndExecute(request, runtime = {}) {
       if (ledger) {
         ledger.recordEvent({
           tool: toolName,
+          session_id: activeSessionId,
           backend_id: candidate.backend_id,
           model: res.model || activeModel,
           locality: candidate.locality,
           tier: candidate.tier,
+          routing_reason: routingReason,
+          offloaded_file_bytes: offloadedFileBytes,
+          task_label: taskLabel,
           ok: true,
+          prompt_tokens: resolvedPromptTokens,
+          completion_tokens: resolvedCompletionTokens,
           latency_ms: res.latencyMs ?? Date.now() - attemptStart,
           escalated: attemptIdx > 0,
           escalation_hops: attemptIdx,
           redactions_applied: redactionsApplied,
           secret_detected: secretDetected,
-          estimated_cost_usd: res.estimatedCostUsd ?? 0,
+          estimated_cost_usd: attemptActualCost,
         });
       }
 
@@ -865,6 +1031,7 @@ export async function routeAndExecute(request, runtime = {}) {
         escalation_chain: escalationChain,
         context_floor_bumped: floorDecision.contextFloorBumped,
         context_floor_reason: floorDecision.bumpReason,
+        routing_reason: routingReason,
         packed: lastPackedMeta.packed,
         dropped_files: lastPackedMeta.droppedFiles,
         redactions_applied: redactionsApplied,
@@ -907,13 +1074,19 @@ export async function routeAndExecute(request, runtime = {}) {
       if (ledger) {
         ledger.recordEvent({
           tool: toolName,
+          session_id: activeSessionId,
           backend_id: candidate.backend_id,
           model: activeModel,
           locality: candidate.locality,
           tier: candidate.tier,
+          routing_reason: routingReason,
+          offloaded_file_bytes: offloadedFileBytes,
+          task_label: taskLabel,
           ok: false,
           aborted,
           error_code: err?.code || (err?.status ? `HTTP_${err.status}` : "PROVIDER_ERROR"),
+          http_status: typeof err?.status === "number" ? err.status : null,
+          retry_after_ms: typeof err?.retryAfterMs === "number" ? err.retryAfterMs : null,
           latency_ms: Date.now() - attemptStart,
           escalated: attemptIdx > 0,
           escalation_hops: attemptIdx,
@@ -927,6 +1100,11 @@ export async function routeAndExecute(request, runtime = {}) {
           err.escalation_chain = escalationChain;
         }
         throw err;
+      }
+
+      if (!allowEscalation && !transportFailoverExpanded && isTransientTransportError(err) && transportFailoverPeers.length > 0) {
+        transportFailoverExpanded = true;
+        plan.push(...transportFailoverPeers);
       }
     }
   }
@@ -946,6 +1124,7 @@ export async function routeAndExecute(request, runtime = {}) {
       escalation_chain: escalationChain,
       context_floor_bumped: floorDecision.contextFloorBumped,
       context_floor_reason: floorDecision.bumpReason,
+      routing_reason: routingReason,
       packed: lastPackedMeta.packed,
       dropped_files: lastPackedMeta.droppedFiles,
       redactions_applied: redactionsApplied,

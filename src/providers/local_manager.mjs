@@ -559,7 +559,7 @@ export function createLocalManager(deps = {}) {
     }
   }
 
-  async function withManagedBackend(backendCfg, fn, { signal = null, startupTimeoutMs = 45000 } = {}) {
+  async function withManagedBackend(backendCfg, fn, { signal = null, startupTimeoutMs = 45000, idleStopMs } = {}) {
     const key = backendCfg?.id || backendCfg?.base_url || "local";
     const entry = getOrCreateEntry(key, backendCfg);
     clearIdleTimer(entry);
@@ -572,7 +572,11 @@ export function createLocalManager(deps = {}) {
     } finally {
       entry.activeCalls = Math.max(0, entry.activeCalls - 1);
       if (entry.activeCalls === 0 && backendCfg?.auto_manage) {
-        scheduleIdleStop(entry, backendCfg.idle_stop_ms ?? 900000);
+        const effectiveIdleMs =
+          typeof idleStopMs === "number" && Number.isFinite(idleStopMs) && idleStopMs >= 0
+            ? idleStopMs
+            : (backendCfg.idle_stop_ms ?? 900000);
+        scheduleIdleStop(entry, effectiveIdleMs);
       }
     }
   }

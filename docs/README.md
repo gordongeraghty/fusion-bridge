@@ -29,6 +29,7 @@ Get Fusion Bridge running and verify your first local reply first. Once `doctor`
 | :--- | :--- |
 | Interactive setup builder, walkthrough, and safety simulator | [Interactive docs site](https://gordongeraghty.github.io/fusion-bridge/) |
 | Architecture and capability routing design | [Architecture specification](ARCHITECTURE.md) |
+| Planned zero-dependency improvements and non-goals | [Improvement roadmap](ROADMAP.md) |
 | `G1` through `G12` security and cross-OS audit | [Security and portability audit](SECURITY_AND_PORTABILITY.md) |
 | Universal instructions for MCP host agents | [Host agent guide](../AGENTS.md) |
 | Vulnerability reporting and Layer-1 guarantees | [Security policy](../SECURITY.md) |

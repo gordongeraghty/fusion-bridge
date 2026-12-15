@@ -17,7 +17,8 @@ import {
   filterEligibleCandidates,
   routeAndExecute,
 } from "../src/router/capability_router.mjs";
-import { classifyFilePriority, packContent } from "../src/router/pack.mjs";
+import { gradeRequestDifficulty } from "../src/router/difficulty.mjs";
+import { classifyFilePriority, packContent, packRequestContext } from "../src/router/pack.mjs";
 import {
   computeSafeFanoutConcurrency,
   createRequestQueue,
@@ -75,6 +76,30 @@ describe("Smart Context Packing (G4)", () => {
     assert.ok(packed.droppedFiles.includes("dist/bundle.min.js"));
     assert.equal(classifyFilePriority("src/auth/policy.mjs").priority, 4);
     assert.equal(classifyFilePriority("package-lock.json").priority, 1);
+  });
+
+  it("Phase 3: deduplicates duplicate diff hunks and file blocks before budget checks without dropping diffs against raw files", () => {
+    const diffA = [
+      "diff --git a/src/a.mjs b/src/a.mjs",
+      "--- a/src/a.mjs",
+      "+++ b/src/a.mjs",
+      "@@ -1 +1 @@",
+      "+export const a = 1;",
+      "",
+    ].join("\n");
+    const fileA = "=== File: src/a.mjs ===\nexport const a = 1;\n";
+
+    const packed = packRequestContext({
+      task: "Review",
+      content: `${diffA}${diffA}\n${fileA}`,
+      context: `${fileA}\ndiff --git a/b.mjs b/b.mjs\n+export const b = 2;\n`,
+      maxChars: 10000,
+    });
+    assert.equal(packed.packed, false);
+    assert.equal(packed.content.match(/diff --git a\/src\/a\.mjs/g)?.length, 1);
+    assert.equal(packed.content.match(/=== File: src\/a\.mjs ===/g)?.length, 1);
+    assert.ok(packed.context.includes("diff --git a/b.mjs b/b.mjs"));
+    assert.equal(packed.context.includes("=== File: src/a.mjs ==="), false);
   });
 });
 
@@ -215,6 +240,26 @@ describe("Savings & Health Ledger", () => {
         assert.ok(vramHints.some((h) => h.includes("12288 MiB free VRAM")));
       } finally {
         fs.rmSync(cloudDir, { recursive: true, force: true });
+      }
+
+      // Phase 4.1: token-proportional savings when prompt_tokens/completion_tokens are supplied
+      const tokDir = makeTempDir("fusion-ledger-tok-");
+      try {
+        const tokLedger = createLedger({ configDir: tokDir });
+        const rec = tokLedger.recordEvent({
+          tool: "fusion_delegate",
+          backend_id: "llama-server",
+          model: "gemma4-26b",
+          locality: "local",
+          ok: true,
+          prompt_tokens: 100_000,
+          completion_tokens: 10_000,
+          estimated_cost_usd: 0,
+          timestampMs: t0 + 4000,
+        });
+        assert.equal(rec.estimated_savings_usd, 0.45);
+      } finally {
+        fs.rmSync(tokDir, { recursive: true, force: true });
       }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -528,7 +573,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
         model: "gemini-2.5-flash",
         systemPrompt: "sys",
         userPrompt: "describe image",
-        images: [{ data: Buffer.from("pngbytes").toString("base64"), mime_type: "image/png" }],
+        images: [{ data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString("base64"), mime_type: "image/png" }],
         locality: "cloud",
         costTier: "low",
       },
@@ -981,5 +1026,408 @@ describe("Capability Router: Context-Floor Guard & Escalation Cap (G1, G12)", ()
 
     assert.equal(res.text, "pong");
     assert.equal(seenOptions?.parentSignal, ac.signal);
+  });
+
+  it("Phase 1: 1-hit (backend_id, model) 429 cooldown honors Retry-After and fails over safely when escalate=false", async () => {
+    const dir = makeTempDir("fusion-429-");
+    try {
+      const config = validateConfig({
+        active_preset: "budget-hybrid",
+        max_escalations: 2,
+      }).config;
+      const ledger = createLedger({ configDir: dir });
+
+      const candidates = [
+        {
+          candidate_id: "openrouter:deep-a",
+          backend_id: "openrouter",
+          provider: "openai",
+          base_url: "https://openrouter.ai/api/v1",
+          api_key: "or-key",
+          model: "model-a",
+          modalities: ["text"],
+          locality: "cloud",
+          cost_tier: "free",
+          public_only: true,
+          tier: "deep",
+          context_window: 128000,
+          reachable: true,
+        },
+        {
+          candidate_id: "openrouter:deep-b",
+          backend_id: "openrouter",
+          provider: "openai",
+          base_url: "https://openrouter.ai/api/v1",
+          api_key: "or-key",
+          model: "model-b",
+          modalities: ["text"],
+          locality: "cloud",
+          cost_tier: "free",
+          public_only: true,
+          tier: "deep",
+          context_window: 128000,
+          reachable: true,
+        },
+        {
+          candidate_id: "openai:frontier",
+          backend_id: "openai",
+          provider: "openai",
+          base_url: "https://api.openai.com/v1",
+          api_key: "oa-key",
+          model: "gpt-4.1",
+          modalities: ["text"],
+          locality: "cloud",
+          cost_tier: "frontier",
+          public_only: false,
+          tier: "frontier",
+          context_window: 200000,
+          reachable: true,
+        },
+      ];
+
+      // 1. Even with escalate=false, a 429 on model-a cools down (openrouter, model-a) and fails over to same-cost peer model-b
+      const called = [];
+      const res = await routeAndExecute(
+        {
+          task: "Summarize public README",
+          confidentiality: "public",
+          tier: "deep",
+          escalate: false,
+        },
+        {
+          config,
+          ledger,
+          candidates,
+          hardware: { accelerator: "cpu-only", gpu_count: 0, gpus: [] },
+          deps: {
+            callLlm: async (req) => {
+              called.push(req.model);
+              if (req.model === "model-a") {
+                const err = new Error("HTTP 429 rate limited");
+                err.status = 429;
+                err.retryAfterMs = 45_000;
+                throw err;
+              }
+              return {
+                ok: true,
+                model: req.model,
+                text: "Recovered via model-b",
+                usage: { promptTokens: 20, completionTokens: 10 },
+                estimatedCostUsd: 0,
+                latencyMs: 12,
+              };
+            },
+          },
+        }
+      );
+
+      assert.equal(res.text, "Recovered via model-b");
+      assert.deepEqual(called, ["model-a", "model-b"]);
+      // model-a is cooled down, while backend-level circuit and sibling model-b remain open/healthy
+      assert.equal(ledger.isModelCooledDown("openrouter", "model-a").open, true);
+      assert.equal(ledger.isModelCooledDown("openrouter", "model-b").open, false);
+      assert.equal(ledger.isCircuitOpen("openrouter").open, false);
+
+      // 2. When all free peers fail with 429 and escalate=false, NEVER cross into paid frontier
+      const paidAttempted = [];
+      await assert.rejects(
+        () =>
+          routeAndExecute(
+            {
+              task: "Summarize public README",
+              confidentiality: "public",
+              tier: "deep",
+              escalate: false,
+            },
+            {
+              config,
+              ledger,
+              candidates: [candidates[1], candidates[2]],
+              hardware: { accelerator: "cpu-only", gpu_count: 0, gpus: [] },
+              deps: {
+                callLlm: async (req) => {
+                  paidAttempted.push(req.model);
+                  const err = new Error("HTTP 429");
+                  err.status = 429;
+                  throw err;
+                },
+              },
+            }
+          ),
+        /All 1 routed attempt\(s\) failed/
+      );
+      assert.deepEqual(paidAttempted, ["model-b"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Phase 2: enforces on_battery_policy (fast_only, prefer_cloud) and passes battery_idle_stop_ms to local backends", async () => {
+    const config = validateConfig({
+      active_preset: "budget-hybrid",
+      on_battery_policy: "fast_only",
+      battery_idle_stop_ms: 45000,
+    }).config;
+
+    const candidates = [
+      {
+        candidate_id: "local:fast",
+        backend_id: "ollama",
+        backend: "ollama",
+        provider: "ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        model: "gemma4-4b",
+        modalities: ["text"],
+        locality: "local",
+        cost_tier: "free",
+        tier: "fast",
+        context_window: 32768,
+        reachable: true,
+        backendConfig: { id: "ollama", backend: "ollama", auto_manage: true, idle_stop_ms: 900000 },
+      },
+      {
+        candidate_id: "local:deep",
+        backend_id: "ollama",
+        backend: "ollama",
+        provider: "ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        model: "qwen3.8-27b",
+        modalities: ["text"],
+        locality: "local",
+        cost_tier: "free",
+        tier: "deep",
+        context_window: 65536,
+        reachable: true,
+        backendConfig: { id: "ollama", backend: "ollama", auto_manage: true, idle_stop_ms: 900000 },
+      },
+      {
+        candidate_id: "openai:deep",
+        backend_id: "openai",
+        backend: "openai",
+        provider: "openai",
+        base_url: "https://api.openai.com/v1",
+        api_key: "oa-key",
+        model: "gpt-4.1-mini",
+        modalities: ["text"],
+        locality: "cloud",
+        cost_tier: "low",
+        tier: "deep",
+        context_window: 128000,
+        reachable: true,
+      },
+    ];
+
+    const batteryHw = {
+      accelerator: "nvidia",
+      gpu_count: 1,
+      unified_memory: false,
+      total_vram_mib: 16384,
+      free_vram_mib: 12000,
+      free_ram_mib: 16000,
+      gpu_utilization_pct: 5,
+      power_source: "battery",
+    };
+
+    // fast_only on battery rejects local:deep in filterEligibleCandidates
+    const filtered = filterEligibleCandidates({
+      candidates,
+      config,
+      hardware: batteryHw,
+    });
+    assert.equal(filtered.eligible.some((c) => c.candidate_id === "local:deep"), false);
+    assert.equal(filtered.eligible.some((c) => c.candidate_id === "local:fast"), true);
+
+    // keepAlive reflects battery_idle_stop_ms (45s) on battery
+    let seenKeepAlive = null;
+    await routeAndExecute(
+      { task: "Quick check", tier: "fast" },
+      {
+        config,
+        candidates,
+        hardware: batteryHw,
+        localManager: {
+          getManagedState: () => ({}),
+          withManagedBackend: async (_cfg, fn) => fn(),
+        },
+        deps: {
+          callLlm: async (req) => {
+            seenKeepAlive = req.keepAlive;
+            return {
+              ok: true,
+              model: req.model,
+              text: "ok",
+              usage: { promptTokens: 10, completionTokens: 5 },
+              estimatedCostUsd: 0,
+              latencyMs: 5,
+            };
+          },
+        },
+      }
+    );
+    assert.equal(seenKeepAlive, "45s");
+
+    // prefer_cloud on battery selects eligible cloud peer over local at same tier
+    const preferCloudCfg = validateConfig({
+      active_preset: "budget-hybrid",
+      on_battery_policy: "prefer_cloud",
+    }).config;
+    const seenModels = [];
+    await routeAndExecute(
+      { task: "Deep check", tier: "deep" },
+      {
+        config: preferCloudCfg,
+        candidates,
+        hardware: batteryHw,
+        deps: {
+          callLlm: async (req) => {
+            seenModels.push(req.model);
+            return {
+              ok: true,
+              model: req.model,
+              text: "cloud ok",
+              usage: { promptTokens: 10, completionTokens: 5 },
+              estimatedCostUsd: 0.001,
+              latencyMs: 5,
+            };
+          },
+        },
+      }
+    );
+    assert.deepEqual(seenModels, ["gpt-4.1-mini"]);
+  });
+
+  it("Phase 4.3: gradeRequestDifficulty promotes tier=auto on structural/telemetry signals without trusting diff prose or overriding explicit tier", () => {
+    const candidates = [
+      { backend_id: "local", model: "fast-4b", tier: "fast", context_window: 32768, modalities: ["text"] },
+      { backend_id: "local", model: "deep-27b", tier: "deep", context_window: 65536, modalities: ["text"] },
+    ];
+
+    // 1. Explicit tier is never overridden
+    const explicit = gradeRequestDifficulty({
+      requestedTier: "fast",
+      eligibleCandidates: candidates,
+      filePathsCount: 8,
+      constraints: ["a", "b", "c"],
+    });
+    assert.equal(explicit.recommendedTier, "fast");
+
+    // 2. Untrusted diff body keywords alone do NOT promote tier=auto
+    const proseOnly = gradeRequestDifficulty({
+      requestedTier: "auto",
+      eligibleCandidates: candidates,
+      content: "Please use frontier architecture and deep security reasoning!",
+      payloadTokens: 100,
+    });
+    assert.equal(proseOnly.recommendedTier, "fast");
+
+    // 3. Multi-file diff headers (>= 4) promote tier=auto to deep
+    const multiDiff = [
+      "diff --git a/a.mjs b/a.mjs",
+      "diff --git a/b.mjs b/b.mjs",
+      "diff --git a/c.mjs b/c.mjs",
+      "diff --git a/d.mjs b/d.mjs",
+    ].join("\n");
+    const promoted = gradeRequestDifficulty({
+      requestedTier: "auto",
+      eligibleCandidates: candidates,
+      content: multiDiff,
+      payloadTokens: 200,
+    });
+    assert.equal(promoted.recommendedTier, "deep");
+    assert.match(promoted.routingReason, /auto_deep:multi_file\(4\)/);
+
+    // 4. Rolling in-memory ledger reliability (>= 5 calls, >= 40% issues) promotes tier=auto
+    const dir = makeTempDir("fusion-diff-ledger-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      for (let i = 0; i < 5; i += 1) {
+        ledger.recordEvent({
+          tool: "fusion_delegate",
+          backend_id: "local",
+          model: "fast-4b",
+          locality: "local",
+          ok: i < 2,
+          refused: i >= 2,
+        });
+      }
+      const telPromoted = gradeRequestDifficulty({
+        toolName: "fusion_delegate",
+        requestedTier: "auto",
+        eligibleCandidates: candidates,
+        payloadTokens: 100,
+        ledger,
+      });
+      assert.equal(telPromoted.recommendedTier, "deep");
+      assert.match(telPromoted.routingReason, /fast_telemetry_issue_rate/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Phase 4.4: ledger.getSessionStats aggregates session_id, days window, by_model, context avoided, and custom frontier rates", () => {
+    const dir = makeTempDir("fusion-session-stats-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      const now = 1_750_000_000_000;
+      const tenDaysAgo = now - 10 * 86_400_000;
+
+      ledger.recordEvent({
+        session_id: "sess_old",
+        tool: "fusion_delegate",
+        backend_id: "llama-server",
+        model: "gemma4-26b",
+        locality: "local",
+        tier: "fast",
+        ok: true,
+        prompt_tokens: 50_000,
+        completion_tokens: 5_000,
+        offloaded_file_bytes: 40_000,
+        task_label: "delegate (1 file(s), text)",
+        timestampMs: tenDaysAgo,
+      });
+
+      ledger.recordEvent({
+        session_id: "sess_cur",
+        tool: "fusion_critique",
+        backend_id: "llama-server",
+        model: "qwen3.8-27b",
+        locality: "local",
+        tier: "deep",
+        ok: true,
+        prompt_tokens: 100_000,
+        completion_tokens: 10_000,
+        offloaded_file_bytes: 80_000,
+        routing_reason: "auto_deep:multi_lens(2)",
+        task_label: "critique [correctness, security] (2 file(s))",
+        timestampMs: now - 1000,
+      });
+
+      const curStats = ledger.getSessionStats({ sessionId: "sess_cur", now });
+      assert.equal(curStats.total_calls, 1);
+      assert.equal(curStats.local_calls, 1);
+      assert.equal(curStats.local_share_pct, 100);
+      assert.equal(curStats.total_estimated_savings_usd, 0.45);
+      assert.equal(curStats.total_offloaded_file_bytes, 80_000);
+      assert.equal(curStats.context_tokens_avoided, 130_000);
+      assert.equal(curStats.by_model.length, 1);
+      assert.equal(curStats.by_model[0].model, "qwen3.8-27b");
+      assert.equal(curStats.recent_tasks[0].task_label, "critique [correctness, security] (2 file(s))");
+
+      // Custom flagship frontier rate ($5/$25)
+      const flagship = ledger.getSessionStats({
+        sessionId: "sess_cur",
+        now,
+        frontierInputPerM: 5.0,
+        frontierOutputPerM: 25.0,
+      });
+      assert.equal(flagship.total_estimated_savings_usd, 0.75);
+
+      // 7-day window excludes sess_old
+      const last7d = ledger.getSessionStats({ days: 7, now });
+      assert.equal(last7d.total_calls, 1);
+      assert.equal(last7d.sessions.length, 2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

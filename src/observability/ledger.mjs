@@ -4,7 +4,41 @@ import { getConfigDir } from "../contracts/config_schema.mjs";
 
 export const CIRCUIT_BREAKER_THRESHOLD = 3;
 export const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000;
+export const MIN_RATE_LIMIT_COOLDOWN_MS = 15_000;
+export const MAX_RATE_LIMIT_COOLDOWN_MS = 300_000;
+export const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000;
 const FRONTIER_BASELINE_COST_PER_CALL_USD = 0.03;
+const FRONTIER_INPUT_USD_PER_M = 3.0;
+const FRONTIER_OUTPUT_USD_PER_M = 15.0;
+
+function estimateFrontierBaselineUsd(
+  promptTokens,
+  completionTokens,
+  inputPerM = FRONTIER_INPUT_USD_PER_M,
+  outputPerM = FRONTIER_OUTPUT_USD_PER_M
+) {
+  if (promptTokens > 0 || completionTokens > 0) {
+    const cost =
+      (promptTokens / 1_000_000) * inputPerM +
+      (completionTokens / 1_000_000) * outputPerM;
+    return Number(cost.toFixed(6));
+  }
+  return FRONTIER_BASELINE_COST_PER_CALL_USD;
+}
+
+function sanitizeTaskLabel(rawLabel) {
+  if (typeof rawLabel !== "string") return null;
+  const cleaned = rawLabel.replace(/[\r\n\t]+/g, " ").trim();
+  if (!cleaned) return null;
+  return cleaned.length > 120 ? `${cleaned.slice(0, 117)}...` : cleaned;
+}
+
+function clampRateLimitCooldownMs(retryAfterMs) {
+  if (typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+    return DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+  }
+  return Math.min(MAX_RATE_LIMIT_COOLDOWN_MS, Math.max(MIN_RATE_LIMIT_COOLDOWN_MS, Math.round(retryAfterMs)));
+}
 
 /**
  * Append-only local JSONL Savings & Health Ledger.
@@ -22,11 +56,35 @@ export function createLedger(options = {}) {
 
   // In-memory short-term circuit-breaker map: backendId -> { consecutiveFailures, openUntil, openedAt, lastError }
   const circuits = new Map();
+  // In-memory 1-hit rate-limit cooldown map: `${backendId}::${model}` -> { openUntil, openedAt, retryAfterMs, lastError }
+  const rateLimitCooldowns = new Map();
+  // Rolling in-memory reliability stats: `${tool}::${backendId}::${model}` -> { total, issues, refused, parseFallback, failed }
+  const reliabilityStats = new Map();
 
-  function updateCircuit(backendId, { ok, aborted, errorCode, now }) {
+  function updateCircuit(backendId, model, { ok, aborted, errorCode, httpStatus, retryAfterMs, now }) {
     if (!backendId || backendId === "unknown") return;
     // G9: Never punish a backend or trip circuit breakers on caller-cancelled/aborted calls
     if (aborted) return;
+
+    const isRateLimit = httpStatus === 429 || errorCode === "HTTP_429";
+    const hasSpecificModel = Boolean(model && model !== "unknown");
+    const modelKey = hasSpecificModel ? `${backendId}::${model}` : null;
+
+    if (ok) {
+      if (modelKey) {
+        rateLimitCooldowns.delete(modelKey);
+      }
+    } else if (isRateLimit && modelKey) {
+      const clampedMs = clampRateLimitCooldownMs(retryAfterMs);
+      rateLimitCooldowns.set(modelKey, {
+        openUntil: now + clampedMs,
+        openedAt: now,
+        retryAfterMs: clampedMs,
+        lastError: errorCode || "HTTP_429",
+      });
+      // Cool down the specific (backendId, model) without poisoning sibling models on backendId
+      return;
+    }
 
     const current = circuits.get(backendId) || {
       consecutiveFailures: 0,
@@ -52,15 +110,52 @@ export function createLedger(options = {}) {
     circuits.set(backendId, current);
   }
 
+  function updateReliability(record) {
+    if (record.aborted || !record.backend_id || record.backend_id === "unknown") return;
+    const key = `${record.tool}::${record.backend_id}::${record.model || "unknown"}`;
+    const cur = reliabilityStats.get(key) || {
+      total: 0,
+      issues: 0,
+      refused: 0,
+      parseFallback: 0,
+      failed: 0,
+    };
+    cur.total += 1;
+    if (!record.ok) {
+      cur.failed += 1;
+      cur.issues += 1;
+    } else if (record.refused || record.parse_fallback) {
+      if (record.refused) cur.refused += 1;
+      if (record.parse_fallback) cur.parseFallback += 1;
+      cur.issues += 1;
+    }
+    reliabilityStats.set(key, cur);
+  }
+
   function recordEvent(event = {}) {
     const now = typeof event.timestampMs === "number" ? event.timestampMs : Date.now();
     const locality = event.locality || "local";
     const ok = Boolean(event.ok);
     const aborted = Boolean(event.aborted);
+    const promptTokens = Math.max(0, Number(event.prompt_tokens ?? event.promptTokens ?? 0) || 0);
+    const completionTokens = Math.max(0, Number(event.completion_tokens ?? event.completionTokens ?? 0) || 0);
+    const httpStatus =
+      typeof event.http_status === "number" && Number.isFinite(event.http_status)
+        ? event.http_status
+        : typeof event.httpStatus === "number" && Number.isFinite(event.httpStatus)
+          ? event.httpStatus
+          : null;
+    const retryAfterMs =
+      typeof event.retry_after_ms === "number" && Number.isFinite(event.retry_after_ms)
+        ? event.retry_after_ms
+        : typeof event.retryAfterMs === "number" && Number.isFinite(event.retryAfterMs)
+          ? event.retryAfterMs
+          : null;
     const estimatedCostUsd = Number(event.estimated_cost_usd ?? event.estimatedCostUsd ?? 0);
+    const baselineUsd = estimateFrontierBaselineUsd(promptTokens, completionTokens);
     const defaultSavings =
-      ok && (locality === "local" || estimatedCostUsd < FRONTIER_BASELINE_COST_PER_CALL_USD)
-        ? Math.max(0, Number((FRONTIER_BASELINE_COST_PER_CALL_USD - estimatedCostUsd).toFixed(6)))
+      ok && (locality === "local" || estimatedCostUsd < baselineUsd)
+        ? Math.max(0, Number((baselineUsd - estimatedCostUsd).toFixed(6)))
         : 0;
     const estimatedSavingsUsd =
       event.estimated_savings_usd !== undefined
@@ -69,8 +164,25 @@ export function createLedger(options = {}) {
           ? Number(event.estimatedSavingsUsd)
           : defaultSavings;
 
+    const offloadedFileBytes = Math.max(
+      0,
+      Math.round(Number(event.offloaded_file_bytes ?? event.offloadedFileBytes ?? 0) || 0)
+    );
+    const taskLabel = sanitizeTaskLabel(event.task_label ?? event.taskLabel ?? null);
+    const sessionId =
+      typeof (event.session_id ?? event.sessionId) === "string" &&
+      (event.session_id ?? event.sessionId).trim().length > 0
+        ? (event.session_id ?? event.sessionId).trim()
+        : null;
+    const routingReason =
+      typeof (event.routing_reason ?? event.routingReason) === "string" &&
+      (event.routing_reason ?? event.routingReason).trim().length > 0
+        ? (event.routing_reason ?? event.routingReason).trim()
+        : null;
+
     const record = {
       ts: new Date(now).toISOString(),
+      ...(sessionId ? { session_id: sessionId } : {}),
       tool: event.tool || "unknown",
       backend_id: event.backend_id || event.backendId || "unknown",
       model: event.model || "unknown",
@@ -79,6 +191,15 @@ export function createLedger(options = {}) {
       ok,
       aborted,
       error_code: event.error_code || event.errorCode || null,
+      http_status: httpStatus,
+      retry_after_ms: retryAfterMs,
+      refused: Boolean(event.refused),
+      parse_fallback: Boolean(event.parse_fallback ?? event.parseFallback),
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      offloaded_file_bytes: offloadedFileBytes,
+      ...(routingReason ? { routing_reason: routingReason } : {}),
+      ...(taskLabel ? { task_label: taskLabel } : {}),
       latency_ms: Number(event.latency_ms ?? event.latencyMs ?? 0),
       escalated: Boolean(event.escalated),
       escalation_hops: Number(event.escalation_hops ?? event.escalationHops ?? 0),
@@ -89,12 +210,15 @@ export function createLedger(options = {}) {
       estimated_savings_usd: estimatedSavingsUsd,
     };
 
-    updateCircuit(record.backend_id, {
+    updateCircuit(record.backend_id, record.model, {
       ok: record.ok,
       aborted: record.aborted,
       errorCode: record.error_code,
+      httpStatus: record.http_status,
+      retryAfterMs: record.retry_after_ms,
       now,
     });
+    updateReliability(record);
 
     try {
       fsImpl.mkdirSync(path.dirname(ledgerPath), { recursive: true });
@@ -106,8 +230,36 @@ export function createLedger(options = {}) {
     return record;
   }
 
-  function isCircuitOpen(backendId, now = Date.now()) {
+  function isModelCooledDown(backendId, model, now = Date.now()) {
+    if (!backendId || !model || model === "unknown") {
+      return { open: false, cooldownRemainingMs: 0, openedAt: null, lastError: null };
+    }
+    const state = rateLimitCooldowns.get(`${backendId}::${model}`);
+    if (!state) {
+      return { open: false, cooldownRemainingMs: 0, openedAt: null, lastError: null };
+    }
+    const open = state.openUntil > now;
+    return {
+      open,
+      cooldownRemainingMs: open ? state.openUntil - now : 0,
+      openedAt: state.openedAt ? new Date(state.openedAt).toISOString() : null,
+      lastError: state.lastError,
+    };
+  }
+
+  function isCircuitOpen(backendId, now = Date.now(), options = {}) {
     const state = circuits.get(backendId);
+    const modelState = options?.model ? isModelCooledDown(backendId, options.model, now) : null;
+    if (modelState?.open) {
+      return {
+        open: true,
+        consecutiveFailures: state?.consecutiveFailures ?? 0,
+        cooldownRemainingMs: modelState.cooldownRemainingMs,
+        openedAt: modelState.openedAt,
+        lastError: modelState.lastError,
+        rateLimited: true,
+      };
+    }
     if (!state) {
       return { open: false, consecutiveFailures: 0, cooldownRemainingMs: 0, openedAt: null };
     }
@@ -121,10 +273,37 @@ export function createLedger(options = {}) {
     };
   }
 
+  function getModelReliability(tool, backendId, model) {
+    const key = `${tool || "unknown"}::${backendId || "unknown"}::${model || "unknown"}`;
+    const cur = reliabilityStats.get(key);
+    if (!cur || cur.total === 0) {
+      return { total: 0, issues: 0, issueRate: 0, refused: 0, parseFallback: 0, failed: 0 };
+    }
+    return {
+      ...cur,
+      issueRate: Number((cur.issues / cur.total).toFixed(4)),
+    };
+  }
+
   function getCircuitStates(now = Date.now()) {
     const result = {};
     for (const backendId of circuits.keys()) {
       result[backendId] = isCircuitOpen(backendId, now);
+    }
+    return result;
+  }
+
+  function getRateLimitCooldowns(now = Date.now()) {
+    const result = {};
+    for (const [key, state] of rateLimitCooldowns.entries()) {
+      if (state.openUntil > now) {
+        result[key] = {
+          open: true,
+          cooldownRemainingMs: state.openUntil - now,
+          openedAt: state.openedAt ? new Date(state.openedAt).toISOString() : null,
+          lastError: state.lastError,
+        };
+      }
     }
     return result;
   }
@@ -191,6 +370,7 @@ export function createLedger(options = {}) {
         activeBreakers[id] = st;
       }
     }
+    const activeCooldowns = getRateLimitCooldowns(now);
 
     return {
       ledger_path: ledgerPath,
@@ -209,6 +389,7 @@ export function createLedger(options = {}) {
       total_estimated_cost_usd: Number(totalCostUsd.toFixed(6)),
       total_estimated_savings_usd: Number(totalSavingsUsd.toFixed(6)),
       circuit_breakers: activeBreakers,
+      ...(Object.keys(activeCooldowns).length > 0 ? { rate_limit_cooldowns: activeCooldowns } : {}),
     };
   }
 
@@ -259,13 +440,236 @@ export function createLedger(options = {}) {
     return hints;
   }
 
+  /**
+   * Computes session-scoped or windowed cost, context-avoidance, and per-model telemetry.
+   */
+  function getSessionStats({
+    sessionId = null,
+    days = null,
+    limit = 5000,
+    now = Date.now(),
+    frontierInputPerM = FRONTIER_INPUT_USD_PER_M,
+    frontierOutputPerM = FRONTIER_OUTPUT_USD_PER_M,
+  } = {}) {
+    const allEntries = readEntries({ limit });
+    const sessionMap = new Map();
+    for (const entry of allEntries) {
+      const sid = typeof entry.session_id === "string" && entry.session_id ? entry.session_id : null;
+      if (!sid) continue;
+      const existing = sessionMap.get(sid) || {
+        session_id: sid,
+        started_at: entry.ts || null,
+        last_at: entry.ts || null,
+        total_calls: 0,
+        estimated_savings_usd: 0,
+      };
+      existing.total_calls += 1;
+      existing.last_at = entry.ts || existing.last_at;
+      existing.estimated_savings_usd = Number(
+        (existing.estimated_savings_usd + (Number(entry.estimated_savings_usd) || 0)).toFixed(6)
+      );
+      sessionMap.set(sid, existing);
+    }
+    const sessions = [...sessionMap.values()].reverse().slice(0, 15);
+
+    const maxAgeMs =
+      typeof days === "number" && Number.isFinite(days) && days > 0 ? days * 86_400_000 : null;
+    const filtered = allEntries.filter((entry) => {
+      if (sessionId && entry.session_id !== sessionId) return false;
+      if (maxAgeMs !== null) {
+        const tsMs = Date.parse(entry.ts || "");
+        if (!Number.isFinite(tsMs) || now - tsMs > maxAgeMs) return false;
+      }
+      return true;
+    });
+
+    let totalCalls = 0;
+    let succeededCalls = 0;
+    let localCalls = 0;
+    let cloudCalls = 0;
+    let adapterCalls = 0;
+    let totalLatencyMs = 0;
+    let totalPromptTokens = 0;
+    let totalCompletionTokens = 0;
+    let totalOffloadedFileBytes = 0;
+    let contextTokensAvoided = 0;
+    let totalCostUsd = 0;
+    let totalBaselineUsd = 0;
+    let totalSavingsUsd = 0;
+    let secretsDetectedTotal = 0;
+    let secretsBlockedTotal = 0;
+    let redactionsAppliedTotal = 0;
+    let escalationsTotal = 0;
+    let rateLimitHitsTotal = 0;
+
+    const modelMap = new Map();
+
+    for (const entry of filtered) {
+      totalCalls += 1;
+      const ok = Boolean(entry.ok);
+      if (ok) succeededCalls += 1;
+      const locality = entry.locality || "local";
+      if (locality === "local") localCalls += 1;
+      else if (locality === "cloud") cloudCalls += 1;
+      else if (locality === "adapter") adapterCalls += 1;
+
+      const latency = Number(entry.latency_ms) || 0;
+      totalLatencyMs += latency;
+      const pTok = Math.max(0, Number(entry.prompt_tokens) || 0);
+      const cTok = Math.max(0, Number(entry.completion_tokens) || 0);
+      const fileBytes = Math.max(0, Number(entry.offloaded_file_bytes) || 0);
+      totalPromptTokens += pTok;
+      totalCompletionTokens += cTok;
+      totalOffloadedFileBytes += fileBytes;
+
+      const fileTokens = Math.ceil(fileBytes / 4);
+      const avoidedForCall =
+        locality === "local" ? pTok + cTok + fileTokens : fileTokens;
+      if (ok) {
+        contextTokensAvoided += avoidedForCall;
+      }
+
+      const cost = Number(entry.estimated_cost_usd) || 0;
+      totalCostUsd += cost;
+      let baseline = 0;
+      let savings = 0;
+      if (ok) {
+        baseline = estimateFrontierBaselineUsd(pTok, cTok, frontierInputPerM, frontierOutputPerM);
+        savings =
+          locality === "local" || cost < baseline
+            ? Math.max(0, Number((baseline - cost).toFixed(6)))
+            : 0;
+      }
+      totalBaselineUsd += baseline;
+      totalSavingsUsd += savings;
+
+      if (entry.secret_detected) secretsDetectedTotal += 1;
+      if (entry.secret_blocked) secretsBlockedTotal += 1;
+      redactionsAppliedTotal += Number(entry.redactions_applied) || 0;
+      if (entry.escalated) escalationsTotal += 1;
+      if (entry.http_status === 429 || entry.error_code === "HTTP_429") rateLimitHitsTotal += 1;
+
+      const mKey = `${entry.backend_id || "unknown"}::${entry.model || "unknown"}::${entry.tier || "fast"}::${locality}`;
+      const mStat = modelMap.get(mKey) || {
+        backend_id: entry.backend_id || "unknown",
+        model: entry.model || "unknown",
+        tier: entry.tier || "fast",
+        locality,
+        calls: 0,
+        succeeded_calls: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        offloaded_file_bytes: 0,
+        total_latency_ms: 0,
+        estimated_cost_usd: 0,
+        estimated_savings_usd: 0,
+      };
+      mStat.calls += 1;
+      if (ok) mStat.succeeded_calls += 1;
+      mStat.prompt_tokens += pTok;
+      mStat.completion_tokens += cTok;
+      mStat.offloaded_file_bytes += fileBytes;
+      mStat.total_latency_ms += latency;
+      mStat.estimated_cost_usd = Number((mStat.estimated_cost_usd + cost).toFixed(6));
+      mStat.estimated_savings_usd = Number((mStat.estimated_savings_usd + savings).toFixed(6));
+      modelMap.set(mKey, mStat);
+    }
+
+    const byModel = [...modelMap.values()]
+      .map((m) => ({
+        backend_id: m.backend_id,
+        model: m.model,
+        tier: m.tier,
+        locality: m.locality,
+        calls: m.calls,
+        succeeded_calls: m.succeeded_calls,
+        prompt_tokens: m.prompt_tokens,
+        completion_tokens: m.completion_tokens,
+        offloaded_file_bytes: m.offloaded_file_bytes,
+        avg_latency_ms: m.calls > 0 ? Math.round(m.total_latency_ms / m.calls) : 0,
+        estimated_cost_usd: m.estimated_cost_usd,
+        estimated_savings_usd: m.estimated_savings_usd,
+      }))
+      .sort((a, b) => b.calls - a.calls || b.estimated_savings_usd - a.estimated_savings_usd);
+
+    const totalWorkTokens = totalPromptTokens + totalCompletionTokens + Math.ceil(totalOffloadedFileBytes / 4);
+    const contextAvoidedPct =
+      totalWorkTokens > 0
+        ? Number(Math.min(100, (contextTokensAvoided / totalWorkTokens) * 100).toFixed(1))
+        : 0;
+
+    const recentTasks = filtered
+      .slice(-25)
+      .reverse()
+      .map((e) => ({
+        ts: e.ts || null,
+        session_id: e.session_id || null,
+        tool: e.tool || "unknown",
+        backend_id: e.backend_id || "unknown",
+        model: e.model || "unknown",
+        locality: e.locality || "local",
+        tier: e.tier || "fast",
+        ok: Boolean(e.ok),
+        error_code: e.error_code || null,
+        latency_ms: Number(e.latency_ms) || 0,
+        prompt_tokens: Number(e.prompt_tokens) || 0,
+        completion_tokens: Number(e.completion_tokens) || 0,
+        offloaded_file_bytes: Number(e.offloaded_file_bytes) || 0,
+        routing_reason: e.routing_reason || null,
+        task_label: e.task_label || null,
+        escalated: Boolean(e.escalated),
+        redactions_applied: Number(e.redactions_applied) || 0,
+        secret_detected: Boolean(e.secret_detected),
+        secret_blocked: Boolean(e.secret_blocked),
+        estimated_cost_usd: Number(e.estimated_cost_usd) || 0,
+        estimated_savings_usd: Number(e.estimated_savings_usd) || 0,
+      }));
+
+    return {
+      session_id: sessionId,
+      days,
+      frontier_rates: {
+        input_per_m: frontierInputPerM,
+        output_per_m: frontierOutputPerM,
+      },
+      total_calls: totalCalls,
+      succeeded_calls: succeededCalls,
+      success_rate_pct: totalCalls > 0 ? Number(((succeededCalls / totalCalls) * 100).toFixed(1)) : 100,
+      local_calls: localCalls,
+      cloud_calls: cloudCalls,
+      adapter_calls: adapterCalls,
+      local_share_pct: totalCalls > 0 ? Number(((localCalls / totalCalls) * 100).toFixed(1)) : 0,
+      avg_latency_ms: totalCalls > 0 ? Math.round(totalLatencyMs / totalCalls) : 0,
+      total_prompt_tokens: totalPromptTokens,
+      total_completion_tokens: totalCompletionTokens,
+      total_offloaded_file_bytes: totalOffloadedFileBytes,
+      context_tokens_avoided: contextTokensAvoided,
+      context_avoided_pct: contextAvoidedPct,
+      total_estimated_cost_usd: Number(totalCostUsd.toFixed(6)),
+      total_frontier_baseline_usd: Number(totalBaselineUsd.toFixed(6)),
+      total_estimated_savings_usd: Number(totalSavingsUsd.toFixed(6)),
+      secrets_detected_total: secretsDetectedTotal,
+      secrets_blocked_total: secretsBlockedTotal,
+      redactions_applied_total: redactionsAppliedTotal,
+      escalations_total: escalationsTotal,
+      rate_limit_hits_total: rateLimitHitsTotal,
+      by_model: byModel,
+      recent_tasks: recentTasks,
+      sessions,
+    };
+  }
+
   return {
     ledgerPath,
     recordEvent,
     isCircuitOpen,
+    isModelCooledDown,
+    getModelReliability,
     getCircuitStates,
+    getRateLimitCooldowns,
     readEntries,
     getScorecard,
+    getSessionStats,
     getTuningHints,
   };
 }

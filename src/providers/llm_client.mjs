@@ -168,12 +168,29 @@ export function normalizeImageAttachments(images = [], deps = {}) {
       if (!ALLOWED_IMAGE_MIME_TYPES.has(mimeType)) {
         throw new Error(`Unsupported image MIME type "${mimeType}" for images[${i}].`);
       }
-      const approxBytes = Math.floor((rawData.length * 3) / 4);
+      const cleanedBase64 = rawData.replace(/\s+/g, "");
+      if (
+        !cleanedBase64 ||
+        cleanedBase64.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(cleanedBase64)
+      ) {
+        throw new Error(`images[${i}] contains invalid base64 characters.`);
+      }
+      const approxBytes = Math.floor((cleanedBase64.length * 3) / 4);
       if (approxBytes > MAX_IMAGE_BYTES) {
         throw new Error(`images[${i}] base64 payload exceeds maximum size.`);
       }
+      const decodedBytes = Buffer.from(cleanedBase64, "base64");
+      if (decodedBytes.length === 0 || decodedBytes.length > MAX_IMAGE_BYTES) {
+        throw new Error(`images[${i}] base64 payload is empty or exceeds maximum size.`);
+      }
+      if (!hasValidImageMagicBytes(decodedBytes, mimeType)) {
+        throw new Error(
+          `Image base64 content does not match "${mimeType}" magic bytes for images[${i}].`
+        );
+      }
       normalized.push({
-        base64: rawData,
+        base64: cleanedBase64,
         mimeType,
         source: "base64",
       });
@@ -242,11 +259,38 @@ function classifyAbortOrTimeout(err, { linked, parentSignal, timeoutMs }) {
   return err;
 }
 
-function createHttpError(status, endpoint, model, rawBody, sanitizeErrFn) {
+export function parseRetryAfterMs(headers, now = Date.now()) {
+  if (!headers) return null;
+  let raw = null;
+  if (typeof headers.get === "function") {
+    raw = headers.get("retry-after");
+  } else if (typeof headers === "object") {
+    raw = headers["retry-after"] ?? headers["Retry-After"] ?? null;
+  }
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    return Math.max(0, dateMs - now);
+  }
+  return null;
+}
+
+function createHttpError(status, endpoint, model, rawBody, sanitizeErrFn, headers = null) {
   const cleanBody = normalizeSanitizedText(sanitizeErrFn(rawBody, 300));
   const err = new Error(`HTTP ${status} from ${endpoint} (${model}): ${cleanBody}`);
   err.status = status;
   err.rawErrorBody = cleanBody;
+  const retryAfterMs = parseRetryAfterMs(headers);
+  if (retryAfterMs !== null) {
+    err.retryAfterMs = retryAfterMs;
+  }
   return err;
 }
 
@@ -331,7 +375,7 @@ async function callOpenAICompatible({
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn);
+      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
     const data = await res.json();
@@ -408,7 +452,7 @@ async function callAnthropic({
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn);
+      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
     const data = await res.json();
@@ -483,7 +527,7 @@ async function callGemini({
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn);
+      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
     const data = await res.json();
@@ -574,7 +618,7 @@ async function callOllamaNative({
 
     if (!res.ok) {
       const errBody = await res.text().catch(() => "");
-      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn);
+      throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
     const data = await res.json();
@@ -638,7 +682,7 @@ export async function callLlm(request, deps = {}) {
   const normalizedImages = normalizeImageAttachments(images, deps);
   const startedAt = Date.now();
   const inputChars = systemPrompt.length + userPrompt.length;
-  const isPaidRequest = locality === "cloud" || costTier !== "free";
+  const isPaidRequest = costTier !== "free";
   const hasBudgetCap =
     isPaidRequest && typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd);
   const baseSpentCostUsd =

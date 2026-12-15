@@ -92,7 +92,20 @@ export async function runStatusTool(args = {}, runtime = {}) {
     adapterSummaries.push(summary);
   }
 
+  const sessionId = runtime.sessionId || null;
   const scorecard = ledger ? ledger.getScorecard() : null;
+  const telemetry =
+    ledger && typeof ledger.getSessionStats === "function"
+      ? ledger.getSessionStats({ sessionId })
+      : null;
+  const telemetry7d =
+    ledger && typeof ledger.getSessionStats === "function"
+      ? ledger.getSessionStats({ days: 7 })
+      : null;
+  const telemetryAll =
+    ledger && typeof ledger.getSessionStats === "function"
+      ? ledger.getSessionStats({})
+      : null;
   const tuningHints =
     includeHints && ledger ? ledger.getTuningHints({ config, hardware }) : undefined;
 
@@ -135,7 +148,11 @@ export async function runStatusTool(args = {}, runtime = {}) {
     })),
     adapters: adapterSummaries,
     managed_local_servers: localManager ? localManager.getManagedState() : {},
+    session_id: sessionId,
     scorecard,
+    ...(telemetry ? { telemetry } : {}),
+    ...(telemetry7d ? { telemetry_7d: telemetry7d } : {}),
+    ...(telemetryAll ? { telemetry_all: telemetryAll } : {}),
     ...(tuningHints !== undefined ? { tuning_hints: tuningHints } : {}),
     ...(updateCheck ? { update_check: updateCheck } : {}),
     provenance,

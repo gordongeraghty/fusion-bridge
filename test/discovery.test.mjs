@@ -426,3 +426,84 @@ test("endpoints.mjs: detectCloudEnvKeys returns boolean flags only without leaki
   assert.ok(Object.values(detected).every((v) => typeof v === "boolean"));
   assert.ok(!JSON.stringify(detected).includes(secretValue));
 });
+
+test("Phase 2: probes cross-OS battery state, GPU temp, and enforces resident-aware VRAM + discrete RAM floor", async () => {
+  // 1. Windows battery + 5-column nvidia-smi with temperature
+  const winBatt = await probeHardware({
+    platform: "win32",
+    osMod: createMockOs({ platform: "win32", totalGib: 32, freeGib: 16 }),
+    execImpl: async (cmd) => {
+      if (cmd === "powershell.exe") {
+        return { stdout: JSON.stringify({ BatteryStatus: 1, EstimatedChargeRemaining: 48 }) };
+      }
+      if (cmd === "nvidia-smi") {
+        return { stdout: "NVIDIA RTX 4070 Laptop, 8192, 6000, 12, 88\n" };
+      }
+      throw new Error(`Unexpected command: ${cmd}`);
+    },
+  });
+  assert.equal(winBatt.power_source, "battery");
+  assert.equal(winBatt.battery_percent, 48);
+  assert.equal(winBatt.gpu_temp_c, 88);
+  // Thermal throttle check
+  assert.equal(checkHardwareHeadroom(winBatt, { ...DEFAULT_CONFIG, max_gpu_temp_c: 85 }).ok, false);
+  assert.equal(checkHardwareHeadroom(winBatt, { ...DEFAULT_CONFIG, max_gpu_temp_c: 90 }).ok, true);
+
+  // 2. macOS Apple Silicon battery + unified memory exempt from discrete free_ram_mib floor
+  const macBatt = await probeHardware({
+    platform: "darwin",
+    osMod: createMockOs({ platform: "darwin", arch: "arm64", cpuModel: "Apple M3 Max", totalGib: 64, freeGib: 0.5 }),
+    execImpl: async (cmd, args) => {
+      if (cmd === "pmset") {
+        return { stdout: "Now drawing from 'Battery Power'\n -InternalBattery-0\t72%; discharging;\n" };
+      }
+      if (cmd === "sysctl" && args.includes("machdep.cpu.brand_string")) return { stdout: "Apple M3 Max\n" };
+      if (cmd === "sysctl" && args.includes("hw.memsize")) return { stdout: `${64 * GIB}\n` };
+      if (cmd === "vm_stat") {
+        return {
+          stdout: "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1048576.\nPages inactive: 1048576.\nPages speculative: 0.\n",
+        };
+      }
+      throw new Error(`Unexpected command: ${cmd}`);
+    },
+  });
+  assert.equal(macBatt.power_source, "battery");
+  assert.equal(macBatt.battery_percent, 72);
+  assert.equal(
+    checkHardwareHeadroom(macBatt, { ...DEFAULT_CONFIG, min_free_ram_mib: 4096 }).ok,
+    true
+  );
+
+  // 3. Discrete GPU low system RAM floor blocks, while resident-aware VRAM skips free check iff modelResident=true
+  const discreteLowRam = {
+    accelerator: "nvidia",
+    gpu_count: 1,
+    unified_memory: false,
+    total_vram_mib: 8192,
+    free_vram_mib: 2048,
+    free_ram_mib: 1024,
+    gpu_utilization_pct: 10,
+  };
+  assert.equal(
+    checkHardwareHeadroom(discreteLowRam, { ...DEFAULT_CONFIG, min_free_ram_mib: 2048 }).ok,
+    false
+  );
+  // Model larger than total_vram_mib always rejected even if serverAlreadyHot
+  assert.equal(
+    checkHardwareHeadroom(
+      { ...discreteLowRam, free_ram_mib: 8192 },
+      DEFAULT_CONFIG,
+      { requiredVramMib: 16384, serverAlreadyHot: true }
+    ).ok,
+    false
+  );
+  // Model fits total VRAM and is already resident in VRAM -> passes despite low free_vram_mib
+  assert.equal(
+    checkHardwareHeadroom(
+      { ...discreteLowRam, free_ram_mib: 8192 },
+      DEFAULT_CONFIG,
+      { requiredVramMib: 6000, modelResident: true, serverAlreadyHot: true }
+    ).ok,
+    true
+  );
+});

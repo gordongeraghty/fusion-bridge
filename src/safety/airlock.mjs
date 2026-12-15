@@ -20,6 +20,8 @@ function normalizeModeToken(value) {
  *   estimatedCostUsd?: number,
  *   confidentialityTier?: "public" | "internal" | "confidential" | "local_only" | "local-only",
  *   secretDetected?: boolean,
+ *   publicOnly?: boolean,
+ *   hasImages?: boolean,
  *   config?: object
  * }} params
  * @returns {{ allowed: boolean, reason: string | null, code: string | null }}
@@ -31,6 +33,8 @@ export function evaluateAirlock({
   estimatedCostUsd = 0,
   confidentialityTier = "internal",
   secretDetected = false,
+  publicOnly = false,
+  hasImages = false,
   config,
 } = {}) {
   const cfg = config ?? DEFAULT_CONFIG;
@@ -73,15 +77,36 @@ export function evaluateAirlock({
         code: "PRIVACY_AIRLOCK_BLOCKED",
       };
     }
+    if (Boolean(publicOnly) && confTier !== "public") {
+      return {
+        allowed: false,
+        reason: `External egress to public_only backend requires confidentialityTier="public" (got "${confidentialityTier}").`,
+        code: "PRIVACY_AIRLOCK_BLOCKED",
+      };
+    }
   }
 
-  // 2. Secret-Detection Egress Block (G12)
+  // 2. Secret-Detection & Uninspected Image Egress Block (G12)
   if (isExternalEgress && Boolean(secretDetected) && blockCloudOnSecret) {
     return {
       allowed: false,
       reason:
         "External egress blocked because sensitive content or secrets were detected (block_cloud_on_secret=true).",
       code: "SECRET_EGRESS_BLOCKED",
+    };
+  }
+  if (
+    isExternalEgress &&
+    Boolean(hasImages) &&
+    blockCloudOnSecret &&
+    confTier !== "public" &&
+    cfg.allow_cloud_images !== true
+  ) {
+    return {
+      allowed: false,
+      reason:
+        "External image egress blocked because images cannot be regex-scanned for secrets unless confidentiality=\"public\" or allow_cloud_images=true.",
+      code: "IMAGE_EGRESS_BLOCKED",
     };
   }
 
@@ -107,10 +132,10 @@ export function evaluateAirlock({
   const normalizedCostTier = typeof costTier === "string" ? costTier.trim().toLowerCase() : "free";
   const isPaidRequest = normalizedCostTier !== "free" || numericCost > 0;
 
-  if ((isPaidRequest || effectiveLocality === "cloud") && !cloudSpendOptIn) {
+  if (isPaidRequest && !cloudSpendOptIn) {
     return {
       allowed: false,
-      reason: "Cloud or paid spend is blocked until cloud_spend_opt_in is explicitly enabled.",
+      reason: "Paid spend is blocked until cloud_spend_opt_in is explicitly enabled.",
       code: "CLOUD_SPEND_OPT_IN_REQUIRED",
     };
   }

@@ -1,5 +1,6 @@
 import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
 import { routeAndExecute } from "../router/capability_router.mjs";
+import { loadGuardedFilePaths } from "../safety/path_guard.mjs";
 
 const UNCERTAIN_REFUSAL_MARKER = "[UNCERTAIN_REFUSAL]";
 
@@ -46,10 +47,13 @@ function detectRefusal(text) {
 }
 
 export async function runDelegateTool(args = {}, runtime = {}) {
+  const explicitConfidentiality = Object.hasOwn(args, "confidentiality") && args.confidentiality !== undefined;
   const {
     task,
     content = "",
     context = "",
+    file_paths = [],
+    continuation_id = null,
     images = [],
     modality,
     tier = "auto",
@@ -64,28 +68,55 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     model = null,
   } = args;
 
+  const continuationStore = runtime.continuationStore || null;
+  const contTurn = continuationStore
+    ? continuationStore.resolveTurn({
+        continuationId: continuation_id,
+        requestedConfidentiality: confidentiality,
+        explicitConfidentiality,
+      })
+    : null;
+
+  const effectiveConfidentiality = contTurn ? contTurn.effectiveConfidentiality : confidentiality;
+  const effectiveContext = [contTurn?.priorContext, context].filter(Boolean).join("\n\n");
+
+  const offloaded = loadGuardedFilePaths(file_paths, runtime.pathGuardOptions);
+  const effectiveContent = [content, offloaded.mergedText].filter(Boolean).join("\n\n");
+
   const systemPrompt = buildDelegateSystemPrompt({
     accept,
     constraints,
     refuseIfUncertain: Boolean(refuse_if_uncertain),
   });
 
+  const resolvedModality = modality || (Array.isArray(images) && images.length > 0 ? "image" : "text");
+  const taskLabel =
+    offloaded.loadedFiles.length > 0
+      ? `delegate (${offloaded.loadedFiles.length} file(s), ${resolvedModality})`
+      : `delegate (${resolvedModality})`;
+
   const routed = await routeAndExecute(
     {
       toolName: "fusion_delegate",
       systemPrompt,
       task,
-      content,
-      context,
+      content: effectiveContent,
+      context: effectiveContext,
       images,
-      modality: modality || (Array.isArray(images) && images.length > 0 ? "image" : "text"),
+      modality: resolvedModality,
       tier,
-      confidentiality,
+      confidentiality: effectiveConfidentiality,
       escalate: Boolean(escalate),
       maxEscalations: max_escalations,
       maxCostUsd: max_cost_usd,
       backendId: backend_id,
       modelOverride: model,
+      filePathsCount: offloaded.loadedFiles.length,
+      offloadedFileBytes: offloaded.totalBytes,
+      taskLabel,
+      accept,
+      constraints,
+      forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
       signal: runtime.signal,
       onProgress: runtime.onProgress,
       shouldEscalate: (res) => {
@@ -101,6 +132,17 @@ export async function runDelegateTool(args = {}, runtime = {}) {
 
   const finalRefusal = detectRefusal(routed.text);
 
+  const activeContinuationId = continuationStore && contTurn
+    ? continuationStore.commitTurn({
+        continuationId: contTurn.continuationId,
+        tool: "fusion_delegate",
+        task,
+        responseText: routed.text,
+        effectiveConfidentiality,
+        secretDetected: Boolean(routed.secret_detected || contTurn.inheritedSecretDetected),
+      })
+    : undefined;
+
   const provenance = buildProvenanceEnvelope({
     backend_used: routed.backend_used,
     model_used: routed.model_used,
@@ -112,6 +154,8 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     secret_detected: routed.secret_detected,
     estimated_cost_usd: routed.estimated_cost_usd,
     latency_ms: routed.latency_ms,
+    routing_reason: routed.routing_reason,
+    continuation_id: activeContinuationId,
   });
 
   return {
@@ -126,6 +170,8 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     },
     context_floor_bumped: routed.context_floor_bumped,
     context_floor_reason: routed.context_floor_reason,
+    ...(routed.routing_reason ? { routing_reason: routed.routing_reason } : {}),
+    ...(activeContinuationId ? { continuation_id: activeContinuationId } : {}),
     packed: routed.packed,
     dropped_files: routed.dropped_files,
     provenance,

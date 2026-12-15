@@ -7,7 +7,7 @@ import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoints.mjs";
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
-import { arbitrateCritiques, parseCritiqueVerdict } from "../src/tools/critique.mjs";
+import { arbitrateCritiques, parseCritiqueVerdict, runCritiqueTool } from "../src/tools/critique.mjs";
 import { runDispatchTool } from "../src/tools/dispatch.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
@@ -739,6 +739,312 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.ok(peakConcurrency >= 2);
       assert.equal(body.succeeded, 3);
       assert.equal(body.provenance.verification_needed, true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Phase 3: fusion_critique with file_paths-only preserves P0 anchor verification", async () => {
+    const dir = makeTempDir("fusion-critique-files-");
+    try {
+      const targetFile = path.join(dir, "auth.mjs");
+      fs.writeFileSync(targetFile, "export function checkToken(t) { return t === 'admin'; }\n", "utf8");
+
+      const cfg = validateConfig({ active_preset: "local-only" }).config;
+      const res = await runCritiqueTool(
+        {
+          file_paths: ["auth.mjs"],
+          lenses: ["security"],
+          tier: "deep",
+        },
+        {
+          config: cfg,
+          candidates: makeMockCandidates(),
+          hardware: { accelerator: "cpu-only", gpu_count: 0, gpus: [] },
+          pathGuardOptions: { allowedRoots: [dir], baseDir: dir },
+          deps: {
+            callLlm: async (req) => ({
+              ok: true,
+              model: req.model,
+              text: JSON.stringify({
+                verdict: "REFUTED",
+                summary: "Hardcoded admin token check.",
+                findings: [
+                  {
+                    severity: "P0",
+                    lens: "security",
+                    location: "auth.mjs:1",
+                    claim: "Hardcoded admin token comparison.",
+                    evidence: "return t === 'admin'",
+                    patch_guidance: "Use constant-time secret verification.",
+                  },
+                ],
+              }),
+              usage: { promptTokens: 50, completionTokens: 40 },
+              estimatedCostUsd: 0,
+              latencyMs: 10,
+            }),
+          },
+        }
+      );
+
+      assert.equal(res.verdict, "REFUTED");
+      assert.equal(res.findings[0].severity, "P0");
+      assert.equal(res.findings[0].anchored, true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Phase 4.2: continuation_id recalls redacted prior turns, ratchets confidentiality, rejects downgrades, and blocks Turn-2 cloud after Turn-1 secret", async () => {
+    const dir = makeTempDir("fusion-cont-");
+    try {
+      const cfg = validateConfig({
+        active_preset: "budget-hybrid",
+        block_cloud_on_secret: true,
+      }).config;
+
+      const seenContexts = [];
+      const seenLocalities = [];
+      const server = createMcpServer({
+        config: cfg,
+        configDir: dir,
+        candidates: makeMockCandidates(),
+        hardware: { accelerator: "cpu-only", gpu_count: 0, gpus: [] },
+        send: () => {},
+        deps: {
+          callLlm: async (req) => {
+            seenContexts.push(req.userPrompt);
+            seenLocalities.push(req.locality);
+            return {
+              ok: true,
+              model: req.model,
+              text: `Reply for ${req.model}`,
+              usage: { promptTokens: 30, completionTokens: 10 },
+              estimatedCostUsd: 0,
+              latencyMs: 5,
+            };
+          },
+        },
+      });
+
+      // Turn 1: internal local call containing a secret
+      const t1 = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 50,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Inspect local config",
+              content: `API_KEY=${["sk-", "proj-TurnOneSecretKey1234567890"].join("")}`,
+              tier: "fast",
+              confidentiality: "internal",
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(t1.result.isError, false);
+      const contId = t1.result.structuredContent.continuation_id;
+      assert.ok(contId && contId.startsWith("cont_"));
+      assert.equal(seenLocalities[0], "local");
+
+      // Turn 2: attempt to route same continuation_id to cloud (openai) -> MUST be blocked by inherited secret ratchet,
+      // and prior context must be redacted
+      const t2Blocked = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 51,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Follow up on cloud",
+              continuation_id: contId,
+              backend_id: "openai",
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(t2Blocked.result.isError, true);
+      assert.equal(t2Blocked.result.structuredContent.code, "AIRLOCK_SECRET_DETECTED");
+
+      // Turn 2b: escalate confidentiality to local_only and run locally -> succeeds & includes prior turn
+      const t2Local = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 52,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Follow up locally",
+              continuation_id: contId,
+              tier: "fast",
+              confidentiality: "local_only",
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(t2Local.result.isError, false);
+      assert.ok(seenContexts[1].includes("[Turn 1 | fusion_delegate]"));
+      assert.equal(seenContexts[1].includes("TurnOneSecretKey"), false);
+
+      // Turn 3: attempting to downgrade from local_only -> public fails
+      const t3Downgrade = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 53,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Downgrade attempt",
+              continuation_id: contId,
+              confidentiality: "public",
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(t3Downgrade.result.isError, true);
+      assert.equal(t3Downgrade.result.structuredContent.code, "CONTINUATION_CONFIDENTIALITY_DOWNGRADE");
+
+      // Unknown continuation_id fails explicitly
+      const tUnknown = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 54,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Unknown handle",
+              continuation_id: "cont_does_not_exist",
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(tUnknown.result.isError, true);
+      assert.equal(tUnknown.result.structuredContent.code, "CONTINUATION_NOT_FOUND");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Phase 4.4: exposes ui://fusion-bridge/dashboard.html MCP App resource and live session telemetry via fusion_status", async () => {
+    const dir = makeTempDir("fusion-mcp-app-");
+    try {
+      const cfg = validateConfig({ active_preset: "local-only" }).config;
+      const server = createMcpServer({
+        config: cfg,
+        configDir: dir,
+        sessionId: "sess_ui_test",
+        candidates: makeMockCandidates(),
+        hardware: {
+          platform: "win32",
+          accelerator: "nvidia",
+          gpu_count: 1,
+          total_vram_mib: 8192,
+          free_vram_mib: 6144,
+          total_ram_mib: 32768,
+          free_ram_mib: 20480,
+          power_source: "ac",
+        },
+        send: () => {},
+        deps: {
+          probeLocalEndpoints: async () => [],
+          detectCloudEnvKeys: () => ({}),
+          callLlm: async (req) => ({
+            ok: true,
+            model: req.model,
+            text: "Bounded result",
+            usage: { promptTokens: 20_000, completionTokens: 2_000 },
+            estimatedCostUsd: 0,
+            latencyMs: 15,
+          }),
+        },
+      });
+
+      const initRes = await server.handleMessage(
+        { jsonrpc: "2.0", id: 60, method: "initialize", params: {} },
+        { emit: false }
+      );
+      assert.deepEqual(initRes.result.capabilities, { tools: {}, resources: {} });
+
+      const listTools = await server.handleMessage(
+        { jsonrpc: "2.0", id: 61, method: "tools/list", params: {} },
+        { emit: false }
+      );
+      const statusTool = listTools.result.tools.find((t) => t.name === "fusion_status");
+      assert.equal(statusTool._meta?.ui?.resourceUri, "ui://fusion-bridge/dashboard.html");
+      assert.ok(Array.isArray(statusTool._meta?.["com.google.antigravity/ui"]?.entrypoints));
+
+      const resList = await server.handleMessage(
+        { jsonrpc: "2.0", id: 62, method: "resources/list", params: {} },
+        { emit: false }
+      );
+      assert.equal(resList.result.resources[0].uri, "ui://fusion-bridge/dashboard.html");
+      assert.equal(resList.result.resources[0].mimeType, "text/html;profile=mcp-app");
+
+      const resRead = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 63,
+          method: "resources/read",
+          params: { uri: "ui://fusion-bridge/dashboard.html" },
+        },
+        { emit: false }
+      );
+      const html = resRead.result.contents[0].text;
+      assert.match(html, /Fusion Bridge Telemetry/);
+      assert.match(html, /ui\/initialize/);
+      assert.match(html, /telemetry_7d/);
+      assert.match(html, /version:\s*"2\.0\.1"/);
+      // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
+      assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
+
+      // Execute a delegated task, then check fusion_status telemetry without raw prompt leakage
+      await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 64,
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "SECRET_RAW_PROMPT_SHOULD_NOT_BE_IN_LEDGER",
+              tier: "fast",
+            },
+          },
+        },
+        { emit: false }
+      );
+
+      const statusRes = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: 65,
+          method: "tools/call",
+          params: { name: "fusion_status", arguments: {} },
+        },
+        { emit: false }
+      );
+      const sc = statusRes.result.structuredContent;
+      assert.equal(sc.session_id, "sess_ui_test");
+      assert.equal(sc.telemetry.total_calls, 1);
+      assert.equal(sc.telemetry_7d.total_calls, 1);
+      assert.equal(sc.telemetry.by_model[0].model, "gemma4-26b");
+      assert.equal(sc.telemetry.total_estimated_savings_usd, 0.09);
+      assert.equal(
+        JSON.stringify(sc.telemetry).includes("SECRET_RAW_PROMPT_SHOULD_NOT_BE_IN_LEDGER"),
+        false
+      );
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

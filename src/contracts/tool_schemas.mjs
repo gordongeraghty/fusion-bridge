@@ -8,6 +8,8 @@ export const CORE_TOOL_NAMES = Object.freeze([
 ]);
 
 export const DISPATCH_TOOL_NAME = "fusion_dispatch";
+export const DASHBOARD_RESOURCE_URI = "ui://fusion-bridge/dashboard.html";
+export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 
 export const REFUTATION_LENSES = Object.freeze([
   "correctness",
@@ -62,6 +64,17 @@ export const TOOL_SCHEMAS = deepFreeze({
         },
       },
     },
+    _meta: {
+      ui: {
+        resourceUri: DASHBOARD_RESOURCE_URI,
+      },
+      "com.google.antigravity/ui": {
+        entrypoints: [
+          { type: "aux_pane", title: "Fusion Bridge" },
+          { type: "global", title: "Fusion Bridge" },
+        ],
+      },
+    },
   },
   fusion_delegate: {
     name: "fusion_delegate",
@@ -87,6 +100,23 @@ export const TOOL_SCHEMAS = deepFreeze({
           type: "string",
           maxLength: 2000000,
           description: "Supporting repository or specification context.",
+        },
+        file_paths: {
+          type: "array",
+          minItems: 0,
+          maxItems: 32,
+          description: "Optional guarded workspace text file paths to read, redact, and pack inside fusion-bridge.",
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 4096,
+          },
+        },
+        continuation_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "Optional ephemeral in-memory session continuation handle returned by a prior turn.",
         },
         images: {
           type: "array",
@@ -188,7 +218,7 @@ export const TOOL_SCHEMAS = deepFreeze({
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: ["content"],
+      required: [],
       properties: {
         content: {
           type: "string",
@@ -196,10 +226,27 @@ export const TOOL_SCHEMAS = deepFreeze({
           maxLength: 2000000,
           description: "Artifact, diff, plan, or code to critique.",
         },
+        file_paths: {
+          type: "array",
+          minItems: 0,
+          maxItems: 32,
+          description: "Optional guarded workspace text file paths to critique directly.",
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 4096,
+          },
+        },
         context: {
           type: "string",
           maxLength: 2000000,
           description: "Supporting specification or repository context.",
+        },
+        continuation_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description: "Optional ephemeral in-memory session continuation handle returned by a prior turn.",
         },
         lenses: {
           type: "array",
@@ -469,6 +516,13 @@ export function validateToolArguments(toolName, args = {}) {
   const schema = TOOL_SCHEMAS[toolName].inputSchema;
   const errors = [];
   validateSchemaNode(schema, args, "$", errors);
+  if (toolName === "fusion_critique" && isPlainObject(args)) {
+    const hasContent = typeof args.content === "string" && args.content.length > 0;
+    const hasFiles = Array.isArray(args.file_paths) && args.file_paths.length > 0;
+    if (!hasContent && !hasFiles) {
+      errors.push("$.content: either non-empty content or non-empty file_paths is required.");
+    }
+  }
   return {
     ok: errors.length === 0,
     errors,
@@ -485,6 +539,9 @@ export function buildProvenanceEnvelope(meta = {}) {
   const safeMeta = isPlainObject(meta) ? meta : {};
   const chain = safeMeta.escalationChain ?? safeMeta.escalation_chain;
 
+  const routingReason = safeMeta.routingReason ?? safeMeta.routing_reason;
+  const continuationId = safeMeta.continuationId ?? safeMeta.continuation_id;
+
   return {
     schema_version: 1,
     backend_used: safeMeta.backend_used ?? safeMeta.backendUsed ?? "unknown",
@@ -497,6 +554,12 @@ export function buildProvenanceEnvelope(meta = {}) {
     secret_detected: Boolean(safeMeta.secretDetected ?? safeMeta.secret_detected),
     estimated_cost_usd: Number(safeMeta.estimatedCostUsd ?? safeMeta.estimated_cost_usd ?? 0),
     latency_ms: Number(safeMeta.latencyMs ?? safeMeta.latency_ms ?? 0),
+    ...(typeof routingReason === "string" && routingReason.length > 0
+      ? { routing_reason: routingReason }
+      : {}),
+    ...(typeof continuationId === "string" && continuationId.length > 0
+      ? { continuation_id: continuationId }
+      : {}),
     verification_needed: true,
   };
 }

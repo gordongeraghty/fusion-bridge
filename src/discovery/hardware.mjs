@@ -1,10 +1,18 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { promisify } from "node:util";
 
 const defaultExecFileAsync = promisify(execFile);
 
 const MIB = 1024 * 1024;
+const HARDWARE_CACHE_TTL_MS = 7500;
+let hardwareCache = { timestamp: 0, value: null };
+
+export function clearHardwareCache() {
+  hardwareCache = { timestamp: 0, value: null };
+}
 
 async function runExecCommand(execFn, cmd, args, timeoutMs = 2000) {
   const result = await execFn(cmd, args, {
@@ -33,8 +41,17 @@ function parseNvidiaSmiCsv(stdout) {
     let totalMib = 0;
     let freeMib = 0;
     let utilPct = 0;
+    let tempC = null;
 
-    if (cols.length >= 4) {
+    if (cols.length >= 5) {
+      name = cols[0] || "NVIDIA GPU";
+      totalMib = Number(cols[1]);
+      freeMib = Number(cols[2]);
+      const parsedUtil = Number(cols[3]);
+      utilPct = Number.isFinite(parsedUtil) ? parsedUtil : 0;
+      const parsedTemp = Number(cols[4]);
+      tempC = Number.isFinite(parsedTemp) ? Math.round(parsedTemp) : null;
+    } else if (cols.length === 4) {
       name = cols[0] || "NVIDIA GPU";
       totalMib = Number(cols[1]);
       freeMib = Number(cols[2]);
@@ -65,6 +82,7 @@ function parseNvidiaSmiCsv(stdout) {
       total_vram_mib: Math.round(totalMib),
       free_vram_mib: Math.max(0, Math.round(freeMib)),
       utilization_pct: Math.max(0, Math.min(100, Math.round(utilPct))),
+      temperature_c: tempC,
       unified_memory: false,
     });
   }
@@ -322,10 +340,97 @@ async function probeDarwinUnifiedMemory(execFn, cpuModel, arch, totalRamMib, fre
  *   gpu_utilization_pct: number
  * }>}
  */
+async function probePowerState({ platform, execFn, fsImpl = fs, timeoutMs = 1500 }) {
+  try {
+    if (platform === "win32") {
+      const out = await runExecCommand(
+        execFn,
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          "Get-CimInstance -ClassName Win32_Battery | Select-Object -First 1 BatteryStatus,EstimatedChargeRemaining | ConvertTo-Json -Compress",
+        ],
+        timeoutMs
+      );
+      const trimmed = String(out || "").trim();
+      if (!trimmed) {
+        return { power_source: "ac", battery_percent: null };
+      }
+      const parsed = JSON.parse(trimmed);
+      const status = Number(parsed?.BatteryStatus);
+      const pct = Number(parsed?.EstimatedChargeRemaining);
+      const batteryPercent = Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : null;
+      // Win32_Battery.BatteryStatus: 1 = Discharging, 2 = AC power (plugged in)
+      if (status === 1) {
+        return { power_source: "battery", battery_percent: batteryPercent };
+      }
+      if (Number.isFinite(status) && status >= 2) {
+        return { power_source: "ac", battery_percent: batteryPercent };
+      }
+      return { power_source: "unknown", battery_percent: batteryPercent };
+    }
+
+    if (platform === "darwin") {
+      const out = await runExecCommand(execFn, "pmset", ["-g", "batt"], timeoutMs);
+      const pctMatch = String(out || "").match(/(\d{1,3})%/);
+      const batteryPercent = pctMatch ? Math.max(0, Math.min(100, Number(pctMatch[1]))) : null;
+      if (/Battery Power/i.test(out)) {
+        return { power_source: "battery", battery_percent: batteryPercent };
+      }
+      if (/AC Power/i.test(out)) {
+        return { power_source: "ac", battery_percent: batteryPercent };
+      }
+      return { power_source: "unknown", battery_percent: batteryPercent };
+    }
+
+    if (platform === "linux") {
+      const base = "/sys/class/power_supply";
+      if (!fsImpl.existsSync(base)) {
+        return { power_source: "unknown", battery_percent: null };
+      }
+      const entries = fsImpl.readdirSync(base);
+      for (const name of entries) {
+        if (!/^BAT/i.test(name)) continue;
+        const statusPath = path.posix.join(base, name, "status");
+        const capPath = path.posix.join(base, name, "capacity");
+        const status = fsImpl.existsSync(statusPath)
+          ? String(fsImpl.readFileSync(statusPath, "utf8")).trim().toLowerCase()
+          : "";
+        const capRaw = fsImpl.existsSync(capPath)
+          ? Number(String(fsImpl.readFileSync(capPath, "utf8")).trim())
+          : Number.NaN;
+        const batteryPercent = Number.isFinite(capRaw)
+          ? Math.max(0, Math.min(100, Math.round(capRaw)))
+          : null;
+        if (status === "discharging") {
+          return { power_source: "battery", battery_percent: batteryPercent };
+        }
+        if (status === "charging" || status === "full" || status === "not charging") {
+          return { power_source: "ac", battery_percent: batteryPercent };
+        }
+      }
+      return { power_source: "unknown", battery_percent: null };
+    }
+  } catch {
+    // Power state probe must never fail hardware discovery
+  }
+  return { power_source: "unknown", battery_percent: null };
+}
+
 export async function probeHardware(options = {}) {
   const osMod = options.osMod ?? os;
   const execFn = options.execImpl ?? defaultExecFileAsync;
+  const fsImpl = options.fsImpl ?? fs;
   const timeoutMs = options.timeoutMs ?? 2000;
+  const hasCustomMock = Boolean(
+    options.execImpl || options.osMod || options.platform || options.arch || options.fsImpl
+  );
+
+  if (!options.refresh && !hasCustomMock && hardwareCache.value && Date.now() - hardwareCache.timestamp < HARDWARE_CACHE_TTL_MS) {
+    return hardwareCache.value;
+  }
 
   const platform =
     options.platform ?? (typeof osMod.platform === "function" ? osMod.platform() : process.platform);
@@ -365,19 +470,25 @@ export async function probeHardware(options = {}) {
     freeRamMib = 0;
   }
 
+  const powerState = await probePowerState({ platform, execFn, fsImpl, timeoutMs });
+
   const buildResult = ({ accelerator, gpu_vendor, unified_memory, gpus }) => {
     const totalVramMib = gpus.reduce((sum, g) => sum + (g.total_vram_mib || 0), 0);
     const freeVramMib = gpus.reduce((sum, g) => sum + (g.free_vram_mib || 0), 0);
     const maxUtilPct =
       gpus.length > 0 ? Math.max(...gpus.map((g) => g.utilization_pct || 0)) : 0;
+    const temps = gpus.map((g) => g.temperature_c).filter((t) => typeof t === "number" && Number.isFinite(t));
+    const maxTempC = temps.length > 0 ? Math.max(...temps) : null;
 
-    return {
+    const result = {
       platform,
       arch,
       cpu_model: cpuModel,
       cpu_cores: cpuCores,
       total_ram_mib: totalRamMib,
       free_ram_mib: freeRamMib,
+      power_source: powerState.power_source,
+      battery_percent: powerState.battery_percent,
       accelerator,
       gpu_vendor,
       gpu_count: gpus.length,
@@ -386,7 +497,12 @@ export async function probeHardware(options = {}) {
       total_vram_mib: totalVramMib,
       free_vram_mib: freeVramMib,
       gpu_utilization_pct: maxUtilPct,
+      gpu_temp_c: maxTempC,
     };
+    if (!hasCustomMock) {
+      hardwareCache = { timestamp: Date.now(), value: result };
+    }
+    return result;
   };
 
   if (platform === "darwin") {
@@ -414,7 +530,7 @@ export async function probeHardware(options = {}) {
       execFn,
       "nvidia-smi",
       [
-        "--query-gpu=name,memory.total,memory.free,utilization.gpu",
+        "--query-gpu=name,memory.total,memory.free,utilization.gpu,temperature.gpu",
         "--format=csv,noheader,nounits",
       ],
       timeoutMs
@@ -470,12 +586,15 @@ export async function probeHardware(options = {}) {
  * @returns {{ ok: boolean, reason?: string }}
  */
 export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
-  const minFreeMib =
-    typeof options.requiredVramMib === "number" && Number.isFinite(options.requiredVramMib)
-      ? options.requiredVramMib
-      : typeof config?.min_free_vram_mib === "number" && Number.isFinite(config.min_free_vram_mib)
-        ? config.min_free_vram_mib
-        : 4096;
+  const hasExplicitRequiredVram =
+    typeof options.requiredVramMib === "number" &&
+    Number.isFinite(options.requiredVramMib) &&
+    options.requiredVramMib > 0;
+  const minFreeMib = hasExplicitRequiredVram
+    ? options.requiredVramMib
+    : typeof config?.min_free_vram_mib === "number" && Number.isFinite(config.min_free_vram_mib)
+      ? config.min_free_vram_mib
+      : 4096;
 
   const maxGpuUtilPct =
     typeof options.maxGpuUtilPct === "number" && Number.isFinite(options.maxGpuUtilPct)
@@ -484,8 +603,21 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
         ? config.max_gpu_util_pct
         : 85;
 
+  const maxGpuTempC =
+    typeof options.maxGpuTempC === "number" && Number.isFinite(options.maxGpuTempC)
+      ? options.maxGpuTempC
+      : typeof config?.max_gpu_temp_c === "number" && Number.isFinite(config.max_gpu_temp_c)
+        ? config.max_gpu_temp_c
+        : 85;
+
+  const minFreeRamMib =
+    typeof config?.min_free_ram_mib === "number" && Number.isFinite(config.min_free_ram_mib)
+      ? config.min_free_ram_mib
+      : 2048;
+
   const managedServerActive = Boolean(options.managedServerActive);
   const serverAlreadyHot = Boolean(options.serverAlreadyHot || managedServerActive);
+  const modelResident = Boolean(options.modelResident);
 
   if (!hardware || typeof hardware !== "object") {
     if (options.requireGpu) {
@@ -542,6 +674,14 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
       ? Math.max(...gpuArray.map((g) => Number(g?.utilization_pct ?? g?.utilizationPct ?? 0)))
       : 0;
 
+  const totalVramMib = Number(
+    hardware.total_vram_mib ??
+      hardware.totalVramMib ??
+      hardware.gpu?.total_vram_mib ??
+      (gpuArray.length > 0
+        ? gpuArray.reduce((sum, g) => sum + Number(g?.total_vram_mib ?? g?.totalVramMib ?? 0), 0)
+        : 0)
+  );
   const freeVramMib = Number(
     hardware.free_vram_mib ??
       hardware.freeVramMib ??
@@ -557,11 +697,39 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
       hardware.gpu?.utilizationPct ??
       maxGpuArrayUtil
   );
+  const gpuTempC = hardware.gpu_temp_c ?? hardware.gpuTempC ?? null;
+  const freeRamMib = Number(hardware.free_ram_mib ?? hardware.freeRamMib ?? 0);
+  const isUnifiedMemory = Boolean(hardware.unified_memory);
 
-  if (!serverAlreadyHot && minFreeMib > 0 && Number.isFinite(freeVramMib) && freeVramMib < minFreeMib) {
+  if (maxGpuTempC > 0 && typeof gpuTempC === "number" && Number.isFinite(gpuTempC) && gpuTempC > maxGpuTempC) {
+    return {
+      ok: false,
+      reason: `GPU temperature (${gpuTempC}°C) exceeds max_gpu_temp_c (${maxGpuTempC}°C).`,
+    };
+  }
+
+  // Static per-model VRAM fit: skip models larger than total physical VRAM
+  if (hasExplicitRequiredVram && Number.isFinite(totalVramMib) && totalVramMib > 0 && minFreeMib > totalVramMib) {
+    return {
+      ok: false,
+      reason: `Model footprint (${minFreeMib} MiB) exceeds total GPU/unified memory (${totalVramMib} MiB).`,
+    };
+  }
+
+  // Live VRAM headroom: if explicit model VRAM is provided, check whenever target model is not already resident
+  const skipVramFreeCheck = hasExplicitRequiredVram ? modelResident : serverAlreadyHot;
+  if (!skipVramFreeCheck && minFreeMib > 0 && Number.isFinite(freeVramMib) && freeVramMib < minFreeMib) {
     return {
       ok: false,
       reason: `Insufficient free GPU/unified memory (${freeVramMib} MiB free, need >= ${minFreeMib} MiB).`,
+    };
+  }
+
+  // Discrete-GPU system RAM floor prevents GGUF mmap swap freezes (skip on Apple Silicon unified_memory)
+  if (!isUnifiedMemory && !serverAlreadyHot && minFreeRamMib > 0 && Number.isFinite(freeRamMib) && freeRamMib > 0 && freeRamMib < minFreeRamMib) {
+    return {
+      ok: false,
+      reason: `Insufficient free system RAM on GPU host (${freeRamMib} MiB free, need >= ${minFreeRamMib} MiB).`,
     };
   }
 
