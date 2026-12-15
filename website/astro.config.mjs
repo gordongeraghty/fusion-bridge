@@ -29,6 +29,11 @@ export default defineConfig({
         ko: { label: "한국어", lang: "ko" },
         "zh-cn": { label: "简体中文", lang: "zh-CN" },
       },
+      expressiveCode: {
+        defaultProps: {
+          wrap: true,
+        },
+      },
       customCss: ["./src/styles/custom.css"],
       head: [
         {
