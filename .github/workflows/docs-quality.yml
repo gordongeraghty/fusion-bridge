@@ -94,6 +94,7 @@ jobs:
         uses: errata-ai/vale-action@v3
         with:
           files: '["README.md", "docs/README.md", "docs/quick-start.md", "docs/configuration.md", "docs/providers.md", "docs/cli-reference.md", "docs/troubleshooting.md", "docs/ARCHITECTURE.md", "docs/ROADMAP.md", "docs/SECURITY_AND_PORTABILITY.md", "website/src/content/docs/index.mdx", "website/src/content/docs/tutorials", "website/src/content/docs/guides", "website/src/content/docs/reference", "website/src/content/docs/explanation"]'
+          min_alert_level: error
           fail_on_error: false
 
   layer3-nightly-external-links:
