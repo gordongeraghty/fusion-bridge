@@ -19,6 +19,12 @@ fusion-bridge doctor --offline
 fusion-bridge status
 fusion-bridge status --json
 
+# Print cost savings, context avoided, and per-model usage from ledger.jsonl
+fusion-bridge stats --session
+fusion-bridge stats --days 7
+fusion-bridge stats --all
+fusion-bridge stats --all --json
+
 # Print version or help
 fusion-bridge --version
 fusion-bridge --help
@@ -28,23 +34,23 @@ fusion-bridge --help
 
 ### `fusion_status`
 
-Discovers live GPU/CPU headroom, local inference servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and the local Savings and Health Scorecard.
+Discovers live GPU/CPU headroom, battery/thermal status, local inference servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and session/7-day/all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`, `scorecard`). Also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
 
-- Key parameter: `refresh` (boolean, bypasses endpoint negative cache).
+- Parameters: `refresh` (boolean, bypasses endpoint/hardware caches), `include_hints` (boolean, defaults to `true`).
 
 ### `fusion_delegate`
 
 Offloads bounded `text` or `image` subtasks with explicit acceptance contracts.
 
 - Required: `task` (string).
-- Common parameters: `content`, `context`, `images` (guarded paths or base64), `modality`, `tier` (`"fast" | "deep" | "frontier"`), `confidentiality` (`"local_only" | "internal" | "public"`), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (max `2`), `max_cost_usd`, `backend_id`, `model`.
+- Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte verification), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"local_only" | "internal" | "public"`), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (max `2`), `max_cost_usd`, `backend_id`, `model`.
 
 ### `fusion_critique`
 
 Runs cross-family adversarial reviews with structured JSON arbitration (`VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`).
 
-- Required: `content` (string).
-- Common parameters: `context`, `lenses` (`["correctness", "security", "hallucination", "scope_drift"]`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier`, `confidentiality`, `escalate`.
+- Required: non-empty `content` or `file_paths`.
+- Common parameters: `content`, `file_paths`, `continuation_id`, `context`, `lenses` (`["correctness", "security", "hallucination", "scope_drift"]`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier`, `confidentiality`, `escalate`.
 
 ### `fusion_fanout`
 
@@ -75,4 +81,4 @@ Every tool response attaches provenance metadata:
 }
 ```
 
-Because `verification_needed` is always `true`, host agents must treat delegated outputs as claims and verify file paths and tests locally.
+Because `verification_needed` is always `true`, host agents must treat delegated outputs as claims and verify file paths and tests locally. Responses may also include `routing_reason` and `continuation_id` when structural auto-grading or multi-turn continuity is used.

@@ -20,6 +20,7 @@ Get Fusion Bridge running and verify your first local reply first. Once `doctor`
 | Set up dual-model `llama-server` Router Mode or Ollama on your GPU | [Provider cookbook](providers.md) |
 | Offload bounded subtasks from your primary agent (`/fusion-offload`) | [Fusion offload skill](../skills/fusion-offload/SKILL.md) |
 | Run cross-family code and spec reviews (`/cross-critique`) | [Cross-critique skill](../skills/cross-critique/SKILL.md) |
+| View session/all-time savings and model usage (`/fusion-stats`) | [Fusion stats skill](../skills/fusion-stats/SKILL.md) |
 | Plug in Colab, Modal, RunPod, Slurm, or custom scripts (`fusion_dispatch`) | [Compute adapter templates](../adapters/examples/README.md) |
 | Copy ready-made workflows for daily dev and research | [Community recipes](../recipes/README.md) |
 
@@ -29,7 +30,7 @@ Get Fusion Bridge running and verify your first local reply first. Once `doctor`
 | :--- | :--- |
 | Interactive setup builder, walkthrough, and safety simulator | [Interactive docs site](https://gordongeraghty.github.io/fusion-bridge/) |
 | Architecture and capability routing design | [Architecture specification](ARCHITECTURE.md) |
-| Planned zero-dependency improvements and non-goals | [Improvement roadmap](ROADMAP.md) |
+| Zero-dependency roadmap (Phases 1–4 shipped in `v2.1.0`) and non-goals | [Improvement roadmap](ROADMAP.md) |
 | `G1` through `G12` security and cross-OS audit | [Security and portability audit](SECURITY_AND_PORTABILITY.md) |
 | Universal instructions for MCP host agents | [Host agent guide](../AGENTS.md) |
 | Vulnerability reporting and Layer-1 guarantees | [Security policy](../SECURITY.md) |

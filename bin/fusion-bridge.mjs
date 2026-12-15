@@ -23,7 +23,7 @@ function readPackageVersion() {
   } catch {
     // Fallback to frozen version string
   }
-  return "2.0.1";
+  return "2.1.0";
 }
 
 export const CLI_VERSION = readPackageVersion();

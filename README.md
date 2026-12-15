@@ -99,6 +99,10 @@ npx -y fusion-bridge@latest doctor
 
 # Air-gapped verification (no network calls)
 npx -y fusion-bridge@latest doctor --offline
+
+# Inspect session or all-time savings, context avoided, and model usage
+npx -y fusion-bridge@latest stats --session
+npx -y fusion-bridge@latest stats --all
 ```
 
 ---
@@ -109,13 +113,34 @@ npx -y fusion-bridge@latest doctor --offline
 
 | Task | MCP tool | What it does |
 | :--- | :--- | :--- |
-| Check GPUs, local servers, and savings | `fusion_status` | Probes NVIDIA, Apple Silicon, AMD, or CPU headroom, active preset, circuit breakers, and your local Savings Scorecard. |
-| Offload boilerplate, logs, or screenshots | `fusion_delegate` | Runs bounded `text` or `image` tasks with explicit `accept` and `constraints` fields, plus optional `escalate: true`. |
-| Review a diff or plan across model families | `fusion_critique` | Audits code or specs using `correctness`, `security`, `hallucination`, and `scope_drift` lenses with structured JSON arbitration. |
+| Check GPUs, local servers, and savings | `fusion_status` | Probes NVIDIA, Apple Silicon, AMD, or CPU headroom, active preset, circuit breakers, live session/7-day/all-time telemetry, and the interactive MCP App (`ui://fusion-bridge/dashboard.html`). |
+| Offload boilerplate, logs, or screenshots | `fusion_delegate` | Runs bounded `text` or `image` tasks with guarded `file_paths` offload, ephemeral `continuation_id`, structural `tier: "auto"` routing, `accept`/`constraints`, and optional `escalate: true`. |
+| Review a diff or plan across model families | `fusion_critique` | Audits diffs or guarded `file_paths` using `correctness`, `security`, `hallucination`, and `scope_drift` lenses with structured JSON arbitration and `continuation_id` support. |
 | Run parallel critiques or batch subtasks | `fusion_fanout` | Runs multiple tasks in one call: parallel on cloud or multi-GPU hosts, serialized on a single GPU. |
 | Launch external GPU or cluster jobs | `fusion_dispatch` | Appears in `tools/list` only after you enable a CLI or HTTP adapter (Colab, Kaggle, Modal, RunPod, Slurm). |
 
-You can also use the included [/fusion-offload](skills/fusion-offload/SKILL.md) and [/cross-critique](skills/cross-critique/SKILL.md) skills, or delegate noisy symbol searches and test runs to the [@repo-scout](agents/repo-scout.md) and [@test-runner](agents/test-runner.md) subagents.
+You can also use the included [/fusion-offload](skills/fusion-offload/SKILL.md), [/cross-critique](skills/cross-critique/SKILL.md), and [/fusion-stats](skills/fusion-stats/SKILL.md) skills, or delegate noisy symbol searches and test runs to the [@repo-scout](agents/repo-scout.md) and [@test-runner](agents/test-runner.md) subagents.
+
+---
+
+## Telemetry dashboard and savings CLI
+
+`fusion-bridge` ships a zero-dependency MCP App (`ui://fusion-bridge/dashboard.html`) and a terminal `stats` command so you can inspect dollar savings, frontier context avoided, per-model efficiency, hardware headroom, and Layer-1 safety events per session, over the last 7 days, or all-time:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-light.svg">
+  <img width="100%" alt="Fusion Bridge Telemetry Dashboard showing Frontier Spend Saved, Frontier Context Avoided, Local Execution Share, Layer-1 Safety events, per-model efficiency bars, Machine and VRAM Guard, Session Task Feed, and Provenance Inspector" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-light.svg">
+</picture>
+
+- **In Antigravity:** open **Fusion Bridge** from the side-pane `+` menu or left sidebar (or call `fusion_status` / `/fusion-stats`).
+- **In any terminal:**
+
+```bash
+npx -y fusion-bridge@latest stats --session
+npx -y fusion-bridge@latest stats --days 7
+npx -y fusion-bridge@latest stats --all --json
+```
 
 ---
 
