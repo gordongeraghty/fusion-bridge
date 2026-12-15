@@ -22,6 +22,21 @@
     <a href="https://gordongeraghty.github.io/fusion-bridge/"><img src="https://img.shields.io/badge/docs-interactive%20workbench-1d5fa7.svg" alt="Interactive Docs"></a>
     <a href="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge"><img src="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/score.svg" alt="Fusion Bridge MCP server quality and maintenance score on Glama"></a>
   </p>
+  <p>
+    <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/dm/fusion-bridge?color=1d5fa7&label=npm%20downloads" alt="npm downloads per month"></a>
+    <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/dt/fusion-bridge?color=1d5fa7&label=total%20downloads" alt="npm total downloads"></a>
+    <a href="https://github.com/gordongeraghty/fusion-bridge/stargazers"><img src="https://img.shields.io/github/stars/gordongeraghty/fusion-bridge?style=flat&color=1d5fa7" alt="GitHub stars"></a>
+    <a href="https://github.com/gordongeraghty/fusion-bridge/commits/main"><img src="https://img.shields.io/github/last-commit/gordongeraghty/fusion-bridge?color=1d5fa7" alt="Last commit"></a>
+  </p>
+  <p>
+    <strong>Install in:</strong>
+    <a href="https://cursor.com/en/install-mcp?name=fusion-bridge&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImZ1c2lvbi1icmlkZ2VAbGF0ZXN0Il19"><img src="https://img.shields.io/badge/Cursor-one--click%20install-1d5fa7?logo=cursor&logoColor=white" alt="Install in Cursor"></a>
+    <a href="https://vscode.dev/redirect/mcp/install?name=fusion-bridge&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22fusion-bridge%40latest%22%5D%7D"><img src="https://img.shields.io/badge/VS%20Code-one--click%20install-1d5fa7" alt="Install in VS Code"></a>
+    <a href="#30-second-setup"><img src="https://img.shields.io/badge/Claude%20Code-install-1d5fa7?logo=claude&logoColor=white" alt="Install in Claude Code"></a>
+    <a href="#30-second-setup"><img src="https://img.shields.io/badge/Antigravity-install-1d5fa7" alt="Install in Antigravity"></a>
+    <a href="#30-second-setup"><img src="https://img.shields.io/badge/Windsurf-install-1d5fa7?logo=windsurf&logoColor=white" alt="Install in Windsurf"></a>
+    <a href="#30-second-setup"><img src="https://img.shields.io/badge/Codex-install-1d5fa7" alt="Install in Codex"></a>
+  </p>
 </div>
 
 Fusion Bridge is a local `stdio` MCP server for **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex** on Windows, macOS, and Linux. It sends bounded coding tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), checks code with a second model, and runs safety checks in Node.js code before any data leaves your computer.
