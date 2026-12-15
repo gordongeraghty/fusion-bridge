@@ -556,6 +556,10 @@ test("tool_schemas freezes all 5 MCP inputSchemas and conditionally registers fu
     assert.equal(spec.name, name);
     assert.equal(typeof spec.description, "string");
     assert.ok(spec.description.length > 10);
+    assert.equal(typeof spec.annotations?.readOnlyHint, "boolean");
+    assert.equal(typeof spec.annotations?.destructiveHint, "boolean");
+    assert.equal(typeof spec.annotations?.idempotentHint, "boolean");
+    assert.equal(typeof spec.annotations?.openWorldHint, "boolean");
     assert.equal(spec.inputSchema.type, "object");
     assert.equal(spec.inputSchema.additionalProperties, false);
   }

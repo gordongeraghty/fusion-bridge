@@ -49,6 +49,12 @@ export const TOOL_SCHEMAS = deepFreeze({
     name: "fusion_status",
     description:
       "Report discovered hardware, local and cloud backends, active policy preset, headroom, and local savings/health scorecard.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -80,6 +86,12 @@ export const TOOL_SCHEMAS = deepFreeze({
     name: "fusion_delegate",
     description:
       "Offload a bounded text or image subtask to an eligible local or cloud model tier under Layer-1 safety and budget gates.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -215,6 +227,12 @@ export const TOOL_SCHEMAS = deepFreeze({
     name: "fusion_critique",
     description:
       "Run adversarial cross-model critique using structured refutation lenses and evidence-backed verdicts.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -284,6 +302,12 @@ export const TOOL_SCHEMAS = deepFreeze({
     name: "fusion_fanout",
     description:
       "Execute parallel multi-lens critiques or batched delegated subtasks with hardware-safe concurrency.",
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -350,6 +374,12 @@ export const TOOL_SCHEMAS = deepFreeze({
     name: "fusion_dispatch",
     description:
       "Dispatch probe, route, or compute jobs through a configured CLI or HTTP compute adapter.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,

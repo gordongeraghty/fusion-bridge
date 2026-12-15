@@ -91,7 +91,7 @@ Add `fusion-bridge` to your MCP host config. Your client pulls the latest releas
 | MCP host | Where to add it |
 | :--- | :--- |
 | Antigravity | Add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json). |
-| Claude Code | Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`, or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json). |
+| Claude Code | Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`, or run `/plugin marketplace add gordongeraghty/fusion-bridge` using [.claude-plugin/marketplace.json](.claude-plugin/marketplace.json). |
 | Cursor and Windsurf | Paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`. |
 | Codex | Add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`. |
 
@@ -144,11 +144,17 @@ npx -y fusion-bridge@latest stats --all
 
 You can also use the [/fusion-offload](skills/fusion-offload/SKILL.md), [/cross-critique](skills/cross-critique/SKILL.md), and [/fusion-stats](skills/fusion-stats/SKILL.md) skills, or send noisy searches and test runs to the [@repo-scout](agents/repo-scout.md) and [@test-runner](agents/test-runner.md) subagents.
 
+### Deliberate constraints
+
+- `fusion_dispatch` stays hidden from `tools/list` unless you enable a compute adapter, which keeps host tool-list token overhead small.
+- Every tool response sets `verification_needed: true` so your main agent verifies cited file paths and runs tests before accepting local output.
+- `fusion_fanout` runs tasks one at a time on a single local GPU to prevent out-of-memory errors and desktop freezes.
+
 ---
 
 ## Telemetry dashboard and savings CLI
 
-`fusion-bridge` includes a built-in MCP App (`ui://fusion-bridge/dashboard.html`) and a terminal `stats` command. You can see estimated dollar savings, tokens kept out of your main prompt, per-model speed and cost, hardware headroom, and Layer-1 safety events for one session, 7 days, or all-time:
+`fusion-bridge` includes a built-in MCP App (`ui://fusion-bridge/dashboard.html`) for UI-capable MCP hosts (Antigravity, Claude Desktop, VS Code, Cursor / Grok Build) and a terminal `stats` command for CLI hosts (Claude Code CLI, Codex). You can see estimated dollar savings, tokens kept out of your main prompt, per-model speed and cost, hardware headroom, and Layer-1 safety events for one session, 7 days, or all-time:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-dark.svg">
