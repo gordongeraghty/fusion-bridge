@@ -20,6 +20,7 @@
     <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18.0.0-1d5fa7.svg" alt="Node.js 18 or newer"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1d5fa7.svg" alt="MIT License"></a>
     <a href="https://gordongeraghty.github.io/fusion-bridge/"><img src="https://img.shields.io/badge/docs-interactive%20workbench-1d5fa7.svg" alt="Interactive Docs"></a>
+    <a href="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge"><img src="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/score.svg" alt="Fusion Bridge MCP server quality and maintenance score on Glama"></a>
   </p>
 </div>
 
@@ -237,9 +238,19 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 ## Documentation and contributing
 
 - [Documentation hub](docs/README.md) and [interactive workbench](https://gordongeraghty.github.io/fusion-bridge/)
-- [Glama MCP server listing](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge) (inspect tools and quality score)
 - [Quick start](docs/quick-start.md), [Provider cookbook](docs/providers.md), [Configuration](docs/configuration.md), [CLI and MCP reference](docs/cli-reference.md), and [Troubleshooting](docs/troubleshooting.md)
 - [Universal host agent guide](AGENTS.md) and [Community recipes](recipes/README.md)
 - [Compute adapter templates](adapters/examples/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
 - [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), and [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md) and [MIT License](LICENSE)
+
+---
+
+## Registry and directory listings
+
+- [Official MCP Registry](https://registry.modelcontextprotocol.io/) (`io.github.gordongeraghty/fusion-bridge`)
+- [npm package](https://www.npmjs.com/package/fusion-bridge)
+- [Glama MCP server listing](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge) (inspect tools, quality score, and test online)
+- [Grok Build Directory](https://grok-build.directory/plugins/fusion-bridge)
+
+[![Fusion Bridge MCP server quality and maintenance score on Glama](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/card.svg)](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge)
