@@ -237,6 +237,7 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 ## Documentation and contributing
 
 - [Documentation hub](docs/README.md) and [interactive workbench](https://gordongeraghty.github.io/fusion-bridge/)
+- [Glama MCP server listing](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge) (inspect tools and quality score)
 - [Quick start](docs/quick-start.md), [Provider cookbook](docs/providers.md), [Configuration](docs/configuration.md), [CLI and MCP reference](docs/cli-reference.md), and [Troubleshooting](docs/troubleshooting.md)
 - [Universal host agent guide](AGENTS.md) and [Community recipes](recipes/README.md)
 - [Compute adapter templates](adapters/examples/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
