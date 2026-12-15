@@ -1015,8 +1015,11 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.equal(/\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(html), false);
 
       // Verify dashboard script renders untrusted telemetry via textContent without innerHTML
-      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-      assert.ok(scriptMatch, "dashboard.html should contain an inline <script>");
+      const scriptOpen = "<script>";
+      const scriptStart = html.indexOf(scriptOpen);
+      const scriptEnd = html.indexOf("</script>", scriptStart + scriptOpen.length);
+      assert.ok(scriptStart !== -1 && scriptEnd !== -1, "dashboard.html should contain an inline <script>");
+      const scriptBody = html.slice(scriptStart + scriptOpen.length, scriptEnd);
       const makeMockNode = (tagName = "div") => {
         const node = {
           tagName: tagName.toUpperCase(),
@@ -1094,7 +1097,7 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         addEventListener: (ev, fn) => listeners.set(ev, fn),
       };
       mockWindow.parent = mockWindow;
-      vm.runInNewContext(scriptMatch[1], {
+      vm.runInNewContext(scriptBody, {
         document: mockDocument,
         window: mockWindow,
         setTimeout: () => 0,
@@ -1177,13 +1180,13 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
           },
         },
       });
-      assert.match(collectText(byId.get("hw-body")), /<svg onload=alert\(1\)>/);
+      assert.ok(collectText(byId.get("hw-body")).includes("<svg onload=alert(1)>"));
       assert.match(collectText(byId.get("hw-body")), /\(0%\)/);
       assert.match(collectText(byId.get("model-list")), /0 calls/);
-      assert.match(collectText(byId.get("task-list")), /<img src=x onerror=alert\(1\)>/);
+      assert.ok(collectText(byId.get("task-list")).includes("<img src=x onerror=alert(1)>"));
       assert.match(collectText(byId.get("task-list")), /0ms/);
       assert.match(collectText(byId.get("inspector")), /0 bytes/);
-      assert.match(collectText(byId.get("update-banner")), /v<img src=x onerror=alert\(1\)>/);
+      assert.ok(collectText(byId.get("update-banner")).includes("v<img src=x onerror=alert(1)>"));
 
       // Execute a delegated task, then check fusion_status telemetry without raw prompt leakage
       await server.handleMessage(
