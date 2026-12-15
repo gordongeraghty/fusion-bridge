@@ -1,6 +1,6 @@
 # Configuration reference
 
-User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`). On Windows, this resolves under `%APPDATA%\fusion-bridge\config.json` unless overridden.
+User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`). On Windows, this resolves under `%APPDATA%\fusion-bridge\config.json` unless you override it.
 
 ## Starter presets
 
@@ -25,24 +25,24 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 ```
 
 - `schema_version`: must be `1`.
-- `preset`: one of `local-only`, `budget-hybrid`, `cloud-multi-model`, `research-multicloud`, or a custom name.
+- `preset`: `local-only`, `budget-hybrid`, `cloud-multi-model`, `research-multicloud`, or a custom name.
 - `privacy_mode`: `"local-only"`, `"hybrid-capped"`, or `"cloud-capped"`.
-- `max_cost_usd`: hard per-session or per-call spend cap (`0.0` blocks all paid providers).
+- `max_cost_usd`: hard spend limit (`0.0` blocks all paid providers).
 - `max_escalations`: hard cap on cheap-first escalation hops (maximum `2`).
-- `min_free_vram_mib`: minimum free GPU memory required before dispatching local inference.
+- `min_free_vram_mib`: minimum free GPU memory required before starting local inference.
 
-## Safety & transport controls
+## Safety and transport controls
 
-- `allow_cloud_images` (`false` by default): blocks image egress to non-public cloud backends unless explicitly enabled or `confidentiality: "public"`.
-- Cloud backend `cost_tier` (`"free" | "low" | "frontier"`) and `public_only` (`boolean`): free-tier cloud routes with `estimated_cost_usd === 0` are permitted without paid spend opt-in unless `public_only` requires `confidentiality: "public"`.
-- Automatic `HTTP 429` / `Retry-After` cooldowns: 1-hit `(backend_id, model)` cooldowns with safe same-locality, non-increasing `cost_tier` failover even when `escalate: false`.
-- Secret redaction covers private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, and `gsk_*`.
+- `allow_cloud_images` (`false` by default): blocks sending images to non-public cloud backends unless you enable it or set `confidentiality: "public"`.
+- Cloud backend `cost_tier` (`"free" | "low" | "frontier"`) and `public_only` (`boolean`): free cloud routes with `estimated_cost_usd === 0` work without paid spend opt-in unless `public_only` requires `confidentiality: "public"`.
+- Automatic `HTTP 429` and `Retry-After` cooldowns: applies a 1-hit `(backend_id, model)` cooldown with safe same-locality, non-increasing `cost_tier` failover even when `escalate` is `false`.
+- Secret redaction removes private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, and `gsk_*`.
 
-## Laptop & VRAM guards
+## Laptop and VRAM guards
 
-- `on_battery_policy` (`"allow" | "fast_only" | "prefer_cloud" | "block_local"`): controls local GPU inference when running on battery power.
-- `max_gpu_temp_c` & `battery_idle_stop_ms`: thermal guard threshold and shorter idle auto-stop timeout on battery.
-- `min_free_ram_mib` & local `vram_mib`: dual RAM + VRAM headroom checks on discrete-GPU hosts and per-model VRAM fit filtering.
+- `on_battery_policy` (`"allow" | "fast_only" | "prefer_cloud" | "block_local"`): controls local GPU work when running on battery power.
+- `max_gpu_temp_c` and `battery_idle_stop_ms`: GPU temperature threshold and shorter idle auto-stop timeout on battery.
+- `min_free_ram_mib` and local `vram_mib`: checks both free RAM and free VRAM on discrete-GPU computers and filters models by VRAM size.
 
 ## Environment overrides
 
@@ -53,4 +53,4 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | `FUSION_OFFLINE` | Set to `1` to disable all non-loopback network calls and daily update checks |
 | `FUSION_DASHBOARD_HTML` | Override the HTML file path served for `ui://fusion-bridge/dashboard.html` |
 
-Never store real API keys inside `config.json`; keep API keys in your shell environment.
+Never store real API keys inside `config.json`. Keep API keys in your shell environment.

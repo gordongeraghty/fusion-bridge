@@ -1,27 +1,27 @@
 # Quick start
 
-This walkthrough takes you from zero to a verified local MCP bridge in under five minutes.
+Follow these steps to set up a verified local MCP bridge in under five minutes.
 
 ## Prerequisites
 
-- **Node.js 18 or newer** (`node --version`)
-- **Optional for `$0.00` local inference**: [Ollama](https://ollama.com), [`llama.cpp` (`llama-server`)](https://github.com/ggml-org/llama.cpp), LM Studio, or vLLM running on loopback.
+- Node.js 18 or newer (`node --version`)
+- Optional for `$0.00` local inference: [Ollama](https://ollama.com), [`llama.cpp` (`llama-server`)](https://github.com/ggml-org/llama.cpp), LM Studio, or vLLM running on `localhost`.
 
 ## Step 1: Run onboarding (optional)
 
-Fusion Bridge works with zero config in `$0.00` `local-only` mode. Running `init` probes your GPU, local inference ports, and API key environment variables, then writes `~/.config/fusion-bridge/config.json`:
+Fusion Bridge works with zero config in `$0.00` `local-only` mode. Running `init` checks your GPU, local model ports, and API key environment variables, then writes `~/.config/fusion-bridge/config.json`:
 
 ```bash
 npx -y fusion-bridge@latest init
 ```
 
-To skip prompts and write the `$0.00` default immediately:
+To skip prompts and write the `$0.00` default right away:
 
 ```bash
 npx -y fusion-bridge@latest init --non-interactive --preset local-only
 ```
 
-## Step 2: Verify Layer-1 safety and connectivity
+## Step 2: Check Layer-1 safety and connectivity
 
 Run the built-in self-test:
 
@@ -83,10 +83,10 @@ Restart your MCP host and ask your agent:
 
 > Check `fusion_status` and confirm my local GPU, active preset, and available models.
 
-You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cost_usd: 0`, and your discovered hardware.
+You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cost_usd: 0`, and your discovered hardware. After you run a few tasks, run `npx -y fusion-bridge@latest stats --all` to check your estimated savings.
 
 ## Next steps
 
 - Add local or cloud models in [Provider cookbook](providers.md).
 - Tune presets and spend limits in [Configuration](configuration.md).
-- Review [Community recipes](../recipes/README.md) for `/fusion-offload` and `/cross-critique`.
+- Review [Community recipes](../recipes/README.md) for `/fusion-offload`, `/cross-critique`, and `/fusion-stats`.

@@ -23,20 +23,40 @@
   </p>
 </div>
 
-Fusion Bridge is a zero-dependency local `stdio` MCP server for Antigravity, Claude Code, Cursor, Windsurf, and Codex on Windows, macOS, and Linux. It routes routine tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), runs cross-family code critiques, and enforces secret redaction and budget caps in Node.js code before anything leaves your machine.
+Fusion Bridge is a local `stdio` MCP server for Antigravity, Claude Code, Cursor, Windsurf, and Codex on Windows, macOS, and Linux. It sends routine coding tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), checks code with a second model, and runs safety checks in Node.js code before any data leaves your computer.
 
-Without a config file, it detects your local GPU and inference servers and stays in `$0.00` local-only mode.
+Without a config file, it detects your GPU and local model servers and stays in `$0.00` `local-only` mode.
+
+## What Fusion Bridge solves
+
+Cloud coding agents charge for every token. Their prompt window fills fast when they read large files, logs, or boilerplate.
+
+Sending private code, `.env` files, or API keys to external servers creates a leak risk. Many MCP tools also pull in large npm dependency trees, require cloud accounts, or ask an LLM prompt to enforce safety rules.
+
+A single model can also miss its own bugs or invent file paths and functions. Fusion Bridge solves these problems locally before your prompt leaves your machine.
+
+## Why use Fusion Bridge
+
+| Benefit | How Fusion Bridge does it |
+| :--- | :--- |
+| Private by default, with no training | In default `local-only` mode, Fusion Bridge talks only to servers on your computer (`127.0.0.1` or `localhost`). It does not train models, send analytics, or make external network calls in `local-only` or `--offline` mode. |
+| Zero runtime dependencies | `package.json` sets `dependencies: {}` and uses only built-in Node.js 18+ APIs. You do not install third-party packages at runtime. |
+| Zero surprise cloud bills | Default `max_cost_usd` is `$0.00`. Fusion Bridge ignores cloud API keys unless you pick a hybrid or cloud preset and set a spend limit. |
+| Safety checks run in code | Node.js code runs before every request. It removes private keys, tokens, and secrets, stops external calls when secrets appear, blocks unsafe URLs and redirects, and keeps file reads inside your workspace. |
+| Smaller host prompts and clear savings | Passing `file_paths` lets Fusion Bridge read and pack workspace files locally so raw file text stays out of your main agent prompt. The local ledger (`~/.config/fusion-bridge/ledger.jsonl`), the `stats` command, and the dashboard show estimated dollar savings, avoided tokens, and model usage. |
+| Safe on laptops and single GPUs | It checks free VRAM, free RAM, battery power, and GPU temperature before local work starts. On one GPU, batch tasks run one at a time so your computer does not freeze. |
+| Second opinion with mandatory checks | `fusion_critique` asks a second model to review diffs or plans and sets `verification_needed: true` on every reply so your main agent still checks real files and runs tests. |
 
 ## Start here
 
 | Your situation | Read this | Done when |
 | :--- | :--- | :--- |
 | Setting up Fusion Bridge for the first time | [Quick start](docs/quick-start.md) | `npx -y fusion-bridge@latest doctor` passes and your agent sees `fusion_status` |
-| Want to try the interactive config builder and safety simulator | [Interactive docs workbench](https://gordongeraghty.github.io/fusion-bridge/) | You have copied your host JSON and tested a routing scenario |
+| Trying the interactive config builder and safety simulator | [Interactive docs workbench](https://gordongeraghty.github.io/fusion-bridge/) | You copy your host JSON and test a routing scenario |
 | Connecting `llama-server`, Ollama, LM Studio, vLLM, or cloud keys | [Provider cookbook](docs/providers.md) | `fusion_status` lists your backend as reachable |
-| Changing presets, spend caps, or VRAM thresholds | [Configuration reference](docs/configuration.md) | `~/.config/fusion-bridge/config.json` validates with zero errors |
+| Changing presets, spend limits, or VRAM thresholds | [Configuration reference](docs/configuration.md) | `~/.config/fusion-bridge/config.json` validates with zero errors |
 | Looking up CLI flags or MCP tool schemas | [CLI and MCP reference](docs/cli-reference.md) | You have the exact tool parameters and provenance fields |
-| Something fails or `fusion_dispatch` is missing | [Troubleshooting](docs/troubleshooting.md) | The check passes or you know which setting to update |
+| Fixing an error or missing `fusion_dispatch` tool | [Troubleshooting](docs/troubleshooting.md) | The check passes or you know which setting to update |
 
 ---
 
@@ -54,7 +74,7 @@ Without a config file, it detects your local GPU and inference servers and stays
 
 ### Auto-updating install (recommended)
 
-Add `fusion-bridge` to your MCP host config. Your client pulls the latest release automatically on restart:
+Add `fusion-bridge` to your MCP host config. Your client pulls the latest release on restart:
 
 ```json
 {
@@ -67,10 +87,12 @@ Add `fusion-bridge` to your MCP host config. Your client pulls the latest releas
 }
 ```
 
-- **Antigravity**: add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json).
-- **Claude Code**: run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest` or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json).
-- **Cursor and Windsurf**: paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`.
-- **Codex**: add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`.
+| MCP host | Where to add it |
+| :--- | :--- |
+| Antigravity | Add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json). |
+| Claude Code | Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`, or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json). |
+| Cursor and Windsurf | Paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`. |
+| Codex | Add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`. |
 
 ### Pinned or offline install
 
@@ -109,23 +131,23 @@ npx -y fusion-bridge@latest stats --all
 
 ## Which tool to use
 
-`fusion-bridge` registers four core tools plus `fusion_dispatch` when a compute adapter is configured:
+`fusion-bridge` registers four core tools. It adds `fusion_dispatch` when you enable a compute adapter:
 
 | Task | MCP tool | What it does |
 | :--- | :--- | :--- |
-| Check GPUs, local servers, and savings | `fusion_status` | Probes NVIDIA, Apple Silicon, AMD, or CPU headroom, active preset, circuit breakers, live session/7-day/all-time telemetry, and the interactive MCP App (`ui://fusion-bridge/dashboard.html`). |
+| Check GPUs, local servers, and savings | `fusion_status` | Checks NVIDIA, Apple Silicon, AMD, or CPU headroom, active preset, circuit breakers, session/7-day/all-time telemetry, and the MCP App (`ui://fusion-bridge/dashboard.html`). |
 | Offload boilerplate, logs, or screenshots | `fusion_delegate` | Runs bounded `text` or `image` tasks with guarded `file_paths` offload, ephemeral `continuation_id`, structural `tier: "auto"` routing, `accept`/`constraints`, and optional `escalate: true`. |
-| Review a diff or plan across model families | `fusion_critique` | Audits diffs or guarded `file_paths` using `correctness`, `security`, `hallucination`, and `scope_drift` lenses with structured JSON arbitration and `continuation_id` support. |
-| Run parallel critiques or batch subtasks | `fusion_fanout` | Runs multiple tasks in one call: parallel on cloud or multi-GPU hosts, serialized on a single GPU. |
+| Review a diff or plan across model families | `fusion_critique` | Reviews diffs or guarded `file_paths` with `correctness`, `security`, `hallucination`, and `scope_drift` lenses, JSON arbitration, and `continuation_id` support. |
+| Run parallel critiques or batch subtasks | `fusion_fanout` | Runs multiple tasks in one call. It runs in parallel on cloud or multi-GPU hosts, and one by one on a single GPU. |
 | Launch external GPU or cluster jobs | `fusion_dispatch` | Appears in `tools/list` only after you enable a CLI or HTTP adapter (Colab, Kaggle, Modal, RunPod, Slurm). |
 
-You can also use the included [/fusion-offload](skills/fusion-offload/SKILL.md), [/cross-critique](skills/cross-critique/SKILL.md), and [/fusion-stats](skills/fusion-stats/SKILL.md) skills, or delegate noisy symbol searches and test runs to the [@repo-scout](agents/repo-scout.md) and [@test-runner](agents/test-runner.md) subagents.
+You can also use the [/fusion-offload](skills/fusion-offload/SKILL.md), [/cross-critique](skills/cross-critique/SKILL.md), and [/fusion-stats](skills/fusion-stats/SKILL.md) skills, or send noisy searches and test runs to the [@repo-scout](agents/repo-scout.md) and [@test-runner](agents/test-runner.md) subagents.
 
 ---
 
 ## Telemetry dashboard and savings CLI
 
-`fusion-bridge` ships a zero-dependency MCP App (`ui://fusion-bridge/dashboard.html`) and a terminal `stats` command so you can inspect dollar savings, frontier context avoided, per-model efficiency, hardware headroom, and Layer-1 safety events per session, over the last 7 days, or all-time:
+`fusion-bridge` includes a built-in MCP App (`ui://fusion-bridge/dashboard.html`) and a terminal `stats` command. You can see estimated dollar savings, tokens kept out of your main prompt, per-model speed and cost, hardware headroom, and Layer-1 safety events for one session, 7 days, or all-time:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-dark.svg">
@@ -133,8 +155,7 @@ You can also use the included [/fusion-offload](skills/fusion-offload/SKILL.md),
   <img width="100%" alt="Fusion Bridge Telemetry Dashboard showing Frontier Spend Saved, Frontier Context Avoided, Local Execution Share, Layer-1 Safety events, per-model efficiency bars, Machine and VRAM Guard, Session Task Feed, and Provenance Inspector" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/telemetry-dashboard-light.svg">
 </picture>
 
-- **In Antigravity:** open **Fusion Bridge** from the side-pane `+` menu or left sidebar (or call `fusion_status` / `/fusion-stats`).
-- **In any terminal:**
+In Antigravity, open **Fusion Bridge** from the side-pane `+` menu or left sidebar, or call `fusion_status` or `/fusion-stats`. In any terminal, run:
 
 ```bash
 npx -y fusion-bridge@latest stats --session
@@ -154,7 +175,7 @@ Before sending a prompt, `fusion-bridge` strips lockfiles, checks the small-tier
   <img width="100%" alt="Flowchart showing context-floor check, $0.00 local fast tier, max-2 escalation, and structured arbitration returning verification_needed true" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/routing-critique-light.svg">
 </picture>
 
-Every response includes `backend_used`, `tier`, `escalated`, `redactions_applied`, and `verification_needed: true`. Your host agent should verify cited file paths and run local tests before accepting a change.
+Every response includes `backend_used`, `tier`, `escalated`, `redactions_applied`, and `verification_needed: true`. Your host agent must check cited file paths and run local tests before accepting a change.
 
 ---
 
@@ -164,14 +185,14 @@ Every response includes `backend_used`, `tier`, `escalated`, `redactions_applied
 | :--- | :--- | :--- |
 | `local-only` (default) | `$0.00` | Air-gapped loopback inference (`llama-server`, Ollama, LM Studio, vLLM). Never sends data off your machine. |
 | `budget-hybrid` | Capped | Local-first routing with up to two escalation hops to low-cost or frontier cloud APIs. |
-| `cloud-multi-model` | Capped | GPU-less machines routing across `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY`. |
+| `cloud-multi-model` | Capped | GPU-less computers routing across `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY`. |
 | `research-multicloud` | Capped | Enables CLI or HTTP compute adapters (`fusion_dispatch`) alongside local and cloud models. |
 
 ---
 
 ## Deterministic Layer-1 safety stack
 
-Every safety gate runs in Node.js code before dispatch instead of asking an LLM to police itself:
+Every safety gate runs in Node.js code before dispatch instead of asking an LLM to check itself:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/safety-stack-dark.svg">
@@ -184,16 +205,23 @@ Every safety gate runs in Node.js code before dispatch instead of asking an LLM 
 ## Frequently asked questions
 
 <details>
+<summary>Does Fusion Bridge train models on my code or send telemetry?</summary>
+
+No. Fusion Bridge does not train models and does not send usage data off your computer. All usage logs stay in `~/.config/fusion-bridge/ledger.jsonl` on your local disk.
+
+</details>
+
+<details>
 <summary>Does fusion-bridge spend my cloud API keys automatically?</summary>
 
-No. Unconfigured installs default to `local-only` with `max_cost_usd: 0.0`. Paid cloud providers only run when you pick a cloud or hybrid preset or set a spend cap.
+No. Unconfigured installs default to `local-only` with `max_cost_usd: 0.0`. Paid cloud providers run only when you pick a cloud or hybrid preset or set a spend cap.
 
 </details>
 
 <details>
 <summary>Why is fusion_dispatch missing from my tool list?</summary>
 
-`fusion_dispatch` is adapter-activated. It appears in `tools/list` only after you enable at least one CLI or HTTP compute adapter in `~/.config/fusion-bridge/config.json` (see [adapters/examples/README.md](adapters/examples/README.md)).
+`fusion_dispatch` turns on only when you configure a compute adapter. It appears in `tools/list` after you enable at least one CLI or HTTP adapter in `~/.config/fusion-bridge/config.json` (see [adapters/examples/README.md](adapters/examples/README.md)).
 
 </details>
 

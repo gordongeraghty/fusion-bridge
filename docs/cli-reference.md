@@ -34,40 +34,40 @@ fusion-bridge --help
 
 ### `fusion_status`
 
-Discovers live GPU/CPU headroom, battery/thermal status, local inference servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and session/7-day/all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`, `scorecard`). Also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
+Checks live GPU and CPU headroom, battery and thermal status, local model servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and session, 7-day, and all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`, `scorecard`). It also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
 
-- Parameters: `refresh` (boolean, bypasses endpoint/hardware caches), `include_hints` (boolean, defaults to `true`).
+- Parameters: `refresh` (boolean, bypasses endpoint and hardware caches), `include_hints` (boolean, defaults to `true`).
 
 ### `fusion_delegate`
 
-Offloads bounded `text` or `image` subtasks with explicit acceptance contracts.
+Sends bounded `text` or `image` subtasks with explicit acceptance rules.
 
 - Required: `task` (string).
-- Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte verification), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"local_only" | "internal" | "public"`), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (max `2`), `max_cost_usd`, `backend_id`, `model`.
+- Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte checks), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"local_only" | "internal" | "public"`), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (max `2`), `max_cost_usd`, `backend_id`, `model`.
 
 ### `fusion_critique`
 
-Runs cross-family adversarial reviews with structured JSON arbitration (`VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`).
+Runs cross-family code or spec reviews with JSON arbitration (`VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`).
 
 - Required: non-empty `content` or `file_paths`.
 - Common parameters: `content`, `file_paths`, `continuation_id`, `context`, `lenses` (`["correctness", "security", "hallucination", "scope_drift"]`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier`, `confidentiality`, `escalate`.
 
 ### `fusion_fanout`
 
-Runs multiple bounded subtasks or multi-lens critiques in one MCP call. Executes concurrently on cloud or multi-GPU hosts and serializes (`effective_concurrency: 1`) on single-GPU hosts to prevent OOM.
+Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs in parallel on cloud or multi-GPU hosts, and one by one (`effective_concurrency: 1`) on single-GPU hosts to prevent out-of-memory errors.
 
 - Required: `items` (array of `{ id, task }` or critique items).
 - Common parameters: `mode` (`"delegate" | "critique"`), `context`, `confidentiality`, `max_concurrency`.
 
 ### `fusion_dispatch` *(adapter-activated)*
 
-Registered in `tools/list` only when at least one CLI or HTTP compute adapter is enabled in `config.json`.
+Appears in `tools/list` only when you enable at least one CLI or HTTP compute adapter in `config.json`.
 
 - Required: `operation` (`"probe" | "route" | "dispatch"`).
 
 ## Provenance envelope
 
-Every tool response attaches provenance metadata:
+Every tool response includes provenance fields:
 
 ```json
 {
@@ -81,4 +81,4 @@ Every tool response attaches provenance metadata:
 }
 ```
 
-Because `verification_needed` is always `true`, host agents must treat delegated outputs as claims and verify file paths and tests locally. Responses may also include `routing_reason` and `continuation_id` when structural auto-grading or multi-turn continuity is used.
+Because `verification_needed` is always `true`, host agents must treat tool outputs as claims and check file paths and tests locally. Responses can also include `routing_reason` and `continuation_id` when structural auto-grading or multi-turn continuity runs.

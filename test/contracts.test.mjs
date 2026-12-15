@@ -57,7 +57,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, "2.1.1");
   assert.equal(
     pkg.description,
     "Zero-dependency cross-OS task, critique, and compute routing MCP bridge"
@@ -761,7 +761,7 @@ test("bin/fusion-bridge.mjs CLI stub handles --version, --help, subcommands, and
     env: isolatedEnv,
     encoding: "utf8",
   });
-  assert.match(versionOut, /2\.1\.0/);
+  assert.match(versionOut, /2\.1\.1/);
 
   const helpOut = execFileSync(process.execPath, [CLI_BIN_PATH, "--help"], {
     env: isolatedEnv,
