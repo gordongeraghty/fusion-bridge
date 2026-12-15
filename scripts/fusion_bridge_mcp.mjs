@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Backwards-compatible stdio MCP entrypoint for Fusion Bridge v2.0.
+ * Backwards-compatible stdio MCP entrypoint for Fusion Bridge.
  * Delegates cleanly to src/mcp/server.mjs.
  */
 import { pathToFileURL } from "node:url";

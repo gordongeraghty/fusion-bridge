@@ -53,7 +53,7 @@ function makeIsolatedTempDir(t) {
   return dir;
 }
 
-test("package.json freezes zero-dependency v2.0.1 ESM package contract", () => {
+test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
@@ -339,7 +339,7 @@ test("loadLegacyEnvConfig and loadConfig isolate to os.tmpdir() without writing 
   assert.equal(fromConfigJson.max_cost_usd, 1.25);
 });
 
-test("loadLegacyEnvConfig maps v1.4.0 FUSION_LOCAL_* and OpenAI legacy keys cleanly", (t) => {
+test("loadLegacyEnvConfig maps legacy FUSION_LOCAL_* and OpenAI keys cleanly", (t) => {
   const tmpDir = makeIsolatedTempDir(t);
   const ollamaEnvPath = path.join(tmpDir, "v140-ollama.env");
 
@@ -675,7 +675,7 @@ test("validateToolArguments enforces recursive strict schema validation across a
   );
 });
 
-test("buildProvenanceEnvelope returns normalized v2.0 provenance with verification_needed: true", () => {
+test("buildProvenanceEnvelope returns normalized provenance with verification_needed: true", () => {
   const minimal = buildProvenanceEnvelope({});
   assert.deepEqual(minimal, {
     schema_version: 1,

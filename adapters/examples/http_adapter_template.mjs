@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Fusion Bridge v2.0 — HTTP JSON Compute Adapter Template (Node.js 18+ ESM, zero deps).
+ * Fusion Bridge — HTTP JSON Compute Adapter Template (Node.js 18+ ESM, zero deps).
  *
  * Exposes:
  *   GET  /health

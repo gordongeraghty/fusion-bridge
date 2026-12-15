@@ -331,7 +331,7 @@ export function createMcpServer(options = {}) {
 }
 
 /**
- * Starts the Fusion Bridge v2.0 stdio MCP server and wires clean shutdown hooks.
+ * Starts the Fusion Bridge stdio MCP server and wires clean shutdown hooks.
  */
 export function startMcpServer(options = {}) {
   const input = options.input || process.stdin;

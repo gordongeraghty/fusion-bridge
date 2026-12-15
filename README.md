@@ -9,7 +9,7 @@ Fusion Bridge is a zero-dependency local `stdio` MCP server for Antigravity, Cla
 
 Without a config file, it detects your local GPU and inference servers and stays in `$0.00` local-only mode.
 
-[Interactive docs and config builder](https://gordongeraghty.github.io/fusion-bridge/) | [Universal host guide](AGENTS.md) | [Recipes](recipes/README.md) | [Architecture spec](docs/VISION_V2.md)
+[Interactive docs and config builder](https://gordongeraghty.github.io/fusion-bridge/) | [Universal host guide](AGENTS.md) | [Recipes](recipes/README.md) | [Architecture spec](docs/ARCHITECTURE.md)
 
 ---
 
@@ -25,25 +25,25 @@ Without a config file, it detects your local GPU and inference servers and stays
 
 ## 30-second setup
 
-### Auto-updating `v2.x` (recommended)
+### Auto-updating install (recommended)
 
-Add `fusion-bridge` to your MCP host config. Your client picks up `v2.x` fixes on restart without crossing into `v3` breaking changes:
+Add `fusion-bridge` to your MCP host config. Your client pulls the latest release automatically on restart:
 
 ```json
 {
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
-      "args": ["-y", "fusion-bridge@2"]
+      "args": ["-y", "fusion-bridge@latest"]
     }
   }
 }
 ```
 
 - **Antigravity**: add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json).
-- **Claude Code**: run `claude mcp add fusion-bridge -- npx -y fusion-bridge@2` or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json).
+- **Claude Code**: run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest` or use [.claude-plugin/plugin.json](.claude-plugin/plugin.json).
 - **Cursor and Windsurf**: paste the JSON above into `~/.cursor/mcp.json` or `~/.codeium/windsurf/mcp_config.json`.
-- **Codex**: add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@2"]` to `~/.codex/config.toml`.
+- **Codex**: add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`.
 
 ### Pinned or offline install
 
@@ -160,5 +160,5 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [Universal host agent guide](AGENTS.md)
 - [Compute adapter templates](adapters/examples/README.md) (`cli_adapter_template.py` and `http_adapter_template.mjs`)
 - [Starter recipes](recipes/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
-- [Architecture spec](docs/VISION_V2.md) and [security and portability audit](docs/HANDOFF_V2_ROADMAP.md)
+- [Architecture spec](docs/ARCHITECTURE.md) and [security and portability audit](docs/SECURITY_AND_PORTABILITY.md)
 - [Contributing](CONTRIBUTING.md) and [MIT License](LICENSE)

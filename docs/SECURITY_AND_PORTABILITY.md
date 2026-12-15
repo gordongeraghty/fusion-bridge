@@ -1,9 +1,9 @@
 > [!IMPORTANT]
-> **Superseded for `v2.0` Vision & Scope:** See [`docs/VISION_V2.md`](VISION_V2.md) for the aligned `v2.0` product vision, architecture, MCP tool surface, and distribution model. This document is retained as the historical `G1`–`G12` security, architecture, and portability audit reference.
+> **Architecture & Scope:** See [`docs/ARCHITECTURE.md`](ARCHITECTURE.md) for the product architecture, MCP tool surface, and distribution model. This document is the `G1`–`G12` security, architecture, and portability audit reference.
 
-# Fusion Bridge v2.0 — Research Findings & Hardening Roadmap
+# Fusion Bridge: Security & Portability Audit
 
-This document summarizes the empirical findings and static security, architecture, and portability audit (`G1`–`G12`) conducted during the transition from `fusion-bridge` `v1.4.0` to the standalone, cross-platform `v2.0` release.
+This document summarizes the empirical findings and static security, architecture, and portability audit (`G1`–`G12`) conducted for the standalone, cross-platform public release of `fusion-bridge`.
 
 ## Audit Scope & Empirical Basis
 
@@ -13,7 +13,7 @@ This document summarizes the empirical findings and static security, architectur
 
 ## `G1`–`G12` Hardening Gap Table
 
-| Gap ID | Priority | Summary | Target `v2.0` Resolution |
+| Gap ID | Priority | Summary | Resolution |
 | :--- | :--- | :--- | :--- |
 | `G1` | P0 | Adaptive local-first routing vs. static parallel broadcast | Capability & tier router (`src/router/`) |
 | `G2` | P0 | Structured JSON critique schema & built-in arbitration | `fusion_critique` structured schema & arbitrator (`src/tools/critique.mjs`) |
@@ -28,7 +28,7 @@ This document summarizes the empirical findings and static security, architectur
 | `G11` | P1 | Strict `inputSchema` validation + progress notifications | MCP server validator & streaming progress (`src/mcp/`) |
 | `G12` | P1 | Block cloud forwarding when secrets or confidential markers trigger | Privacy airlock gate (`src/safety/airlock.mjs`) |
 
-## Prioritized Gaps (`G1`–`G12`) for Public `v2.0` Release
+## Prioritized Gaps (`G1`–`G12`) for Public Release
 
 ### P0 Blockers (Must Fix Before Public Release)
 1. **`G6` — Cross-Platform & Standalone Portability**:

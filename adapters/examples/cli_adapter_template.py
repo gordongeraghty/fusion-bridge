@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Fusion Bridge v2.0 — CLI JSON Compute Adapter Template (Python 3, zero deps).
+Fusion Bridge — CLI JSON Compute Adapter Template (Python 3, zero deps).
 
 Contract:
   - Reads a single JSON object from stdin:

@@ -1,6 +1,6 @@
 ; ~/.config/fusion-bridge/llama-models.ini
 ; Dual-Model Local Router Preset for llama.cpp (`llama-server --port 8080 --models-preset`)
-; Fusion Bridge v2.0 example: fast MoE daily driver + deep dense coding/critique model.
+; Fusion Bridge example: fast MoE daily driver + deep dense coding/critique model.
 ; Update each `model =` path to point to your local GGUF weights on macOS, Linux, or Windows
 ; (or point directly to an existing Ollama GGUF blob under ~/.ollama/models/blobs/sha256-...).
 

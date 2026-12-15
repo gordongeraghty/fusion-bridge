@@ -390,7 +390,7 @@ function validateCloudProviders(rawProviders, errors) {
 }
 
 /**
- * Validates and normalizes a v2.0 configuration object.
+ * Validates and normalizes a configuration object.
  * Merges starter/custom preset defaults + explicit user overrides.
  * @param {unknown} raw
  * @returns {{ ok: boolean, errors: string[], config: object }}
@@ -922,8 +922,8 @@ function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
 }
 
 /**
- * Parses a legacy v1 `.env` file safely if present and maps recognized FUSION_* keys
- * to a v2.0 partial configuration object. Never copies API secret values into config.
+ * Parses a legacy `.env` file safely if present and maps recognized FUSION_* keys
+ * to a partial configuration object. Never copies API secret values into config.
  * @param {string} envFilePath
  * @returns {object}
  */

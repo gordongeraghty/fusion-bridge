@@ -588,7 +588,7 @@
           <path d="M18 22h28M18 32h20M18 42h28" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
           <circle cx="46" cy="32" r="5" fill="#a78bfa"/>
         </svg>
-        <span>Fusion Bridge v2.0</span>
+        <span>Fusion Bridge</span>
       </a>
       <nav class="nav-links" aria-label="Page sections">
         <a href="#how-it-works">Architecture</a>
@@ -627,7 +627,7 @@
           <button type="button" class="copy-button" command="--copy" commandfor="hero-cmd" aria-label="Copy quickstart command">Copy</button>
           <span class="tip" role="status"></span>
         </span>
-        <pre><code id="hero-cmd">npx -y fusion-bridge@2 init &amp;&amp; npx -y fusion-bridge@2 doctor</code></pre>
+        <pre><code id="hero-cmd">npx -y fusion-bridge@latest init &amp;&amp; npx -y fusion-bridge@latest doctor</code></pre>
       </div>
     </section>
 
@@ -660,7 +660,7 @@
 
           <div role="tabpanel" aria-labelledby="tab-antigravity" tabindex="0">
             <div class="panel-body">
-              <p class="panel-note">Add to <code>mcp_config.json</code> (auto-updates within <code>v2.x</code>):</p>
+              <p class="panel-note">Add to <code>mcp_config.json</code> (always pulls the latest release):</p>
               <div class="code-wrap">
                 <span class="copy">
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-antigravity" aria-label="Copy Antigravity MCP config">Copy</button>
@@ -670,7 +670,7 @@
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
-      "args": ["-y", "fusion-bridge@2"]
+      "args": ["-y", "fusion-bridge@latest"]
     }
   }
 }</code></pre>
@@ -686,7 +686,7 @@
                   <button type="button" class="copy-button" command="--copy" commandfor="cfg-claude" aria-label="Copy Claude Code CLI command">Copy</button>
                   <span class="tip" role="status"></span>
                 </span>
-                <pre><code id="cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@2</code></pre>
+                <pre><code id="cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
               </div>
             </div>
           </div>
@@ -703,7 +703,7 @@
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
-      "args": ["-y", "fusion-bridge@2"]
+      "args": ["-y", "fusion-bridge@latest"]
     }
   }
 }</code></pre>
@@ -723,7 +723,7 @@
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
-      "args": ["-y", "fusion-bridge@2"]
+      "args": ["-y", "fusion-bridge@latest"]
     }
   }
 }</code></pre>
@@ -741,7 +741,7 @@
                 </span>
                 <pre><code id="cfg-codex">[mcp_servers.fusion-bridge]
 command = "npx"
-args = ["-y", "fusion-bridge@2"]</code></pre>
+args = ["-y", "fusion-bridge@latest"]</code></pre>
               </div>
             </div>
           </div>

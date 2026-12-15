@@ -476,7 +476,7 @@ export function validateToolArguments(toolName, args = {}) {
 }
 
 /**
- * Builds the standardized v2.0 provenance envelope attached to every tool response.
+ * Builds the standardized provenance envelope attached to every tool response.
  * Always enforces verification_needed: true.
  * @param {object} [meta]
  * @returns {object}

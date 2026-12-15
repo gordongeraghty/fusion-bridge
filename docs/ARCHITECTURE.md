@@ -1,10 +1,10 @@
-# Fusion Bridge v2.0 — Vision & Architecture Specification
+# Fusion Bridge: Architecture Specification
 
-> **Status:** Aligned Design Specification (supersedes `docs/HANDOFF_V2_ROADMAP.md` for `v2.0` product vision and scope).
+> **Status:** Aligned Design Specification (see [`docs/SECURITY_AND_PORTABILITY.md`](SECURITY_AND_PORTABILITY.md) for the `G1`–`G12` security and portability audit).
 
 ## 1. Mission & Core Workflows
 
-**`fusion-bridge`** is a free, open-source, **host- and model-family-agnostic** task, critique, and compute routing bridge built as a zero-dependency Node.js 18+ local `stdio` MCP server (`npx -y fusion-bridge@2`).
+**`fusion-bridge`** is a free, open-source, **host- and model-family-agnostic** task, critique, and compute routing bridge built as a zero-dependency Node.js 18+ local `stdio` MCP server (`npx -y fusion-bridge@latest`).
 
 It runs **100% locally on the user's machine** (`$0.00` developer hosting) and works across any MCP-compatible host (Antigravity, Claude Code, Cursor, Windsurf, Codex, etc.) and any local or cloud model family.
 
@@ -18,7 +18,7 @@ It runs **100% locally on the user's machine** (`$0.00` developer hosting) and w
 
 ## 2. Architecture Overview
 
-`fusion-bridge v2.0` uses a **thin unified MCP gateway** over a **decoupled routing core**:
+`fusion-bridge` uses a **thin unified MCP gateway** over a **decoupled routing core**:
 
 - **Zero-Dependency Core Engine (`src/`):** Pure Node.js 18+ ESM modules with zero runtime npm dependencies. Handles auto-discovery, Layer-1 safety/hardware gates, capability matching, escalation ladders, structured arbitration, and local savings observability.
 - **Local `stdio` MCP Server (`bin/fusion-bridge.mjs`):** Exposes the core MCP tools over `stdio` JSON-RPC with clean cancellation (`notifications/cancelled`) and progress handling.
@@ -73,13 +73,13 @@ Every discovered or configured backend carries a normalized capability descripto
 - `context_window`: integer token limit
 - `vram_mib`: optional estimated footprint
 
-**`v2.0` Native Scope:** `text` and `image` (guarded local file path or base64 + `mimeType`) are built into core on Day 1. Specialized modalities (`audio`, `video`, `pdf` pipelines, remote GPU `compute`) extend cleanly via adapters without changing the router contract.
+**Native Scope:** `text` and `image` (guarded local file path or base64 + `mimeType`) are built into core on Day 1. Specialized modalities (`audio`, `video`, `pdf` pipelines, remote GPU `compute`) extend cleanly via adapters without changing the router contract.
 
 ---
 
 ## 5. MCP Tool Surface & Fable-Hardened Mechanics
 
-`fusion-bridge v2.0` exposes **4 core MCP tools + 1 adapter-activated tool**:
+`fusion-bridge` exposes **4 core MCP tools + 1 adapter-activated tool**:
 
 1. **`fusion_status`**
    - Reports live discovered hardware, local/cloud backends, capabilities, headroom, active preset, local **Savings & Health Scorecard** (local vs. cloud split, estimated savings, secrets blocked, circuit-breaker state), and read-only tuning hints.
@@ -103,7 +103,7 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 
 ## 6. High-Leverage Extras & Explicit Non-Goals
 
-### Included in `v2.0`
+### Included in Core
 1. **Local-Only Savings & Health Ledger:** Append-only local JSONL ledger in the user config directory tracking outcomes, estimated savings, secrets caught, short-term circuit-breakers (auto-cooling endpoints after consecutive failures), and read-only tuning hints. Zero remote telemetry.
 2. **Built-in Safety Self-Test (`npx fusion-bridge doctor`):** A 15-second live verification on any unknown machine that tests synthetic secret redaction, privacy airlock enforcement, structured JSON parsing, local model reachability, and configured adapters.
 3. **Community Adapter & Recipe Templates:** Clean templates in `adapters/examples/` and `recipes/` plus `CONTRIBUTING.md` so contributors can add adapters (Modal, RunPod, Colab, Kaggle, Slurm) and workflow skills without touching core.
@@ -111,7 +111,7 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 ### Explicit Non-Goals
 - **No autonomous self-rewriting:** `fusion-bridge` never silently mutates user presets, routing weights, or prompts.
 - **No hosted cloud service:** `$0.00` hosting; all execution runs on the user's machine.
-- **No localhost HTTP proxy in `v2.0`:** The routing engine stays cleanly decoupled from MCP so an optional proxy could be layered on later only if users request it.
+- **No localhost HTTP proxy:** The routing engine stays cleanly decoupled from MCP so an optional proxy could be layered on later only if users request it.
 
 ---
 
@@ -119,10 +119,10 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 
 - **Single Public Repository:** One standalone `fusion-bridge` repo serves both personal workstations (via local `~/.config/fusion-bridge/config.json`) and public users.
 - **Seamless Updates:**
-  - **Default (Auto-Updating):** `npx -y fusion-bridge@2` in MCP configs automatically pulls the latest `v2.x` release on client restart without breaking `v3` major boundaries.
-  - **Pinned / Offline Opt-Out:** `npm i -g fusion-bridge@2.x` pins an exact version with zero friction. A cached once/day non-blocking update check in `fusion_status` is automatically disabled in offline/`local-only` air-gap mode.
+  - **Default (Auto-Updating):** `npx -y fusion-bridge@latest` in MCP configs automatically pulls the latest release on client restart.
+  - **Pinned / Offline Opt-Out:** `npm i -g fusion-bridge` pins an exact version with zero friction. A cached once/day non-blocking update check in `fusion_status` is automatically disabled in offline/`local-only` air-gap mode.
   - **Automated CI/Release:** GitHub Actions runs `node --test` and `doctor` checks on PRs and publishes to npm on version tags.
-- **Cross-Platform Cleanup of `v1.4.0` Assets:**
+- **Cross-Platform Packaging:**
   - Modularize `scripts/fusion_bridge_mcp.mjs` into `bin/` + `src/`.
   - Remove Windows-only PowerShell assumptions from `agents/repo-scout.md` and `agents/test-runner.md`.
   - Remove external personal plugin paths from `skills/cross-critique/SKILL.md` so it runs standalone.
@@ -132,7 +132,7 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 
 ## 8. `G1`–`G12` Hardening Traceability Matrix
 
-| Gap ID | Summary | Target `v2.0` Component | Ticket |
+| Gap ID | Summary | Target Component | Ticket |
 | :--- | :--- | :--- | :--- |
 | `G1` | Adaptive local-first routing vs. static broadcast | `src/router/` capability & tier routing | `T03` |
 | `G2` | Structured JSON critique schema & built-in arbitration | `src/tools/critique.mjs` | `T03` |

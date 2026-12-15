@@ -1,4 +1,4 @@
-# AGENTS.md — Universal Host Guide for `fusion-bridge` v2.0
+# AGENTS.md: Universal Host Guide for `fusion-bridge`
 
 This guide applies to any MCP-compatible host agent (Antigravity, Claude Code, Cursor, Windsurf, Codex, or custom MCP clients) connected to **`fusion-bridge`**.
 

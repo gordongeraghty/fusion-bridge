@@ -20,7 +20,7 @@ function readPackageVersion() {
       return parsed.version;
     }
   } catch {
-    // Fallback to frozen v2.0.1 version string
+    // Fallback to frozen version string
   }
   return "2.0.1";
 }

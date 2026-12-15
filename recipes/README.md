@@ -1,6 +1,6 @@
 # Fusion Bridge Community Recipes
 
-Copy-pasteable workflow recipes built around the 4 core `fusion-bridge v2.0` presets and MCP tools. Every recipe works across Windows, macOS, and Linux with zero vendor lock-in.
+Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets and MCP tools. Every recipe works across Windows, macOS, and Linux with zero vendor lock-in.
 
 ---
 
