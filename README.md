@@ -1,15 +1,42 @@
-# Fusion Bridge (`fusion-bridge`)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/readme-cover-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/readme-cover-light.svg">
+  <img width="100%" alt="Fusion Bridge: Local-first MCP router, cross-family critique, and Layer-1 safety gates" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/readme-cover-light.svg">
+</picture>
 
-[![npm version](https://img.shields.io/npm/v/fusion-bridge?color=1d5fa7)](https://www.npmjs.com/package/fusion-bridge)
-[![License: MIT](https://img.shields.io/badge/license-MIT-1d5fa7.svg)](LICENSE)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-1d5fa7.svg)](package.json)
-[![Node.js >= 18](https://img.shields.io/badge/node-%3E%3D18.0.0-1d5fa7.svg)](package.json)
+<div align="center">
+  <p>
+    <strong>English</strong> |
+    <a href="./docs/i18n/README.zh-CN.md">简体中文</a> |
+    <a href="./docs/i18n/README.es.md">Español</a> |
+    <a href="./docs/i18n/README.ja.md">日本語</a> |
+    <a href="./docs/i18n/README.ko.md">한국어</a> |
+    <a href="./docs/i18n/README.fr.md">Français</a>
+  </p>
+  <p>
+    <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/v/fusion-bridge?color=1d5fa7" alt="npm version"></a>
+    <a href="https://github.com/gordongeraghty/fusion-bridge/actions/workflows/ci.yml"><img src="https://github.com/gordongeraghty/fusion-bridge/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI Test Suite"></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/dependencies-0-1d5fa7.svg" alt="Zero Dependencies"></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/node-%3E%3D18.0.0-1d5fa7.svg" alt="Node.js 18 or newer"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1d5fa7.svg" alt="MIT License"></a>
+    <a href="https://gordongeraghty.github.io/fusion-bridge/"><img src="https://img.shields.io/badge/docs-interactive%20workbench-1d5fa7.svg" alt="Interactive Docs"></a>
+  </p>
+</div>
 
 Fusion Bridge is a zero-dependency local `stdio` MCP server for Antigravity, Claude Code, Cursor, Windsurf, and Codex on Windows, macOS, and Linux. It routes routine tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), runs cross-family code critiques, and enforces secret redaction and budget caps in Node.js code before anything leaves your machine.
 
 Without a config file, it detects your local GPU and inference servers and stays in `$0.00` local-only mode.
 
-[Interactive docs and config builder](https://gordongeraghty.github.io/fusion-bridge/) | [Universal host guide](AGENTS.md) | [Recipes](recipes/README.md) | [Architecture spec](docs/ARCHITECTURE.md)
+## Start here
+
+| Your situation | Read this | Done when |
+| :--- | :--- | :--- |
+| Setting up Fusion Bridge for the first time | [Quick start](docs/quick-start.md) | `npx -y fusion-bridge@latest doctor` passes and your agent sees `fusion_status` |
+| Want to try the interactive config builder and safety simulator | [Interactive docs workbench](https://gordongeraghty.github.io/fusion-bridge/) | You have copied your host JSON and tested a routing scenario |
+| Connecting `llama-server`, Ollama, LM Studio, vLLM, or cloud keys | [Provider cookbook](docs/providers.md) | `fusion_status` lists your backend as reachable |
+| Changing presets, spend caps, or VRAM thresholds | [Configuration reference](docs/configuration.md) | `~/.config/fusion-bridge/config.json` validates with zero errors |
+| Looking up CLI flags or MCP tool schemas | [CLI and MCP reference](docs/cli-reference.md) | You have the exact tool parameters and provenance fields |
+| Something fails or `fusion_dispatch` is missing | [Troubleshooting](docs/troubleshooting.md) | The check passes or you know which setting to update |
 
 ---
 
@@ -48,7 +75,7 @@ Add `fusion-bridge` to your MCP host config. Your client pulls the latest releas
 ### Pinned or offline install
 
 ```bash
-npm install -g fusion-bridge@2.0.1
+npm install -g fusion-bridge
 ```
 
 ```json
@@ -65,13 +92,13 @@ npm install -g fusion-bridge@2.0.1
 
 ```bash
 # Detect hardware, local models, and API keys; write ~/.config/fusion-bridge/config.json
-npx fusion-bridge init
+npx -y fusion-bridge@latest init
 
 # Run a 15-second safety, redaction, airlock, and connectivity check
-npx fusion-bridge doctor
+npx -y fusion-bridge@latest doctor
 
 # Air-gapped verification (no network calls)
-npx fusion-bridge doctor --offline
+npx -y fusion-bridge@latest doctor --offline
 ```
 
 ---
@@ -154,11 +181,11 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 
 ---
 
-## Included assets and further reading
+## Documentation and contributing
 
-- [Interactive docs and config builder](https://gordongeraghty.github.io/fusion-bridge/)
-- [Universal host agent guide](AGENTS.md)
-- [Compute adapter templates](adapters/examples/README.md) (`cli_adapter_template.py` and `http_adapter_template.mjs`)
-- [Starter recipes](recipes/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
-- [Architecture spec](docs/ARCHITECTURE.md) and [security and portability audit](docs/SECURITY_AND_PORTABILITY.md)
+- [Documentation hub](docs/README.md) and [interactive workbench](https://gordongeraghty.github.io/fusion-bridge/)
+- [Quick start](docs/quick-start.md), [Provider cookbook](docs/providers.md), [Configuration](docs/configuration.md), [CLI and MCP reference](docs/cli-reference.md), and [Troubleshooting](docs/troubleshooting.md)
+- [Universal host agent guide](AGENTS.md) and [Community recipes](recipes/README.md)
+- [Compute adapter templates](adapters/examples/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
+- [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), and [Security policy](SECURITY.md)
 - [Contributing](CONTRIBUTING.md) and [MIT License](LICENSE)

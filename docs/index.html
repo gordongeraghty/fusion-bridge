@@ -29,6 +29,8 @@
       --accent-ink: light-dark(#ffffff, #0b1220);
       --accent-tint: light-dark(rgba(29, 95, 167, 0.08), rgba(56, 189, 248, 0.12));
       --link: light-dark(#5b3fd6, #a78bfa);
+      --ok: light-dark(#146c43, #4ade80);
+      --warn: light-dark(#9a5b00, #fbbf24);
       --font-sans: Arial, Helvetica, Verdana, sans-serif;
 
       &:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -73,7 +75,7 @@
       padding-inline: 20px;
     }
 
-    /* Header & Theme Toggle */
+    /* Header & Controls */
     .site-header {
       border-block-end: 1px solid var(--rule);
       background: var(--paper);
@@ -105,7 +107,7 @@
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 16px;
+      gap: 14px;
       font-size: 0.875rem;
     }
 
@@ -121,13 +123,14 @@
       text-decoration: underline;
     }
 
+    .lang-select,
     .theme-btn {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       min-inline-size: 24px;
       min-block-size: 32px;
-      padding: 6px 12px;
+      padding: 6px 10px;
       border: 1px solid var(--rule-solid);
       border-radius: 6px;
       background: var(--card);
@@ -138,11 +141,11 @@
       cursor: pointer;
     }
 
+    .lang-select:hover,
     .theme-btn:hover {
       border-color: var(--accent);
     }
 
-    /* Theme icon/text branching (dark-mode-toggle) */
     .theme-btn .label-light { display: none; }
     .theme-btn .label-dark { display: inline; }
 
@@ -155,14 +158,14 @@
 
     /* Hero */
     .hero {
-      padding-block: 44px 32px;
+      padding-block: 40px 32px;
       border-block-end: 1px solid var(--rule);
     }
 
     .eyebrow {
       font-size: 0.75rem;
       font-weight: 700;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--soft);
       margin-block-end: 8px;
@@ -253,7 +256,75 @@
       .diagram-frame img { min-width: 0; }
     }
 
-    /* Tabs (modern-web-guidance: single row, ::after underline, hidden="until-found" + inner wrapper) */
+    /* Walkthrough Checklist */
+    .walk-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-block-end: 16px;
+    }
+
+    .walk-progress {
+      font-size: 0.875rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-tint);
+      border: 1px solid var(--accent);
+      border-radius: 6px;
+      padding: 4px 10px;
+    }
+
+    .walk-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 760px) {
+      .walk-grid {
+        grid-template-columns: 1fr 1fr;
+      }
+    }
+
+    .walk-step {
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .walk-step.is-done {
+      border-color: var(--accent);
+    }
+
+    .walk-check {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    .walk-check input {
+      margin-top: 3px;
+      inline-size: 16px;
+      block-size: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .walk-note {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    /* Tabs & Builder */
     .builder-grid {
       display: grid;
       grid-template-columns: 1fr;
@@ -320,15 +391,16 @@
       margin: 0 0 10px;
     }
 
-    /* Preset selector buttons */
-    .preset-row {
+    .preset-row,
+    .sim-row {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
       margin-block-end: 12px;
     }
 
-    .preset-btn {
+    .preset-btn,
+    .sim-btn {
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid var(--rule-solid);
@@ -340,13 +412,38 @@
       cursor: pointer;
     }
 
-    .preset-btn[aria-pressed="true"] {
+    .preset-btn[aria-pressed="true"],
+    .sim-btn[aria-pressed="true"] {
       background: var(--accent);
       border-color: var(--accent);
       color: var(--accent-ink);
     }
 
-    /* Copy Button & Code Block (modern-web-guidance: command/commandfor + outer status tip) */
+    /* Simulator Gate Pills */
+    .gate-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      margin-block-end: 14px;
+    }
+
+    .gate-item {
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      padding: 8px 10px;
+      background: var(--paper);
+      font-size: 0.8125rem;
+    }
+
+    .gate-item strong {
+      display: block;
+      margin-block-end: 2px;
+    }
+
+    .gate-status-pass { color: var(--ok); font-weight: 700; }
+    .gate-status-block { color: var(--warn); font-weight: 700; }
+
+    /* Copy Button & Code Block */
     .code-wrap {
       position: relative;
       background: var(--paper-2);
@@ -409,7 +506,7 @@
       opacity: 1;
     }
 
-    /* Responsive Tables (modern-web-guidance: sticky headers + @container stacked cards) */
+    /* Responsive Tables */
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
@@ -506,7 +603,39 @@
       #presets-table td:nth-child(3)::before { content: "Best For: "; font-weight: 700; color: var(--soft); }
     }
 
-    /* Accordion FAQ (modern-web-guidance: details + ::before marker + ::details-content) */
+    /* Docs Hub Cards */
+    .docs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .doc-card {
+      display: block;
+      text-decoration: none;
+      background: var(--card);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      padding: 14px 16px;
+      color: var(--ink);
+    }
+
+    .doc-card:hover {
+      border-color: var(--accent);
+    }
+
+    .doc-card strong {
+      display: block;
+      color: var(--accent);
+      margin-block-end: 4px;
+    }
+
+    .doc-card span {
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    /* Accordion FAQ */
     .accordion details {
       border: 1px solid var(--rule);
       border-radius: 8px;
@@ -591,13 +720,21 @@
         <span>Fusion Bridge</span>
       </a>
       <nav class="nav-links" aria-label="Page sections">
-        <a href="#how-it-works">Architecture</a>
-        <a href="#setup">Setup Builder</a>
-        <a href="#tools">Tools</a>
-        <a href="#safety">Safety</a>
-        <a href="#faq">FAQ</a>
+        <a href="#walkthrough" data-i18n="nav_walkthrough">Walkthrough</a>
+        <a href="#setup" data-i18n="nav_setup">Setup Builder</a>
+        <a href="#simulator" data-i18n="nav_simulator">Simulator</a>
+        <a href="#tools" data-i18n="nav_tools">Tools</a>
+        <a href="#guides" data-i18n="nav_guides">Guides</a>
+        <a href="#faq" data-i18n="nav_faq">FAQ</a>
         <a href="https://github.com/gordongeraghty/fusion-bridge">GitHub</a>
-        <a href="https://www.npmjs.com/package/fusion-bridge">npm</a>
+        <select id="lang-select" class="lang-select" aria-label="Language">
+          <option value="en">English</option>
+          <option value="zh-CN">简体中文</option>
+          <option value="es">Español</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+          <option value="fr">Français</option>
+        </select>
         <button id="theme-toggle" type="button" class="theme-btn" aria-label="Toggle color theme">
           <span class="label-dark">Switch to dark</span>
           <span class="label-light">Switch to light</span>
@@ -609,11 +746,11 @@
   <main id="top" class="wrap">
     <section class="hero">
       <div class="eyebrow">Node.js 18+ · Local Stdio MCP Server · Zero Dependencies</div>
-      <h1>Local-first task routing and cross-family critique for MCP agents</h1>
-      <p class="lead">
+      <h1 data-i18n="hero_title">Local-first task routing and cross-family critique for MCP agents</h1>
+      <p class="lead" data-i18n="hero_lead">
         Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs
-        (<code>llama-server</code>, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters,
-        with secret redaction and a <strong>$0.00 local-only default</strong> enforced in Node.js code.
+        (llama-server, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters,
+        with secret redaction and a $0.00 local-only default enforced in Node.js code.
       </p>
       <div class="pill-row">
         <span class="pill pill-accent">$0.00 Default Mode</span>
@@ -631,8 +768,82 @@
       </div>
     </section>
 
+    <section id="walkthrough">
+      <div class="walk-header">
+        <div>
+          <h2 data-i18n="walk_title">First 5 minutes walkthrough</h2>
+          <p class="section-desc" style="margin-block-end: 0;" data-i18n="walk_desc">
+            Check off each step as you go. Your progress stays saved in this browser.
+          </p>
+        </div>
+        <div id="walk-progress" class="walk-progress" role="status">0 of 4 steps complete</div>
+      </div>
+
+      <div class="walk-grid">
+        <div class="walk-step" data-step="1">
+          <label class="walk-check">
+            <input type="checkbox" data-walk-id="step-1">
+            <span>1. Run onboarding (optional)</span>
+          </label>
+          <p class="walk-note">Detect GPUs, local inference servers, and API key presence, then write <code>config.json</code>.</p>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-1" aria-label="Copy step 1 command">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre><code id="walk-cmd-1">npx -y fusion-bridge@latest init</code></pre>
+          </div>
+        </div>
+
+        <div class="walk-step" data-step="2">
+          <label class="walk-check">
+            <input type="checkbox" data-walk-id="step-2">
+            <span>2. Verify Layer-1 safety</span>
+          </label>
+          <p class="walk-note">Confirm secret redaction, airlock, SSRF guards, and local backends pass.</p>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-2" aria-label="Copy step 2 command">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre><code id="walk-cmd-2">npx -y fusion-bridge@latest doctor --offline</code></pre>
+          </div>
+        </div>
+
+        <div class="walk-step" data-step="3">
+          <label class="walk-check">
+            <input type="checkbox" data-walk-id="step-3">
+            <span>3. Register in your MCP host</span>
+          </label>
+          <p class="walk-note">Copy the JSON or CLI snippet for your host in the Setup Builder below, then restart your client.</p>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-3" aria-label="Copy step 3 command">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre><code id="walk-cmd-3">npx -y fusion-bridge@latest status --json</code></pre>
+          </div>
+        </div>
+
+        <div class="walk-step" data-step="4">
+          <label class="walk-check">
+            <input type="checkbox" data-walk-id="step-4">
+            <span>4. Ask your agent to run fusion_status</span>
+          </label>
+          <p class="walk-note">Try a prompt in chat to inspect your GPU headroom and run your first local critique.</p>
+          <div class="code-wrap">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="walk-cmd-4" aria-label="Copy step 4 prompt">Copy</button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre><code id="walk-cmd-4">Check fusion_status and run /cross-critique on my last change</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="how-it-works">
-      <h2>How Fusion Bridge works</h2>
+      <h2 data-i18n="arch_title">How Fusion Bridge works</h2>
       <p class="section-desc">
         Every request enters over local stdio, passes through the Layer-1 Safety Gate (secret redaction, privacy airlock, and budget cap), and routes locally by default.
       </p>
@@ -643,7 +854,7 @@
     </section>
 
     <section id="setup">
-      <h2>Interactive setup and preset builder</h2>
+      <h2 data-i18n="setup_title">Interactive setup and preset builder</h2>
       <p class="section-desc">
         Pick your MCP host on the left to copy its client config, and choose a starter preset on the right to inspect <code>~/.config/fusion-bridge/config.json</code>.
       </p>
@@ -772,8 +983,34 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       </div>
     </section>
 
+    <section id="simulator">
+      <h2 data-i18n="sim_title">Interactive Layer-1 safety and routing simulator</h2>
+      <p class="section-desc" data-i18n="sim_desc">
+        Pick a scenario to see how deterministic Layer-1 gates inspect the payload, enforce redaction or airlocks, and return provenance.
+      </p>
+
+      <div class="card-box">
+        <div class="sim-row" role="group" aria-label="Choose routing scenario">
+          <button type="button" class="sim-btn" data-scenario="clean" aria-pressed="true">Clean code refactor</button>
+          <button type="button" class="sim-btn" data-scenario="secret" aria-pressed="false">Diff with .env API key</button>
+          <button type="button" class="sim-btn" data-scenario="large" aria-pressed="false">120 KB PR diff + lockfile</button>
+          <button type="button" class="sim-btn" data-scenario="critique" aria-pressed="false">Security auth diff (/cross-critique)</button>
+        </div>
+
+        <div id="sim-gates" class="gate-list"></div>
+
+        <div class="code-wrap">
+          <span class="copy">
+            <button type="button" class="copy-button" command="--copy" commandfor="sim-json" aria-label="Copy simulated provenance JSON">Copy</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <pre><code id="sim-json"></code></pre>
+        </div>
+      </div>
+    </section>
+
     <section id="tools">
-      <h2>MCP tools and presets</h2>
+      <h2 data-i18n="tools_title">MCP tools and presets</h2>
       <p class="section-desc">
         Four core tools are always registered. <code>fusion_dispatch</code> activates only when a CLI or HTTP compute adapter is configured.
       </p>
@@ -876,8 +1113,49 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       </div>
     </section>
 
+    <section id="guides">
+      <h2 data-i18n="guides_title">Documentation hub and how-to guides</h2>
+      <p class="section-desc">
+        Jump directly to any walkthrough, cookbook, or technical reference in the repository.
+      </p>
+      <div class="docs-grid">
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/quick-start.md">
+          <strong>Quick start</strong>
+          <span>5-minute setup for Antigravity, Claude Code, Cursor, Windsurf, and Codex.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/providers.md">
+          <strong>Provider cookbook</strong>
+          <span>Configure llama-server Router Mode, Ollama, LM Studio, vLLM, or cloud keys.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/configuration.md">
+          <strong>Configuration</strong>
+          <span>Complete config.json schema, starter presets, VRAM limits, and env overrides.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/cli-reference.md">
+          <strong>CLI and MCP reference</strong>
+          <span>All CLI flags, 5 MCP tool schemas, and provenance fields.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/troubleshooting.md">
+          <strong>Troubleshooting</strong>
+          <span>Fix missing tools, airlock blocks, SSRF errors, and local port checks.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/ARCHITECTURE.md">
+          <strong>Architecture spec</strong>
+          <span>Capability routing, two-layer policy spine, and adapter contracts.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/docs/SECURITY_AND_PORTABILITY.md">
+          <strong>Security &amp; portability</strong>
+          <span>G1 through G12 hardening audit across Windows, macOS, and Linux.</span>
+        </a>
+        <a class="doc-card" href="https://github.com/gordongeraghty/fusion-bridge/blob/main/SECURITY.md">
+          <strong>Security policy</strong>
+          <span>Deterministic Layer-1 guarantees and vulnerability reporting.</span>
+        </a>
+      </div>
+    </section>
+
     <section id="faq" class="accordion" aria-labelledby="faq-heading">
-      <h2 id="faq-heading">Frequently asked questions</h2>
+      <h2 id="faq-heading" data-i18n="faq_title">Frequently asked questions</h2>
       <details>
         <summary>Can Fusion Bridge spend my cloud API keys without permission?</summary>
         <div class="faq-body">
@@ -948,7 +1226,196 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       });
     })();
 
-    // 2. Host Config Tabs (modern-web-guidance: hidden="until-found" + beforematch + keyboard nav)
+    // 2. Multi-Language Switcher (en, zh-CN, es, ja, ko, fr)
+    (function () {
+      const I18N = {
+        en: {
+          nav_walkthrough: "Walkthrough",
+          nav_setup: "Setup Builder",
+          nav_simulator: "Simulator",
+          nav_tools: "Tools",
+          nav_guides: "Guides",
+          nav_faq: "FAQ",
+          hero_title: "Local-first task routing and cross-family critique for MCP agents",
+          hero_lead: "Fusion Bridge connects Antigravity, Claude Code, Cursor, Windsurf, and Codex to your local GPUs (llama-server, Ollama, LM Studio, vLLM), opt-in cloud APIs, and remote compute adapters, with secret redaction and a $0.00 local-only default enforced in Node.js code.",
+          walk_title: "First 5 minutes walkthrough",
+          walk_desc: "Check off each step as you go. Your progress stays saved in this browser.",
+          arch_title: "How Fusion Bridge works",
+          setup_title: "Interactive setup and preset builder",
+          sim_title: "Interactive Layer-1 safety and routing simulator",
+          sim_desc: "Pick a scenario to see how deterministic Layer-1 gates inspect the payload, enforce redaction or airlocks, and return provenance.",
+          tools_title: "MCP tools and presets",
+          guides_title: "Documentation hub and how-to guides",
+          faq_title: "Frequently asked questions"
+        },
+        "zh-CN": {
+          nav_walkthrough: "5 分钟上手",
+          nav_setup: "配置生成器",
+          nav_simulator: "安全模拟器",
+          nav_tools: "核心工具",
+          nav_guides: "文档指南",
+          nav_faq: "常见问题",
+          hero_title: "面向 MCP 智能体的本地优先任务路由与跨模型审查",
+          hero_lead: "Fusion Bridge 将 Antigravity、Claude Code、Cursor、Windsurf 和 Codex 连接到本地 GPU（llama-server、Ollama、LM Studio、vLLM）、可选云 API 和远程计算适配器，并在 Node.js 代码中强制执行密钥脱敏与 $0.00 本地默认模式。",
+          walk_title: "5 分钟快速上手清单",
+          walk_desc: "完成每一步后勾选确认，进度会自动保存在当前浏览器中。",
+          arch_title: "Fusion Bridge 工作原理",
+          setup_title: "交互式客户端与预设配置生成器",
+          sim_title: "Layer-1 安全与路由模拟器",
+          sim_desc: "选择一个场景，查看确定性 Layer-1 网关如何检查负载、执行脱敏或气闸拦截，并返回溯源信息。",
+          tools_title: "MCP 工具与预设",
+          guides_title: "文档中心与操作指南",
+          faq_title: "常见问题"
+        },
+        es: {
+          nav_walkthrough: "Guía 5 min",
+          nav_setup: "Configurador",
+          nav_simulator: "Simulador",
+          nav_tools: "Herramientas",
+          nav_guides: "Guías",
+          nav_faq: "FAQ",
+          hero_title: "Enrutamiento local de tareas y crítica entre modelos para agentes MCP",
+          hero_lead: "Fusion Bridge conecta Antigravity, Claude Code, Cursor, Windsurf y Codex con tus GPU locales (llama-server, Ollama, LM Studio, vLLM), APIs en la nube opcionales y adaptadores externos, con redacción de secretos y modo local de $0.00 en Node.js.",
+          walk_title: "Primeros 5 minutos paso a paso",
+          walk_desc: "Marca cada paso conforme avanzas. Tu progreso se guarda en este navegador.",
+          arch_title: "Cómo funciona Fusion Bridge",
+          setup_title: "Configurador interactivo de host y presets",
+          sim_title: "Simulador interactivo de seguridad Layer-1 y enrutamiento",
+          sim_desc: "Elige un escenario para ver cómo las puertas deterministas Layer-1 inspeccionan la carga y devuelven procedencia.",
+          tools_title: "Herramientas MCP y presets",
+          guides_title: "Centro de documentación y guías prácticas",
+          faq_title: "Preguntas frecuentes"
+        },
+        ja: {
+          nav_walkthrough: "5分ガイド",
+          nav_setup: "設定ビルダー",
+          nav_simulator: "シミュレーター",
+          nav_tools: "ツール",
+          nav_guides: "ガイド一覧",
+          nav_faq: "FAQ",
+          hero_title: "MCP エージェント向けローカル優先タスクルーティングとクロスモデルレビュー",
+          hero_lead: "Fusion Bridge は Antigravity、Claude Code、Cursor、Windsurf、Codex をローカル GPU（llama-server、Ollama、LM Studio、vLLM）やオプトインのクラウド API に接続し、Node.js コードでシークレット除去と $0.00 デフォルトを強制します。",
+          walk_title: "最初の 5 分間ステップガイド",
+          walk_desc: "完了したステップをチェックしてください。進捗はブラウザに保存されます。",
+          arch_title: "Fusion Bridge の仕組み",
+          setup_title: "インタラクティブ設定・プリセットビルダー",
+          sim_title: "Layer-1 セキュリティ・ルーティングシミュレーター",
+          sim_desc: "シナリオを選択して、決定論的な Layer-1 ゲートがどのように検査・マスキング・ルーティングを行うか確認できます。",
+          tools_title: "MCP ツールとプリセット",
+          guides_title: "ドキュメントハブ・ハウツーガイド",
+          faq_title: "よくある質問"
+        },
+        ko: {
+          nav_walkthrough: "5분 가이드",
+          nav_setup: "설정 빌더",
+          nav_simulator: "시뮬레이터",
+          nav_tools: "도구",
+          nav_guides: "가이드",
+          nav_faq: "FAQ",
+          hero_title: "MCP 에이전트를 위한 로컬 우선 작업 라우팅 및 교차 모델 검증",
+          hero_lead: "Fusion Bridge는 Antigravity, Claude Code, Cursor, Windsurf, Codex를 로컬 GPU(llama-server, Ollama, LM Studio, vLLM)와 선택적 클라우드 API에 연결하며, Node.js 코드로 시크릿 마스킹과 $0.00 기본 모드를 강제합니다.",
+          walk_title: "처음 5분 단계별 안내",
+          walk_desc: "각 단계를 완료하면 체크하세요. 진행 상태는 브라우저에 저장됩니다.",
+          arch_title: "Fusion Bridge 동작 방식",
+          setup_title: "대화형 호스트 및 프리셋 설정 빌더",
+          sim_title: "Layer-1 보안 및 라우팅 시뮬레이터",
+          sim_desc: "시나리오를 선택하여 결정론적 Layer-1 게이트가 페이로드를 검사하고 출처 메타데이터를 반환하는 과정을 확인하세요.",
+          tools_title: "MCP 도구 및 프리셋",
+          guides_title: "문서 허브 및 사용 가이드",
+          faq_title: "자주 묻는 질문"
+        },
+        fr: {
+          nav_walkthrough: "Guide 5 min",
+          nav_setup: "Configurateur",
+          nav_simulator: "Simulateur",
+          nav_tools: "Outils",
+          nav_guides: "Guides",
+          nav_faq: "FAQ",
+          hero_title: "Routage local de tâches et revue croisée pour agents MCP",
+          hero_lead: "Fusion Bridge connecte Antigravity, Claude Code, Cursor, Windsurf et Codex à vos GPU locaux (llama-server, Ollama, LM Studio, vLLM), API cloud optionnelles et adaptateurs externes, avec masquage des secrets et mode local à $0.00 en Node.js.",
+          walk_title: "Vos 5 premières minutes",
+          walk_desc: "Cochez chaque étape terminée. Votre progression est enregistrée dans ce navigateur.",
+          arch_title: "Fonctionnement de Fusion Bridge",
+          setup_title: "Configurateur interactif d'hôte et de préréglages",
+          sim_title: "Simulateur interactif de sécurité Layer-1 et de routage",
+          sim_desc: "Choisissez un scénario pour observer l'inspection Layer-1 déterministe et la provenance retournée.",
+          tools_title: "Outils MCP et préréglages",
+          guides_title: "Centre de documentation et guides pratiques",
+          faq_title: "Questions fréquentes"
+        }
+      };
+
+      const select = document.getElementById("lang-select");
+      const params = new URLSearchParams(window.location.search);
+      const initial = I18N[params.get("lang")] ? params.get("lang") : "en";
+
+      function applyLang(code) {
+        const dict = I18N[code] || I18N.en;
+        document.documentElement.lang = code;
+        select.value = code;
+        document.querySelectorAll("[data-i18n]").forEach((el) => {
+          const key = el.getAttribute("data-i18n");
+          if (dict[key]) el.textContent = dict[key];
+        });
+      }
+
+      select.addEventListener("change", () => {
+        const code = select.value;
+        applyLang(code);
+        try {
+          const url = new URL(window.location.href);
+          if (code === "en") url.searchParams.delete("lang");
+          else url.searchParams.set("lang", code);
+          history.replaceState(null, "", url.toString());
+        } catch {}
+      });
+
+      applyLang(initial);
+    })();
+
+    // 3. First 5 Minutes Walkthrough Checklist
+    (function () {
+      const boxes = Array.from(document.querySelectorAll("[data-walk-id]"));
+      const readout = document.getElementById("walk-progress");
+      const KEY = "fusion-bridge-walkthrough";
+
+      function loadState() {
+        try {
+          return JSON.parse(localStorage.getItem(KEY) || "{}");
+        } catch {
+          return {};
+        }
+      }
+
+      function saveState(state) {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(state));
+        } catch {}
+      }
+
+      function syncUI() {
+        let done = 0;
+        boxes.forEach((box) => {
+          if (box.checked) done++;
+          box.closest(".walk-step").classList.toggle("is-done", box.checked);
+        });
+        readout.textContent = done + " of " + boxes.length + " steps complete";
+      }
+
+      const state = loadState();
+      boxes.forEach((box) => {
+        box.checked = Boolean(state[box.dataset.walkId]);
+        box.addEventListener("change", () => {
+          state[box.dataset.walkId] = box.checked;
+          saveState(state);
+          syncUI();
+        });
+      });
+
+      syncUI();
+    })();
+
+    // 4. Host Config Tabs (modern-web-guidance: hidden="until-found" + beforematch + keyboard nav)
     (function () {
       const tablist = document.querySelector('[role="tablist"]');
       const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
@@ -992,7 +1459,7 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       });
     })();
 
-    // 3. Preset Preview Switcher
+    // 5. Preset Preview Switcher
     (function () {
       const PRESETS = {
         "local-only": {
@@ -1036,7 +1503,133 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       });
     })();
 
-    // 4. Copy Buttons (modern-web-guidance: Invoker Commands + CommandEvent fallback + VoiceOver dedup)
+    // 6. Interactive Layer-1 Safety & Routing Simulator
+    (function () {
+      const SCENARIOS = {
+        clean: {
+          gates: [
+            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
+            { name: "L2 Airlock", state: "LOCAL ONLY", cls: "pass" },
+            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
+            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
+            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
+            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+          ],
+          output: {
+            tool: "fusion_delegate",
+            route: "local:fast",
+            provenance: {
+              backend_used: "llama-server",
+              model_used: "gemma4-26b",
+              locality: "local",
+              tier: "fast",
+              escalated: false,
+              redactions_applied: 0,
+              estimated_cost_usd: 0,
+              verification_needed: true
+            }
+          }
+        },
+        secret: {
+          gates: [
+            { name: "L1 Redact", state: "STRIPPED (.env hunk)", cls: "block" },
+            { name: "L2 Airlock", state: "CLOUD BLOCKED", cls: "block" },
+            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
+            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
+            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
+            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+          ],
+          output: {
+            tool: "fusion_delegate",
+            route: "local:fast (cloud egress blocked by airlock)",
+            provenance: {
+              backend_used: "ollama",
+              model_used: "qwen2.5-coder:7b",
+              locality: "local",
+              tier: "fast",
+              escalated: false,
+              redactions_applied: 1,
+              secret_detected: true,
+              estimated_cost_usd: 0,
+              verification_needed: true
+            }
+          }
+        },
+        large: {
+          gates: [
+            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
+            { name: "Smart Pack", state: "DROPPED lockfile", cls: "pass" },
+            { name: "Context Floor", state: "AUTO-BUMPED to deep", cls: "block" },
+            { name: "L4 VRAM Guard", state: "PASS (11.9 GB free)", cls: "pass" },
+            { name: "L5 SSRF", state: "PASS (loopback)", cls: "pass" },
+            { name: "L6 Fence & Path", state: "PASS (fenced)", cls: "pass" }
+          ],
+          output: {
+            tool: "fusion_delegate",
+            route: "local:deep (auto-bumped before dispatch)",
+            provenance: {
+              backend_used: "llama-server",
+              model_used: "qwen3.8-27b",
+              locality: "local",
+              tier: "deep",
+              escalated: true,
+              escalation_chain: ["fast->deep:context_floor"],
+              redactions_applied: 0,
+              estimated_cost_usd: 0,
+              verification_needed: true
+            }
+          }
+        },
+        critique: {
+          gates: [
+            { name: "L1 Redact", state: "PASS (0 secrets)", cls: "pass" },
+            { name: "L2 Airlock", state: "LOCAL ONLY", cls: "pass" },
+            { name: "L3 Budget", state: "PASS ($0.00)", cls: "pass" },
+            { name: "L4 VRAM Guard", state: "SERIALIZED (conc=1)", cls: "pass" },
+            { name: "JSON Grammar", state: "STRICT SCHEMA", cls: "pass" },
+            { name: "Diff Anchor", state: "VERIFIED SPANS", cls: "pass" }
+          ],
+          output: {
+            tool: "fusion_critique",
+            lenses: ["correctness", "security"],
+            verdict: "VERIFIED_WITH_CAVEATS",
+            findings: [
+              {
+                severity: "P1",
+                file: "src/auth/session.mjs",
+                issue: "Missing constant-time comparison on HMAC digest"
+              }
+            ],
+            provenance: {
+              backend_used: "llama-server",
+              model_used: "qwen3.8-27b",
+              locality: "local",
+              tier: "deep",
+              redactions_applied: 0,
+              verification_needed: true
+            }
+          }
+        }
+      };
+
+      const buttons = Array.from(document.querySelectorAll(".sim-btn"));
+      const gatesEl = document.getElementById("sim-gates");
+      const jsonEl = document.getElementById("sim-json");
+
+      function renderScenario(key) {
+        const s = SCENARIOS[key] || SCENARIOS.clean;
+        buttons.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.scenario === key)));
+        gatesEl.innerHTML = s.gates.map((g) => (
+          `<div class="gate-item"><strong>${g.name}</strong><span class="gate-status-${g.cls}">${g.state}</span></div>`
+        )).join("");
+        jsonEl.textContent = JSON.stringify(s.output, null, 2);
+      }
+
+      buttons.forEach((b) => b.addEventListener("click", () => renderScenario(b.dataset.scenario)));
+      renderScenario("clean");
+    })();
+
+    // 7. Copy Buttons (modern-web-guidance: Invoker Commands + CommandEvent fallback + VoiceOver dedup)
     (function () {
       const timers = new WeakMap();
       let lastMessage = "";

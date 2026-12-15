@@ -1,0 +1,92 @@
+# Quick start
+
+This walkthrough takes you from zero to a verified local MCP bridge in under five minutes.
+
+## Prerequisites
+
+- **Node.js 18 or newer** (`node --version`)
+- **Optional for `$0.00` local inference**: [Ollama](https://ollama.com), [`llama.cpp` (`llama-server`)](https://github.com/ggml-org/llama.cpp), LM Studio, or vLLM running on loopback.
+
+## Step 1: Run onboarding (optional)
+
+Fusion Bridge works with zero config in `$0.00` `local-only` mode. Running `init` probes your GPU, local inference ports, and API key environment variables, then writes `~/.config/fusion-bridge/config.json`:
+
+```bash
+npx -y fusion-bridge@latest init
+```
+
+To skip prompts and write the `$0.00` default immediately:
+
+```bash
+npx -y fusion-bridge@latest init --non-interactive --preset local-only
+```
+
+## Step 2: Verify Layer-1 safety and connectivity
+
+Run the built-in self-test:
+
+```bash
+# Full check (tests redaction, airlock, SSRF, JSON parser, and local endpoints)
+npx -y fusion-bridge@latest doctor
+
+# Air-gapped check (zero network calls)
+npx -y fusion-bridge@latest doctor --offline
+```
+
+Look for `ok=true | PASS` at the top of the output.
+
+## Step 3: Add Fusion Bridge to your MCP host
+
+### Antigravity (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}
+```
+
+### Claude Code
+
+```bash
+claude mcp add fusion-bridge -- npx -y fusion-bridge@latest
+```
+
+### Cursor (`~/.cursor/mcp.json`) and Windsurf (`~/.codeium/windsurf/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "fusion-bridge": {
+      "command": "npx",
+      "args": ["-y", "fusion-bridge@latest"]
+    }
+  }
+}
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.fusion-bridge]
+command = "npx"
+args = ["-y", "fusion-bridge@latest"]
+```
+
+## Step 4: Verify in your agent
+
+Restart your MCP host and ask your agent:
+
+> Check `fusion_status` and confirm my local GPU, active preset, and available models.
+
+You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cost_usd: 0`, and your discovered hardware.
+
+## Next steps
+
+- Add local or cloud models in [Provider cookbook](providers.md).
+- Tune presets and spend limits in [Configuration](configuration.md).
+- Review [Community recipes](../recipes/README.md) for `/fusion-offload` and `/cross-critique`.

@@ -102,6 +102,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "README.md",
     "CONTRIBUTING.md",
     "LICENSE",
+    "SECURITY.md",
     "fusion-bridge.env.example",
   ]);
   assert.deepEqual(pkg.scripts, {
