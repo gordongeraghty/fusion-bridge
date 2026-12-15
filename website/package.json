@@ -20,6 +20,6 @@
     "@axe-core/playwright": "^4.10.2",
     "@playwright/test": "^1.52.0",
     "html-validate": "^9.0.0",
-    "markdownlint-cli2": "^0.17.2"
+    "markdownlint-cli2": "^0.24.2"
   }
 }
