@@ -21,6 +21,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1d5fa7.svg" alt="MIT License"></a>
     <a href="https://gordongeraghty.github.io/fusion-bridge/"><img src="https://img.shields.io/badge/docs-interactive%20workbench-1d5fa7.svg" alt="Interactive Docs"></a>
     <a href="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge"><img src="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/score.svg" alt="Fusion Bridge MCP server quality and maintenance score on Glama"></a>
+    <a href="https://mcpservers.org/servers/gordongeraghty/fusion-bridge"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org"></a>
   </p>
   <p>
     <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/dm/fusion-bridge?color=1d5fa7&label=npm%20downloads" alt="npm downloads per month"></a>
@@ -311,5 +312,8 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [npm package](https://www.npmjs.com/package/fusion-bridge)
 - [Glama MCP server listing](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge) (inspect tools, quality score, and test online)
 - [Grok Build Directory](https://grok-build.directory/plugins/fusion-bridge)
+- [mcpservers.org listing](https://mcpservers.org/servers/gordongeraghty/fusion-bridge)
 
 [![Fusion Bridge MCP server quality and maintenance score on Glama](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/card.svg)](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge)
+
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/gordongeraghty/fusion-bridge)
