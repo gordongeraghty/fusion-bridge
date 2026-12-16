@@ -1,4 +1,5 @@
-import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
+import { isOfflineMode } from "../safety/offline.mjs";
+import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
 export const STANDARD_CLOUD_ENV_KEYS = Object.freeze([
   "OPENAI_API_KEY",
@@ -619,12 +620,37 @@ async function probeSingleLocalTarget(target, options) {
  *   fetchImpl?: typeof fetch,
  *   timeoutMs?: number,
  *   negativeCacheTtlMs?: number,
- *   includeStandardDefaults?: boolean
+ *   includeStandardDefaults?: boolean,
+ *   env?: Record<string, string | undefined>
  * }} options
  * @returns {Promise<Array<object>>}
  */
 export async function probeLocalEndpoints(config = {}, options = {}) {
   const includeStandardDefaults = options.includeStandardDefaults !== false;
   const targets = buildCandidateTargets(config, includeStandardDefaults);
-  return Promise.all(targets.map((target) => probeSingleLocalTarget(target, options)));
+  const offline = isOfflineMode({ config, env: options.env ?? process.env });
+  const privacyMode = String(config?.privacy_mode ?? "local-only")
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, "_");
+  // Air-gap: in offline or local-only (or unrecognised) privacy mode, never contact non-loopback hosts,
+  // not even for discovery, so the user's IP and connection are not revealed to a remote endpoint.
+  const loopbackOnly = offline || (privacyMode !== "hybrid" && privacyMode !== "cloud");
+  return Promise.all(
+    targets.map((target) => {
+      if (loopbackOnly && !isLoopbackUrl(target.base_url)) {
+        return buildEndpointSummary(target, {
+          reachable: false,
+          cached: false,
+          aborted: false,
+          latency_ms: 0,
+          error: offline
+            ? "Skipped: non-loopback backend is not probed while offline mode (FUSION_OFFLINE=1) is active."
+            : `Skipped: non-loopback backend is not probed while privacy_mode="${config?.privacy_mode ?? "local-only"}".`,
+          models: [],
+        });
+      }
+      return probeSingleLocalTarget(target, options);
+    })
+  );
 }

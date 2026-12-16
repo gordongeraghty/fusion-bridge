@@ -3,23 +3,31 @@ import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
+import { isOfflineMode } from "../safety/offline.mjs";
 import { buildCandidateDescriptors } from "../router/capability_router.mjs";
 
 const SERVER_VERSION = "2.1.4";
 
-async function runOptionalUpdateCheck(config, deps) {
-  if (config.privacy_mode === "local-only") {
+async function runOptionalUpdateCheck(config, deps, { env = process.env, offline = false } = {}) {
+  if (offline || isOfflineMode({ config, env })) {
+    return { skipped: true, reason: "Update check disabled in offline mode." };
+  }
+  const privacyMode = String(config?.privacy_mode ?? "local-only")
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, "_");
+  if (privacyMode !== "hybrid" && privacyMode !== "cloud") {
     return { skipped: true, reason: "Disabled in local-only air-gap mode." };
   }
   if (typeof deps.checkForUpdates === "function") {
-    return deps.checkForUpdates({ config, currentVersion: SERVER_VERSION }).catch(() => null);
+    return deps.checkForUpdates({ config, currentVersion: SERVER_VERSION, env, offline }).catch(() => null);
   }
   const mod = await import("../observability/update_check.mjs").catch(() => null);
   if (!mod) return null;
   const fn = mod.checkForUpdates || mod.checkUpdate || mod.default;
   if (typeof fn !== "function") return null;
   try {
-    return await fn({ config, currentVersion: SERVER_VERSION });
+    return await fn({ config, currentVersion: SERVER_VERSION, env, offline });
   } catch {
     return null;
   }
@@ -43,12 +51,14 @@ export async function runStatusTool(args = {}, runtime = {}) {
   const executeAdapterImpl = deps.executeAdapter || executeAdapter;
 
   const refresh = Boolean(args.refresh);
+  // Offline air-gap: never execute adapter probes (HTTP or CLI), even when refresh is requested.
+  const offline = Boolean(args.offline) || isOfflineMode({ config, env });
   const includeHints = args.include_hints !== false;
 
   const [hardware, localEndpoints, updateCheck] = await Promise.all([
     probeHwImpl({ refresh, signal }),
-    probeEpImpl(config, { useNegativeCache: !refresh, parentSignal: signal }),
-    runOptionalUpdateCheck(config, deps),
+    probeEpImpl(config, { useNegativeCache: !refresh, parentSignal: signal, env }),
+    runOptionalUpdateCheck(config, deps, { env, offline }),
   ]);
 
   const headroom = headroomImpl(hardware, config, {});
@@ -70,7 +80,13 @@ export async function runStatusTool(args = {}, runtime = {}) {
       capabilities: adapter.capabilities,
       probed: null,
     };
-    if (refresh && summary.enabled && config.allow_adapters) {
+    if (refresh && summary.enabled && config.allow_adapters && offline) {
+      summary.probed = {
+        ok: false,
+        skipped: true,
+        reason: "Adapter probes are disabled while offline mode (--offline / FUSION_OFFLINE=1) is active.",
+      };
+    } else if (refresh && summary.enabled && config.allow_adapters) {
       try {
         const res = await executeAdapterImpl(
           {
@@ -80,6 +96,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
             confidentialityTier: "internal",
             timeoutMs: Math.min(adapter.timeout_ms || 10000, 10000),
             config,
+            env,
             signal,
           },
           deps

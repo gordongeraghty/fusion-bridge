@@ -13,6 +13,7 @@ export async function runDispatchTool(args = {}, runtime = {}) {
   const {
     config = {},
     ledger = null,
+    env = process.env,
     signal = null,
     deps = {},
   } = runtime;
@@ -57,10 +58,21 @@ export async function runDispatchTool(args = {}, runtime = {}) {
         confidentialityTier: confidentiality,
         timeoutMs: timeout_ms,
         config,
+        env,
         signal,
       },
       deps
     );
+
+    const rawReported = res.result?.usage?.estimated_cost_usd;
+    const reportedCost =
+      rawReported !== undefined && rawReported !== null && rawReported !== "" && typeof rawReported !== "boolean"
+        ? Number(rawReported)
+        : Number.NaN;
+    const effectiveCostUsd =
+      Number.isFinite(reportedCost) && reportedCost >= 0
+        ? Math.max(reportedCost, res.estimatedCostUsd ?? 0)
+        : (res.estimatedCostUsd ?? 0);
 
     if (ledger) {
       ledger.recordEvent({
@@ -74,7 +86,7 @@ export async function runDispatchTool(args = {}, runtime = {}) {
         latency_ms: res.latencyMs ?? Date.now() - startedAt,
         redactions_applied: res.redactionsApplied ?? 0,
         secret_detected: Boolean(res.secretDetected),
-        estimated_cost_usd: 0,
+        estimated_cost_usd: effectiveCostUsd,
       });
     }
 
@@ -87,7 +99,7 @@ export async function runDispatchTool(args = {}, runtime = {}) {
       escalation_chain: [],
       redactions_applied: res.redactionsApplied ?? 0,
       secret_detected: Boolean(res.secretDetected),
-      estimated_cost_usd: 0,
+      estimated_cost_usd: effectiveCostUsd,
       latency_ms: res.latencyMs ?? Date.now() - startedAt,
     });
 

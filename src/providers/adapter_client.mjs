@@ -229,6 +229,186 @@ async function runHttpAdapter(adapter, requestEnvelope, timeoutMs, signal, deps)
   }
 }
 
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const COST_PAYLOAD_KEYS = ["max_cost_usd", "estimated_cost_usd", "budget_usd"];
+
+function isPlainObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function parseStrictCostNumber(raw, key) {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw) || raw < 0) {
+      const err = new Error(
+        `Invalid payload.${key}: "${raw}". Expected a finite non-negative number.`
+      );
+      err.code = "INVALID_COST_ESTIMATE";
+      throw err;
+    }
+    return raw;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) {
+      const err = new Error(
+        `Invalid payload.${key}: "${raw}". Expected a finite non-negative number.`
+      );
+      err.code = "INVALID_COST_ESTIMATE";
+      throw err;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      const err = new Error(
+        `Invalid payload.${key}: "${raw}". Expected a finite non-negative number.`
+      );
+      err.code = "INVALID_COST_ESTIMATE";
+      throw err;
+    }
+    return parsed;
+  }
+  const err = new Error(`Invalid payload.${key}: expected a finite non-negative number.`);
+  err.code = "INVALID_COST_ESTIMATE";
+  throw err;
+}
+
+/**
+ * Extracts and validates caller-supplied cost/budget hints from an adapter payload so the
+ * Layer-1 airlock evaluates the real requested spend rather than assuming 0.
+ *
+ * @param {unknown} payload
+ * @returns {number}
+ */
+export function extractPayloadRequestedCost(payload) {
+  if (!isPlainObject(payload)) {
+    return 0;
+  }
+  const values = [];
+  for (const key of COST_PAYLOAD_KEYS) {
+    if (!(key in payload)) continue;
+    const raw = payload[key];
+    if (raw === undefined || raw === null) continue;
+    values.push(parseStrictCostNumber(raw, key));
+  }
+  return values.length > 0 ? Math.max(...values) : 0;
+}
+
+/**
+ * Scans raw, unescaped string values across a structured adapter payload before JSON
+ * serialization so multiline patterns (e.g. `diff --git a/.env b/.env` or PEM blocks)
+ * are detected and redacted reliably, while preserving key:value secret detection.
+ *
+ * @param {unknown} payload
+ * @param {(text: string) => { text: string, redactionsApplied?: number, secretDetected?: boolean }} redactImpl
+ * @returns {{ originalPayload: unknown, redactedPayload: unknown, redactionsApplied: number, secretDetected: boolean }}
+ */
+export function scanAndRedactAdapterPayload(payload, redactImpl = redactSensitiveContent) {
+  const jsonText = JSON.stringify(payload ?? {});
+  const originalPayload = jsonText === undefined ? {} : JSON.parse(jsonText);
+
+  let redactionsApplied = 0;
+  let secretDetected = false;
+
+  const walk = (node) => {
+    if (typeof node === "string") {
+      const scan = redactImpl(node) || { text: node, redactionsApplied: 0, secretDetected: false };
+      if (scan.redactionsApplied) {
+        redactionsApplied += scan.redactionsApplied;
+      }
+      if (scan.secretDetected) {
+        secretDetected = true;
+      }
+      return typeof scan.text === "string" ? scan.text : node;
+    }
+    if (Array.isArray(node)) {
+      return node.map((item) => walk(item));
+    }
+    if (node && typeof node === "object") {
+      const out = {};
+      for (const [key, val] of Object.entries(node)) {
+        if (UNSAFE_OBJECT_KEYS.has(key)) continue;
+        const keyScan = redactImpl(key) || { text: key, redactionsApplied: 0, secretDetected: false };
+        if (keyScan.redactionsApplied) {
+          redactionsApplied += keyScan.redactionsApplied;
+        }
+        if (keyScan.secretDetected) {
+          secretDetected = true;
+        }
+        const safeKey = typeof keyScan.text === "string" && keyScan.text.length > 0 ? keyScan.text : key;
+        if (UNSAFE_OBJECT_KEYS.has(safeKey)) continue;
+
+        let redactedVal = walk(val);
+        if (typeof val === "string") {
+          const kvScan =
+            redactImpl(`${JSON.stringify(key)}:${JSON.stringify(redactedVal)}`) || {
+              redactionsApplied: 0,
+              secretDetected: false,
+            };
+          if (kvScan.secretDetected || (kvScan.redactionsApplied || 0) > 0) {
+            secretDetected = true;
+            redactionsApplied += kvScan.redactionsApplied || 1;
+            redactedVal = "[REDACTED_SECRET]";
+          }
+        }
+        out[safeKey] = redactedVal;
+      }
+      return out;
+    }
+    return node;
+  };
+
+  const redactedPayload = walk(originalPayload);
+  return { originalPayload, redactedPayload, redactionsApplied, secretDetected };
+}
+
+/**
+ * Recursively sanitizes adapter output values (strings, arrays, nested objects, and object keys)
+ * to strip ANSI/control sequences and prompt/tool-call spoofing markers before returning to the host.
+ *
+ * @param {unknown} value
+ * @param {(text: string) => string} sanitizeOutputImpl
+ * @param {WeakSet<object>} [seen]
+ * @returns {unknown}
+ */
+export function sanitizeAdapterValue(value, sanitizeOutputImpl = sanitizeModelOutput, seen = new WeakSet()) {
+  if (typeof value === "string") {
+    return normalizeSanitizedText(sanitizeOutputImpl(value));
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
+    try {
+      return value.map((item) => sanitizeAdapterValue(item, sanitizeOutputImpl, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value !== null && typeof value === "object") {
+    if (seen.has(value)) {
+      return null;
+    }
+    seen.add(value);
+    try {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (UNSAFE_OBJECT_KEYS.has(k)) continue;
+        const cleanKey = normalizeSanitizedText(sanitizeOutputImpl(String(k)));
+        if (UNSAFE_OBJECT_KEYS.has(cleanKey)) continue;
+        out[cleanKey] = sanitizeAdapterValue(v, sanitizeOutputImpl, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value;
+}
+
 /**
  * Executes a configured CLI or HTTP compute adapter under Layer-1 airlock and contract validation.
  */
@@ -241,6 +421,7 @@ export async function executeAdapter(
     timeoutMs,
     requestId,
     config = {},
+    env = process.env,
     signal = null,
   },
   deps = {}
@@ -261,8 +442,8 @@ export async function executeAdapter(
     throw err;
   }
 
-  const serializedPayload = JSON.stringify(payload ?? {});
-  const redaction = redactImpl(serializedPayload);
+  const requestedCostUsd = extractPayloadRequestedCost(payload);
+  const scanResult = scanAndRedactAdapterPayload(payload, redactImpl);
   const locality = normalizedAdapter.capabilities?.locality || "adapter";
   const costTier = normalizedAdapter.capabilities?.cost_tier || "free";
 
@@ -270,25 +451,46 @@ export async function executeAdapter(
     targetUrl: normalizedAdapter.type === "http" ? normalizedAdapter.url : undefined,
     locality,
     costTier,
-    estimatedCostUsd: 0,
+    estimatedCostUsd: requestedCostUsd,
     confidentialityTier,
-    secretDetected: Boolean(redaction.secretDetected),
+    secretDetected: Boolean(scanResult.secretDetected),
     config,
+    env,
   });
 
   if (!airlock?.allowed) {
     const err = new Error(airlock?.reason || `Airlock blocked adapter "${normalizedAdapter.id}".`);
     err.code = airlock?.code || "AIRLOCK_BLOCKED";
-    err.secretDetected = Boolean(redaction.secretDetected);
+    err.secretDetected = Boolean(scanResult.secretDetected);
     throw err;
   }
 
-  let effectivePayload = payload ?? {};
-  if ((config.redact_always || locality !== "local") && redaction.redactionsApplied > 0) {
-    try {
-      effectivePayload = JSON.parse(redaction.text);
-    } catch {
-      effectivePayload = { redacted_payload: redaction.text };
+  const useRedactedPayload =
+    (config.redact_always || locality !== "local") && scanResult.redactionsApplied > 0;
+  const basePayload = useRedactedPayload ? scanResult.redactedPayload : scanResult.originalPayload;
+  const effectivePayload = isPlainObject(basePayload) ? { ...basePayload } : basePayload;
+
+  const configMaxCostUsd =
+    typeof config?.max_cost_usd === "number" &&
+    Number.isFinite(config.max_cost_usd) &&
+    config.max_cost_usd > 0
+      ? config.max_cost_usd
+      : 0;
+  const effectiveBudgetCap = config?.cloud_spend_opt_in ? configMaxCostUsd : 0;
+
+  if (isPlainObject(effectivePayload)) {
+    for (const key of COST_PAYLOAD_KEYS) {
+      if (effectivePayload[key] !== undefined && effectivePayload[key] !== null) {
+        const numericVal = parseStrictCostNumber(effectivePayload[key], key);
+        effectivePayload[key] = Math.min(numericVal, effectiveBudgetCap);
+      }
+    }
+    if (operation !== "probe") {
+      const currentMax =
+        effectivePayload.max_cost_usd !== undefined && effectivePayload.max_cost_usd !== null
+          ? parseStrictCostNumber(effectivePayload.max_cost_usd, "max_cost_usd")
+          : effectiveBudgetCap;
+      effectivePayload.max_cost_usd = Math.min(currentMax, effectiveBudgetCap);
     }
   }
 
@@ -320,12 +522,10 @@ export async function executeAdapter(
   }
 
   const normalized = resCheck.normalized;
-  if (typeof normalized.result === "string") {
-    normalized.result = normalizeSanitizedText(sanitizeOutputImpl(normalized.result));
-  }
-  if (typeof normalized.error === "string") {
-    normalized.error = normalizeSanitizedText(sanitizeOutputImpl(normalized.error));
-  }
+  normalized.result = sanitizeAdapterValue(normalized.result, sanitizeOutputImpl);
+  normalized.error = sanitizeAdapterValue(normalized.error, sanitizeOutputImpl);
+  normalized.metadata = sanitizeAdapterValue(normalized.metadata, sanitizeOutputImpl);
+  normalized.status = sanitizeAdapterValue(normalized.status, sanitizeOutputImpl);
 
   return {
     adapterId: normalizedAdapter.id,
@@ -334,8 +534,9 @@ export async function executeAdapter(
     requestId: requestEnvelope.request_id,
     locality,
     costTier,
-    redactionsApplied: redaction.redactionsApplied || 0,
-    secretDetected: Boolean(redaction.secretDetected),
+    estimatedCostUsd: requestedCostUsd,
+    redactionsApplied: scanResult.redactionsApplied || 0,
+    secretDetected: Boolean(scanResult.secretDetected),
     latencyMs: Date.now() - startedAt,
     ...normalized,
   };

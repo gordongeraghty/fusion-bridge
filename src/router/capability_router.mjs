@@ -11,6 +11,47 @@ import { estimatePayloadTokens, packRequestContext } from "./pack.mjs";
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
 const COST_ORDER = { free: 0, low: 1, frontier: 2 };
+
+function costRank(tier) {
+  return COST_ORDER[tier] ?? Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * A model override is only honoured when it cannot raise spend above what the selected
+ * candidate already passed the airlock and budget gates for: loopback local backends (always free),
+ * the candidate's own model, or an eligible model configured on the same backend at an equal or
+ * cheaper cost tier. Arbitrary model names on paid/cloud backends are rejected.
+ *
+ * @param {object} candidate
+ * @param {string} override
+ * @param {object[]} eligibleCandidates
+ * @param {(url: string) => boolean} [isLoopbackFn]
+ * @returns {boolean}
+ */
+export function isModelOverrideAuthorized(
+  candidate,
+  override,
+  eligibleCandidates = [],
+  isLoopbackFn = isLoopbackUrl
+) {
+  if (!candidate || typeof override !== "string" || override.length === 0) {
+    return false;
+  }
+  if (candidate.locality === "local" && isLoopbackFn(candidate.base_url)) {
+    return true;
+  }
+  if (override === candidate.model) {
+    return true;
+  }
+  const ceiling = costRank(candidate.cost_tier);
+  return eligibleCandidates.some(
+    (c) =>
+      c &&
+      c.backend_id === candidate.backend_id &&
+      c.model === override &&
+      costRank(c.cost_tier) <= ceiling
+  );
+}
 const VISION_MODEL_RE = /gemma4|llava|vision|vl|pixtral|minicpm-v|gpt-4|gpt-5|o[134]|claude-3|claude-4|claude-sonnet|claude-opus|gemini/i;
 
 function normalizeDiscoveredEndpoints(raw) {
@@ -114,6 +155,7 @@ export function buildCandidateDescriptors({
         api_key: "",
         model: modelName,
         fallback_model: tier === "deep" && fastModel && fastModel !== modelName ? fastModel : "",
+        fallback_cost_tier: "free",
         modalities: inferModalities(modelName, meta),
         locality: "local",
         cost_tier: "free",
@@ -157,6 +199,10 @@ export function buildCandidateDescriptors({
       def.public_only !== undefined ? Boolean(def.public_only) : providerCostTier === "free";
 
     if (def.model) {
+      const canFallbackToFrontier =
+        def.frontier_model &&
+        def.frontier_model !== def.model &&
+        costRank(frontierCostTier) <= costRank(providerCostTier);
       candidates.push({
         candidate_id: `${providerName}:deep`,
         backend_id: providerName,
@@ -165,7 +211,8 @@ export function buildCandidateDescriptors({
         base_url: baseUrl,
         api_key: apiKey,
         model: def.model,
-        fallback_model: def.frontier_model && def.frontier_model !== def.model ? def.frontier_model : "",
+        fallback_model: canFallbackToFrontier ? def.frontier_model : "",
+        fallback_cost_tier: canFallbackToFrontier ? frontierCostTier : "",
         modalities: inferModalities(def.model),
         locality: "cloud",
         cost_tier: providerCostTier,
@@ -177,6 +224,10 @@ export function buildCandidateDescriptors({
     }
 
     if (def.frontier_model) {
+      const canFallbackToDeep =
+        def.model &&
+        def.model !== def.frontier_model &&
+        costRank(providerCostTier) <= costRank(frontierCostTier);
       candidates.push({
         candidate_id: `${providerName}:frontier`,
         backend_id: providerName,
@@ -185,7 +236,8 @@ export function buildCandidateDescriptors({
         base_url: baseUrl,
         api_key: apiKey,
         model: def.frontier_model,
-        fallback_model: def.model && def.model !== def.frontier_model ? def.model : "",
+        fallback_model: canFallbackToDeep ? def.model : "",
+        fallback_cost_tier: canFallbackToDeep ? providerCostTier : "",
         modalities: inferModalities(def.frontier_model),
         locality: "cloud",
         cost_tier: frontierCostTier,
@@ -218,6 +270,7 @@ export function filterEligibleCandidates({
   hardware = null,
   ledger = null,
   localManager = null,
+  env = process.env,
   deps = {},
 } = {}) {
   const airlockImpl = deps.evaluateAirlock || evaluateAirlock;
@@ -302,6 +355,7 @@ export function filterEligibleCandidates({
       publicOnly: Boolean(candidate.public_only),
       hasImages: Boolean(hasImages || requiredModality === "image"),
       config: effectiveConfig,
+      env,
     });
 
     if (!airlock?.allowed) {
@@ -608,7 +662,7 @@ export async function routeAndExecute(request, runtime = {}) {
   const hardware = providedHardware ?? (await probeHwImpl());
   const discoveredEndpoints = hasProvidedCandidates
     ? []
-    : (providedEndpoints ?? (await probeEpImpl(config, { parentSignal: signal })));
+    : (providedEndpoints ?? (await probeEpImpl(config, { parentSignal: signal, env })));
   const cloudEnvKeys = hasProvidedCandidates ? {} : (providedCloudKeys ?? detectKeysImpl(env));
 
   const allCandidates = hasProvidedCandidates
@@ -636,6 +690,7 @@ export async function routeAndExecute(request, runtime = {}) {
     hardware,
     ledger,
     localManager,
+    env,
     deps,
   });
 
@@ -747,8 +802,21 @@ export async function routeAndExecute(request, runtime = {}) {
     }
 
     const candidate = plan[attemptIdx];
-    const activeModel =
-      attemptIdx === 0 && modelOverride ? modelOverride : candidate.model;
+    const overrideRequested =
+      attemptIdx === 0 && typeof modelOverride === "string" && modelOverride.trim().length > 0;
+    if (
+      overrideRequested &&
+      !isModelOverrideAuthorized(candidate, modelOverride.trim(), eligible, isLoopbackImpl)
+    ) {
+      const overrideErr = new Error(
+        `Model override "${modelOverride.trim()}" is not authorized for backend "${candidate.backend_id}" ` +
+          `(cost_tier="${candidate.cost_tier}"). Configure it for this backend or pick a backend whose ` +
+          "cost tier and budget allow it."
+      );
+      overrideErr.code = "MODEL_OVERRIDE_NOT_AUTHORIZED";
+      throw overrideErr;
+    }
+    const activeModel = overrideRequested ? modelOverride.trim() : candidate.model;
 
     if (
       attemptIdx > 0 &&
@@ -878,7 +946,9 @@ export async function routeAndExecute(request, runtime = {}) {
             baseUrl: candidate.base_url,
             apiKey: candidate.api_key,
             model: activeModel,
-            fallbackModel: candidate.fallback_model,
+            // A caller-supplied model override never silently falls back to a different model.
+            fallbackModel: activeModel === candidate.model ? candidate.fallback_model : "",
+            fallbackCostTier: candidate.fallback_cost_tier ?? null,
             systemPrompt: finalSystemPrompt,
             userPrompt: finalUserPrompt,
             images,

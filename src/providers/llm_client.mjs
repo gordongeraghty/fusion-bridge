@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
-import { validateLocalFilePath } from "../safety/path_guard.mjs";
+import { readVerifiedFile, validateLocalFilePath } from "../safety/path_guard.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 import { buildLocalInferenceGuardParams, getRootUrl } from "./local_manager.mjs";
 
@@ -97,6 +97,28 @@ function hasValidImageMagicBytes(rawBytes, mimeType) {
 /**
  * Loads and validates optional image attachments (path-guarded local file or base64 data).
  */
+const FALLBACK_COST_RANK = { free: 0, low: 1, frontier: 2 };
+
+/**
+ * The fallback model is dispatched under the primary model's airlock/budget decision, so it may
+ * only run when it is no more expensive than the primary. An unknown cloud fallback tier is
+ * treated as "frontier" (fail closed); local fallbacks inherit the primary (free) tier.
+ *
+ * @param {{ costTier: string, fallbackCostTier?: string | null, locality: string }} params
+ * @returns {boolean}
+ */
+export function isFallbackCostAuthorized({ costTier, fallbackCostTier, locality }) {
+  const primaryRank = FALLBACK_COST_RANK[costTier] ?? Number.MAX_SAFE_INTEGER;
+  const effectiveFallbackTier =
+    typeof fallbackCostTier === "string" && fallbackCostTier.length > 0
+      ? fallbackCostTier
+      : locality === "local"
+        ? costTier
+        : "frontier";
+  const fallbackRank = FALLBACK_COST_RANK[effectiveFallbackTier] ?? Number.MAX_SAFE_INTEGER;
+  return fallbackRank <= primaryRank;
+}
+
 export function normalizeImageAttachments(images = [], deps = {}) {
   if (!Array.isArray(images) || images.length === 0) {
     return [];
@@ -138,11 +160,32 @@ export function normalizeImageAttachments(images = [], deps = {}) {
           );
         }
       }
-      const stat = fsImpl.statSync(check.resolvedPath);
-      if (stat.size > MAX_IMAGE_BYTES) {
-        throw new Error(`images[${i}] exceeds maximum size of ${MAX_IMAGE_BYTES} bytes.`);
-      }
-      const rawBytes = fsImpl.readFileSync(check.resolvedPath);
+      const hasFdOps =
+        typeof fsImpl.openSync === "function" &&
+        typeof fsImpl.fstatSync === "function" &&
+        typeof fsImpl.readSync === "function" &&
+        typeof fsImpl.closeSync === "function";
+      const rawBytes = hasFdOps
+        ? readVerifiedFile(fsImpl, check.resolvedPath, {
+            label: `images[${i}]`,
+            maxFileBytes: MAX_IMAGE_BYTES,
+            remainingTotalBytes: MAX_IMAGE_BYTES,
+            maxTotalBytes: MAX_IMAGE_BYTES,
+            resolvedRoots: check.resolvedRoots,
+            revalidate: () =>
+              validatePathImpl(img.path, {
+                ...pathOptions,
+                allowImagesOnly: true,
+                mustExist: true,
+              }),
+          })
+        : (() => {
+            const stat = fsImpl.statSync(check.resolvedPath);
+            if (stat.size > MAX_IMAGE_BYTES) {
+              throw new Error(`images[${i}] exceeds maximum size of ${MAX_IMAGE_BYTES} bytes.`);
+            }
+            return fsImpl.readFileSync(check.resolvedPath);
+          })();
       if (!hasValidImageMagicBytes(rawBytes, detectedMimeType)) {
         throw new Error(
           `Image file content does not match "${detectedMimeType}" magic bytes for images[${i}].`
@@ -676,6 +719,7 @@ export async function callLlm(request, deps = {}) {
     apiKey = "",
     model,
     fallbackModel = "",
+    fallbackCostTier = null,
     systemPrompt = "",
     userPrompt = "",
     images = [],
@@ -913,7 +957,8 @@ export async function callLlm(request, deps = {}) {
       if (
         (activeErr?.status === 400 || activeErr?.status === 404) &&
         fallbackModel &&
-        fallbackModel !== model
+        fallbackModel !== model &&
+        isFallbackCostAuthorized({ costTier, fallbackCostTier, locality })
       ) {
         fallbackUsed = true;
         assertBudgetForDispatch(maxTokens, "fallbackModel retry");
@@ -930,9 +975,10 @@ export async function callLlm(request, deps = {}) {
     }
   }
 
+  const activeCostTier = fallbackUsed && fallbackCostTier ? fallbackCostTier : costTier;
   const firstResponseCost = estimateRequestCostUsd({
     locality,
-    costTier,
+    costTier: activeCostTier,
     promptTokens: response.usage.promptTokens,
     completionTokens: response.usage.completionTokens,
     inputChars,
@@ -956,7 +1002,7 @@ export async function callLlm(request, deps = {}) {
     });
     const retryResponseCost = estimateRequestCostUsd({
       locality,
-      costTier,
+      costTier: activeCostTier,
       promptTokens: response.usage.promptTokens,
       completionTokens: response.usage.completionTokens,
       inputChars,
