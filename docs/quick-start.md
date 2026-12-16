@@ -7,6 +7,10 @@ Follow these steps to set up a verified local MCP bridge in under five minutes.
 - Node.js 18 or newer (`node --version`)
 - Optional for `$0.00` local inference: [Ollama](https://ollama.com), [`llama.cpp` (`llama-server`)](https://github.com/ggml-org/llama.cpp), LM Studio, or vLLM running on `localhost`.
 
+### Hardware reality check
+
+Most laptops with 8 GB RAM and integrated graphics cannot run local 12B+ coding models fast enough to be useful. For `$0.00` local offload, aim for Apple Silicon with `16 GB+` unified memory (`32 GB+` for 26B to 27B critique models) or a discrete NVIDIA/AMD GPU with `8 to 12 GB+` VRAM. If your machine has no local GPU, skip slow CPU-only inference and run `npx -y fusion-bridge@latest init --preset cloud-multi-model` (`max_cost_usd: 2.0`) to keep Layer-1 secret redaction and second-opinion reviews under a hard spend cap.
+
 ## Step 1: Run onboarding (optional)
 
 Fusion Bridge works with zero config in `$0.00` `local-only` mode. Running `init` checks your GPU, local model ports, and API key environment variables, then writes `~/.config/fusion-bridge/config.json`:

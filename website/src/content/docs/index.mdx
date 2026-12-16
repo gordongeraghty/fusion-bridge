@@ -20,6 +20,13 @@ Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, 
 
 :::
 
+## Who is this for?
+
+Most laptops with 8 GB RAM and integrated graphics cannot run local 12B+ coding models fast enough to be practical.
+
+- **Local offload (`$0.00` `local-only`):** Built for developers with Apple Silicon (`16 GB+` unified memory; `32 GB+` for 26B to 27B critique models) or a discrete NVIDIA/AMD GPU (`8 to 12 GB+` VRAM, like the benchmarked RTX 5070 Laptop GPU).
+- **No local GPU?** Skip slow CPU-only inference and select the opt-in `cloud-multi-model` preset (`max_cost_usd: 2.0`) in the builder below to keep Layer-1 secret redaction, `file_paths` packing, and cross-family diff reviews under a hard spend cap.
+
 ## Start by role
 
 - **New user:** Follow the [5-Minute Quick Start](/fusion-bridge/tutorials/quick-start/) or [First Local GPU Offload](/fusion-bridge/tutorials/first-local-offload/).

@@ -10,6 +10,10 @@ Follow these steps to connect **Antigravity, Claude Code, Cursor (Grok Build), W
 - Node.js 18 or newer (`node --version`).
 - Optional for `$0.00` local inference: Ollama, `llama.cpp` (`llama-server`), LM Studio, or vLLM running on `localhost`.
 
+### Hardware reality check
+
+Most standard laptops (8 GB RAM, integrated graphics) cannot run local 12B+ coding models fast enough to be pleasant. For `$0.00` local offload, aim for Apple Silicon with `16 GB+` unified memory (`32 GB+` for 26B to 27B critique models) or a discrete NVIDIA/AMD GPU with `8 to 12 GB+` VRAM. On a GPU-less laptop, skip slow CPU-only inference and choose the opt-in `cloud-multi-model` preset (`max_cost_usd: 2.0`) during `init` to keep Layer-1 secret redaction and cross-family diff reviews under a hard spend cap.
+
 ## Step 1: Run onboarding (optional)
 
 Fusion Bridge works with zero config in `$0.00` `local-only` mode. Running `init` checks your GPU, local model ports, and API key environment variables, then writes `~/.config/fusion-bridge/config.json`:

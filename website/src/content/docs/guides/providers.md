@@ -5,6 +5,16 @@ description: Connect llama-server Router Mode, Ollama, LM Studio, vLLM, opt-in c
 
 Fusion Bridge auto-discovers standard loopback inference servers and optional cloud API keys without vendor lock-in.
 
+## Hardware sizing for local models
+
+Most thin-and-light laptops lack the memory bandwidth or VRAM to run 12B+ coding models locally. Use this sizing guide before pulling large weights:
+
+| Local hardware | Practical model size | Recommended preset |
+| :--- | :--- | :--- |
+| Apple Silicon `16 GB+` unified memory or `8 to 12 GB+` discrete VRAM | `7B to 14B` fast offload (`gemma4:12b`); `26B to 27B` with `12 GB+` VRAM / `32 GB+` RAM | `local-only` (`max_cost_usd: 0.0`) |
+| `8 GB` VRAM or `16 GB` system RAM | `4B to 8B` quantized models for log summaries and boilerplate | `local-only` or `budget-hybrid` (`max_cost_usd: 0.5`) |
+| No local GPU / `8 GB` RAM laptop | Skip CPU-only local models | `cloud-multi-model` (`max_cost_usd: 2.0`) |
+
 ## Local inference servers ($0.00)
 
 | Backend | Default URL | Notes |

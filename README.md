@@ -56,6 +56,16 @@ Sending private code, `.env` files, or API keys to external servers creates a le
 
 A single model can also miss its own bugs or invent file paths and functions. Fusion Bridge solves these problems locally before your prompt leaves your machine.
 
+## Who is this for? (Hardware requirements)
+
+Most standard laptops (8 GB RAM, integrated graphics) cannot run local 12B+ coding models fast enough to be pleasant. Be honest about your hardware before choosing a preset:
+
+| Hardware profile | Recommended setup | What to expect |
+| :--- | :--- | :--- |
+| Apple Silicon (`16 GB+` unified memory; `32 GB+` for 26B to 27B critique models) or discrete NVIDIA/AMD GPU (`8 to 12 GB+` VRAM, such as the benchmarked RTX 5070 Laptop GPU with `12 GB` VRAM) | Default `$0.00` `local-only` mode with `llama-server` or Ollama | Fast local `file_paths` packing, log summaries, and cross-family diff reviews at `$0.00` API spend |
+| Tight local hardware (`8 GB` VRAM or `16 GB` RAM) | Small `4B to 8B` quantized local models | Fine for log triage and boilerplate, but expect more hallucinations (every reply sets `verification_needed: true`) |
+| Thin-and-light laptop or no local GPU | Opt-in `cloud-multi-model` preset (`max_cost_usd: 2.0`) | Skips slow CPU-only inference while keeping Layer-1 secret redaction, `file_paths` packing, and cross-family critiques under a hard spend cap |
+
 ## Why use Fusion Bridge
 
 | Benefit | How Fusion Bridge does it |
