@@ -33,5 +33,14 @@
       "src/observability/ledger.mjs"
     ],
     "explicit_user_correction": false
+  },
+  {
+    "card_id": "177a6a6c-4e82-4b07-be41-ff36305d9a6f",
+    "captured_at_utc": "2026-12-16T10:30:30Z",
+    "signature_hash": "871cc70b5a8bd1c043193a46",
+    "status": "provisional",
+    "summary": "Okay, I see what you've done with the PDF. You need to use whatever font family Arial is because that works best on displays and that's best for UX/UI. Also, please research what viral LinkedIn posts look like. This actually needs to be clean and easy to understand by the layman. At the moment, it's",
+    "changed_files": [],
+    "explicit_user_correction": false
   }
 ]
