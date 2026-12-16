@@ -9,6 +9,7 @@ import { loadConfig } from "../src/contracts/config_schema.mjs";
 import { getRegisteredTools } from "../src/contracts/tool_schemas.mjs";
 import { startMcpServer } from "../src/mcp/server.mjs";
 import { checkForUpdates } from "../src/observability/update_check.mjs";
+import { isOfflineMode } from "../src/safety/offline.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
 const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status", "stats"]);
@@ -286,7 +287,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   if (command === "status") {
     const activeConfig = loadConfig({ env, ...(configPath ? { configPath } : {}) });
     const tools = getRegisteredTools(activeConfig).map((t) => t.name);
-    const offline = flags.offline || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
+    const offline = flags.offline || isOfflineMode({ config: activeConfig, env });
 
     const statusDeps = {
       ...deps,
@@ -315,7 +316,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     };
 
     const statusPayload = await runStatusTool(
-      { refresh: flags.refresh, include_hints: true },
+      { refresh: flags.refresh, include_hints: true, offline },
       { config: activeConfig, env, deps: statusDeps }
     );
 
@@ -344,9 +345,10 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   }
 
   // Default: serve — clean stdio JSON-RPC MCP server (zero non-JSON-RPC output to stdout)
-  loadConfig({ env, ...(configPath ? { configPath } : {}) });
+  const serveEnv = flags.offline ? { ...env, FUSION_OFFLINE: "1" } : env;
+  loadConfig({ env: serveEnv, ...(configPath ? { configPath } : {}) });
   const handle = startMcpServer({
-    env,
+    env: serveEnv,
     ...(configPath ? { configPath } : {}),
     input: stdin,
     output: stdout,

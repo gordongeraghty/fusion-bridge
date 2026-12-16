@@ -25,6 +25,7 @@ import os from "node:os";
 
 const ADAPTER_NAME = process.env.FUSION_ADAPTER_NAME || "example-http-adapter";
 const HOST = process.env.HOST || "127.0.0.1";
+const BASE_HOST = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
 const PORT =
   process.env.PORT !== undefined && process.env.PORT !== ""
     ? Number(process.env.PORT)
@@ -194,38 +195,50 @@ async function handleDispatch(payload) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
-
-  if (req.method === "GET" && url.pathname === "/health") {
-    return sendJson(res, 200, { ok: true, adapter: ADAPTER_NAME, health: "ok" });
-  }
-
-  if (!isAuthorized(req)) {
-    return sendJson(res, 401, {
-      schema_version: 1,
-      ok: false,
-      status: "error",
-      result: null,
-      error: "Unauthorized",
-      metadata: { adapter: ADAPTER_NAME },
-    });
-  }
-
-  if (req.method !== "POST") {
-    return sendJson(res, 405, {
-      schema_version: 1,
-      ok: false,
-      status: "error",
-      result: null,
-      error: "Method not allowed; use POST",
-      metadata: { adapter: ADAPTER_NAME },
-    });
-  }
-
   let operation = null;
   let requestId = null;
 
   try {
+    let url;
+    try {
+      url = new URL(req.url || "/", `http://${BASE_HOST}:${PORT}`);
+    } catch {
+      return sendJson(res, 400, {
+        schema_version: 1,
+        ok: false,
+        status: "error",
+        result: null,
+        error: "Malformed request URL",
+        metadata: { adapter: ADAPTER_NAME },
+      });
+    }
+
+    if (req.method === "GET" && url.pathname === "/health") {
+      return sendJson(res, 200, { ok: true, adapter: ADAPTER_NAME, health: "ok" });
+    }
+
+    if (!isAuthorized(req)) {
+      return sendJson(res, 401, {
+        schema_version: 1,
+        ok: false,
+        status: "error",
+        result: null,
+        error: "Unauthorized",
+        metadata: { adapter: ADAPTER_NAME },
+      });
+    }
+
+    if (req.method !== "POST") {
+      return sendJson(res, 405, {
+        schema_version: 1,
+        ok: false,
+        status: "error",
+        result: null,
+        error: "Method not allowed; use POST",
+        metadata: { adapter: ADAPTER_NAME },
+      });
+    }
+
     const body = await readJsonBody(req);
     requestId = body.request_id ?? null;
 
@@ -277,13 +290,20 @@ const server = http.createServer(async (req, res) => {
       },
     });
   } catch (err) {
-    const statusCode = err instanceof SyntaxError ? 400 : err.statusCode || 500;
+    if (res.writableEnded) {
+      return;
+    }
+    if (res.headersSent) {
+      res.end();
+      return;
+    }
+    const statusCode = err instanceof SyntaxError ? 400 : err?.statusCode || 500;
     return sendJson(res, statusCode, {
       schema_version: 1,
       ok: false,
       status: "error",
       result: null,
-      error: err.message || "Internal adapter error",
+      error: err?.message || "Internal adapter error",
       metadata: {
         adapter: ADAPTER_NAME,
         ...(operation !== null ? { operation } : {}),

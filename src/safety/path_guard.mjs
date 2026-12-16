@@ -1,5 +1,4 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { isSensitiveFilePath } from "./redact.mjs";
 
@@ -42,7 +41,52 @@ const GENERAL_MIME_BY_EXT = Object.freeze({
   ".ini": "text/plain",
 });
 
-const SENSITIVE_DIR_NAMES = new Set([".ssh", ".gnupg", ".aws"]);
+// Credential-store directories: any path segment matching one of these is blocked.
+const SENSITIVE_DIR_NAMES = new Set([
+  ".ssh",
+  ".gnupg",
+  ".aws",
+  ".azure",
+  ".kube",
+  ".docker",
+  ".password-store",
+  ".terraform.d",
+]);
+
+// Credential files that are not covered by the .env* / key / cert rules in redact.mjs.
+const SENSITIVE_FILE_NAMES = new Set([
+  ".netrc",
+  "_netrc",
+  ".git-credentials",
+  ".npmrc",
+  ".yarnrc",
+  ".yarnrc.yml",
+  ".pypirc",
+  ".pgpass",
+  ".my.cnf",
+  ".htpasswd",
+  ".dockercfg",
+  ".boto",
+  ".s3cfg",
+  ".vault-token",
+  ".gemrc",
+  "kubeconfig",
+  "credentials.db",
+  "access_tokens.db",
+  "application_default_credentials.json",
+]);
+
+// Credential directories that live under a parent (e.g. ~/.config/gcloud), matched as consecutive segments.
+const SENSITIVE_NESTED_DIRS = [
+  [".config", "gcloud"],
+  [".config", "gh"],
+  [".config", "op"],
+  [".config", "pip"],
+  [".config", "helm"],
+  [".config", "doctl"],
+  [".config", "stripe"],
+  [".gem", "credentials"],
+];
 
 function resolveWithExistingAncestor(targetAbsPath) {
   if (fs.existsSync(targetAbsPath)) {
@@ -71,10 +115,21 @@ function hasSensitiveSegment(filePath) {
   }
   const normalized = filePath.replace(/\\/g, "/");
   const segments = normalized.split("/").filter(Boolean);
-  for (const seg of segments) {
-    const lower = seg.toLowerCase();
-    if (SENSITIVE_DIR_NAMES.has(lower) || isSensitiveFilePath(lower)) {
+  const lowerSegments = segments.map((seg) => seg.toLowerCase());
+  for (const lower of lowerSegments) {
+    if (
+      SENSITIVE_DIR_NAMES.has(lower) ||
+      SENSITIVE_FILE_NAMES.has(lower) ||
+      isSensitiveFilePath(lower)
+    ) {
       return true;
+    }
+  }
+  for (let i = 0; i < lowerSegments.length - 1; i += 1) {
+    for (const [parent, child] of SENSITIVE_NESTED_DIRS) {
+      if (lowerSegments[i] === parent && lowerSegments[i + 1] === child) {
+        return true;
+      }
     }
   }
   return false;
@@ -134,13 +189,9 @@ export function validateLocalFilePath(targetPath, options = {}) {
     };
   }
 
-  const hasExplicitTraversal = /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed);
-  const rawRoots =
-    options.allowedRoots === undefined
-      ? hasExplicitTraversal
-        ? [process.cwd()]
-        : [process.cwd(), os.tmpdir()]
-      : options.allowedRoots;
+  // Default to the workspace only. The system temp directory is shared with other applications
+  // (screenshots, caches, other users' files), so it must be opted into explicitly via allowedRoots.
+  const rawRoots = options.allowedRoots === undefined ? [process.cwd()] : options.allowedRoots;
   if (!Array.isArray(rawRoots) || rawRoots.length === 0) {
     return { ok: false, reason: "No allowedRoots directories configured." };
   }
@@ -151,7 +202,14 @@ export function validateLocalFilePath(targetPath, options = {}) {
       continue;
     }
     const absRoot = path.resolve(root.trim());
-    resolvedRoots.push(resolveWithExistingAncestor(absRoot));
+    const resolvedRoot = resolveWithExistingAncestor(absRoot);
+    if (options.allowedRoots === undefined && path.dirname(resolvedRoot) === resolvedRoot) {
+      return {
+        ok: false,
+        reason: "Refusing filesystem root as implicit workspace directory; pass explicit allowedRoots.",
+      };
+    }
+    resolvedRoots.push(resolvedRoot);
   }
   if (resolvedRoots.length === 0) {
     return { ok: false, reason: "No valid allowedRoots directories configured." };
@@ -224,6 +282,7 @@ export function validateLocalFilePath(targetPath, options = {}) {
     return {
       ok: true,
       resolvedPath,
+      resolvedRoots,
       mimeType: imageMime,
     };
   }
@@ -232,6 +291,7 @@ export function validateLocalFilePath(targetPath, options = {}) {
   return {
     ok: true,
     resolvedPath,
+    resolvedRoots,
     mimeType,
   };
 }
@@ -248,6 +308,131 @@ function isProbablyBinaryBuffer(buf) {
     }
   }
   return false;
+}
+
+function guardError(message, code) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+/**
+ * Opens a validated file once and reads it through the same file descriptor, closing the
+ * check-then-read (TOCTOU) window. After opening, the path is re-validated and must still
+ * resolve to the same inode that the descriptor holds; a symlink or file swap between
+ * validation and read is rejected instead of followed.
+ *
+ * @param {typeof fs} fsImpl
+ * @param {string} resolvedPath
+ * @param {{ label: string, maxFileBytes: number, remainingTotalBytes: number, maxTotalBytes: number, resolvedRoots?: string[], revalidate: () => { ok: boolean, resolvedPath?: string, reason?: string } }} opts
+ * @returns {Buffer}
+ */
+export function readVerifiedFile(fsImpl, resolvedPath, opts) {
+  const noFollow = fs.constants.O_NOFOLLOW ?? 0;
+  let fd;
+  try {
+    fd = fsImpl.openSync(resolvedPath, fs.constants.O_RDONLY | noFollow);
+  } catch (err) {
+    throw guardError(
+      `${opts.label} rejected: unable to open file safely (${err?.code || "open failed"}).`,
+      "PATH_GUARD_BLOCKED"
+    );
+  }
+
+  try {
+    const fdStat = fsImpl.fstatSync(fd);
+    if (!fdStat.isFile()) {
+      throw guardError(`${opts.label} rejected: target is not a regular file.`, "PATH_GUARD_BLOCKED");
+    }
+
+    if (process.platform === "linux" && fsImpl === fs) {
+      let fdPath = null;
+      try {
+        fdPath = fs.readlinkSync(`/proc/self/fd/${fd}`);
+      } catch {
+        fdPath = null;
+      }
+      if (fdPath) {
+        if (hasSensitiveSegment(fdPath)) {
+          throw guardError(
+            `${opts.label} rejected: open file descriptor resolves to sensitive target.`,
+            "PATH_GUARD_BLOCKED"
+          );
+        }
+        if (
+          Array.isArray(opts.resolvedRoots) &&
+          opts.resolvedRoots.length > 0 &&
+          !opts.resolvedRoots.some((root) => isPathInsideRoot(fdPath, root))
+        ) {
+          throw guardError(
+            `${opts.label} rejected: open file descriptor resolves outside approved workspace roots.`,
+            "PATH_GUARD_BLOCKED"
+          );
+        }
+      }
+    }
+
+    const recheck = opts.revalidate();
+    if (!recheck?.ok || !recheck.resolvedPath) {
+      throw guardError(
+        `${opts.label} rejected: ${recheck?.reason || "path failed re-validation after open"}`,
+        "PATH_GUARD_BLOCKED"
+      );
+    }
+    let pathStat;
+    try {
+      pathStat = fsImpl.statSync(recheck.resolvedPath);
+    } catch {
+      pathStat = null;
+    }
+    const sameResolvedPath =
+      process.platform === "win32"
+        ? recheck.resolvedPath.toLowerCase() === resolvedPath.toLowerCase()
+        : recheck.resolvedPath === resolvedPath;
+    if (
+      !sameResolvedPath ||
+      !pathStat ||
+      pathStat.dev !== fdStat.dev ||
+      pathStat.ino !== fdStat.ino
+    ) {
+      throw guardError(
+        `${opts.label} rejected: file changed between validation and read.`,
+        "PATH_GUARD_BLOCKED"
+      );
+    }
+
+    if (fdStat.size > opts.maxFileBytes) {
+      throw guardError(
+        `${opts.label} exceeds max single-file size of ${opts.maxFileBytes} bytes.`,
+        "FILE_OFFLOAD_LIMIT_EXCEEDED"
+      );
+    }
+    if (fdStat.size > opts.remainingTotalBytes) {
+      throw guardError(
+        `Aggregate file_paths size exceeds maximum of ${opts.maxTotalBytes} bytes.`,
+        "FILE_OFFLOAD_LIMIT_EXCEEDED"
+      );
+    }
+
+    // Read at most limit + 1 bytes so growth after fstat is detected without unbounded reads.
+    const limit = Math.min(opts.maxFileBytes, opts.remainingTotalBytes);
+    const buf = Buffer.alloc(limit + 1);
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = fsImpl.readSync(fd, buf, offset, buf.length - offset, offset);
+      if (n === 0) break;
+      offset += n;
+    }
+    if (offset > limit) {
+      throw guardError(
+        `${opts.label} grew beyond the allowed size while being read.`,
+        "FILE_OFFLOAD_LIMIT_EXCEEDED"
+      );
+    }
+    return buf.subarray(0, offset);
+  } finally {
+    fsImpl.closeSync(fd);
+  }
 }
 
 /**
@@ -276,6 +461,12 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
     canonicalBaseDir = fsImpl.realpathSync(baseDir);
   } catch {
     canonicalBaseDir = baseDir;
+  }
+  if (options.allowedRoots === undefined && path.dirname(canonicalBaseDir) === canonicalBaseDir) {
+    throw guardError(
+      "Refusing filesystem root as implicit workspace directory; pass explicit allowedRoots.",
+      "PATH_GUARD_BLOCKED"
+    );
   }
   const allowedRoots =
     options.allowedRoots !== undefined ? options.allowedRoots : [baseDir];
@@ -317,19 +508,20 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
     }
     seenResolved.add(dedupeKey);
 
-    const stat = fsImpl.statSync(check.resolvedPath);
-    if (stat.size > maxFileBytes) {
-      const err = new Error(`file_paths[${i}] ("${rawPath}") exceeds max single-file size of ${maxFileBytes} bytes.`);
-      err.code = "FILE_OFFLOAD_LIMIT_EXCEEDED";
-      throw err;
-    }
-    if (totalBytes + stat.size > maxTotalBytes) {
-      const err = new Error(`Aggregate file_paths size exceeds maximum of ${maxTotalBytes} bytes.`);
-      err.code = "FILE_OFFLOAD_LIMIT_EXCEEDED";
-      throw err;
-    }
-
-    const rawBuf = fsImpl.readFileSync(check.resolvedPath);
+    const rawBuf = readVerifiedFile(fsImpl, check.resolvedPath, {
+      label: `file_paths[${i}] ("${rawPath}")`,
+      maxFileBytes,
+      remainingTotalBytes: maxTotalBytes - totalBytes,
+      maxTotalBytes,
+      resolvedRoots: check.resolvedRoots,
+      revalidate: () =>
+        validateLocalFilePath(rawPath, {
+          allowedRoots,
+          baseDir,
+          allowImagesOnly: false,
+          mustExist: true,
+        }),
+    });
     if (isProbablyBinaryBuffer(rawBuf)) {
       const err = new Error(`file_paths[${i}] ("${rawPath}") appears to be binary (contains null bytes).`);
       err.code = "BINARY_FILE_REJECTED";

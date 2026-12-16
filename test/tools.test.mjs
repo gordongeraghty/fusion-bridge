@@ -1387,4 +1387,115 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     assert.equal(res.usage.promptTokens, 312);
     assert.equal(res.usage.completionTokens, 44);
   });
+
+  it("skips adapter probes in runStatusTool when offline or FUSION_OFFLINE=1 (CWE-693 #18)", async () => {
+    const cfg = validateConfig({
+      active_preset: "research-multicloud",
+      allow_adapters: true,
+      adapters: [
+        {
+          id: "remote-http",
+          type: "http",
+          url: "https://compute.example.com/adapter",
+          enabled: true,
+        },
+        {
+          id: "local-cli",
+          type: "cli",
+          command: process.execPath,
+          args: ["-e", "process.exit(1)"],
+          enabled: true,
+        },
+      ],
+    }).config;
+
+    let adapterCalled = 0;
+    const baseDeps = {
+      probeHardware: async () => ({ gpuVendor: "cpu-only", gpuCount: 0, gpus: [] }),
+      probeLocalEndpoints: async () => [],
+      executeAdapter: async () => {
+        adapterCalled += 1;
+        return { ok: true, status: "ready", result: {} };
+      },
+    };
+
+    const resFlag = await runStatusTool(
+      { refresh: true, offline: true },
+      { config: cfg, env: {}, deps: baseDeps }
+    );
+    assert.equal(adapterCalled, 0);
+    assert.equal(resFlag.adapters.length, 2);
+    for (const adapterSummary of resFlag.adapters) {
+      assert.equal(adapterSummary.probed?.ok, false);
+      assert.equal(adapterSummary.probed?.skipped, true);
+    }
+
+    const resEnv = await runStatusTool(
+      { refresh: true },
+      { config: cfg, env: { FUSION_OFFLINE: "1" }, deps: baseDeps }
+    );
+    assert.equal(adapterCalled, 0);
+    assert.equal(resEnv.update_check?.skipped, true);
+    for (const adapterSummary of resEnv.adapters) {
+      assert.equal(adapterSummary.probed?.skipped, true);
+    }
+  });
+
+  it("forwards env to executeAdapter and records adapter cost in runDispatchTool (CWE-863 #10, CWE-693 #13)", async () => {
+    const dir = makeTempDir("fusion-dispatch-cost-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      const cfg = validateConfig({
+        active_preset: "research-multicloud",
+        allow_adapters: true,
+        cloud_spend_opt_in: true,
+        max_cost_usd: 1.0,
+        adapters: [
+          {
+            id: "remote-http",
+            type: "http",
+            url: "https://compute.example.com/adapter",
+            enabled: true,
+          },
+        ],
+      }).config;
+
+      await assert.rejects(
+        () =>
+          runDispatchTool(
+            { adapter_id: "remote-http", operation: "dispatch", payload: { task: "run" } },
+            { config: cfg, ledger, env: { FUSION_OFFLINE: "1" } }
+          ),
+        (err) => err?.code === "OFFLINE_AIRLOCK_BLOCKED"
+      );
+
+      const res = await runDispatchTool(
+        {
+          adapter_id: "remote-http",
+          operation: "dispatch",
+          payload: { task: "run", max_cost_usd: 0.25 },
+        },
+        {
+          config: cfg,
+          ledger,
+          env: {},
+          deps: {
+            safeFetch: async () => ({
+              ok: true,
+              json: async () => ({
+                schema_version: 1,
+                ok: true,
+                status: "completed",
+                result: { usage: { estimated_cost_usd: 0.4 } },
+              }),
+            }),
+          },
+        }
+      );
+      assert.equal(res.provenance.estimated_cost_usd, 0.4);
+      assert.equal(ledger.getScorecard().total_estimated_cost_usd, 0.4);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

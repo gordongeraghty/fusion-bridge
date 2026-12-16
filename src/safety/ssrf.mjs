@@ -1,3 +1,6 @@
+import dns from "node:dns";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
 
 const BLOCKED_METADATA_HOSTNAMES = new Set([
@@ -265,11 +268,349 @@ export function validateBaseUrl(rawUrl, options = {}) {
   return { ok: true, url: parsed };
 }
 
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+function defaultLookup(hostname) {
+  return dns.promises.lookup(hostname, { all: true, verbatim: true });
+}
+
+function makeAbortError(signal) {
+  if (signal?.reason !== undefined) {
+    return signal.reason;
+  }
+  const err = new Error("The operation was aborted.");
+  err.name = "AbortError";
+  err.code = "ABORT_ERR";
+  err.aborted = true;
+  return err;
+}
+
+function normalizeRequestHeaders(rawHeaders) {
+  const out = {};
+  if (!rawHeaders) {
+    return out;
+  }
+  if (typeof rawHeaders.forEach === "function") {
+    rawHeaders.forEach((value, key) => {
+      out[key] = value;
+    });
+    return out;
+  }
+  if (Array.isArray(rawHeaders)) {
+    for (const pair of rawHeaders) {
+      if (Array.isArray(pair) && pair.length >= 2 && pair[1] !== undefined && pair[1] !== null) {
+        out[String(pair[0])] = String(pair[1]);
+      }
+    }
+    return out;
+  }
+  if (typeof rawHeaders === "object") {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      if (value !== undefined && value !== null) {
+        out[key] = Array.isArray(value) ? value.map(String) : String(value);
+      }
+    }
+  }
+  return out;
+}
+
+async function normalizeRequestBody(body, headers) {
+  if (body === undefined || body === null) {
+    return null;
+  }
+  if (typeof body === "string") {
+    return Buffer.from(body, "utf8");
+  }
+  if (Buffer.isBuffer(body)) {
+    return body;
+  }
+  if (ArrayBuffer.isView(body)) {
+    return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  }
+  if (body instanceof ArrayBuffer) {
+    return Buffer.from(body);
+  }
+  if (body instanceof URLSearchParams) {
+    const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === "content-type");
+    if (!hasCt) {
+      headers["content-type"] = "application/x-www-form-urlencoded;charset=UTF-8";
+    }
+    return Buffer.from(body.toString(), "utf8");
+  }
+  if (typeof body.arrayBuffer === "function") {
+    return Buffer.from(await body.arrayBuffer());
+  }
+  throw new TypeError("Unsupported request body type for SSRF-pinned fetch.");
+}
+
 /**
- * SSRF-hardened fetch wrapper enforcing validateBaseUrl and redirect: "error" on every request (G7).
+ * Resolves a validated hostname once and verifies every returned IP address against
+ * loopback, private-network, link-local, and cloud-metadata rules. Fails closed if
+ * DNS resolution throws or returns no addresses.
+ *
+ * @param {URL} validatedUrl
+ * @param {{ allowLoopback?: boolean, allowPrivateNetwork?: boolean, lookupImpl?: (host: string) => Promise<Array<{ address: string, family?: number }> | { address: string, family?: number } | string> }} ssrfOptions
+ * @returns {Promise<Array<{ address: string, family: number }>>}
+ */
+export async function resolveAndValidateAddresses(validatedUrl, ssrfOptions = {}) {
+  const host = normalizeHostname(validatedUrl.hostname);
+  if (!host) {
+    const err = new Error("SSRF guard blocked request: empty hostname.");
+    err.code = "SSRF_BLOCKED";
+    throw err;
+  }
+
+  const literalFamily = net.isIP(host);
+  if (literalFamily !== 0) {
+    return [{ address: host, family: literalFamily }];
+  }
+
+  const lookupImpl = ssrfOptions.lookupImpl ?? defaultLookup;
+  let addresses;
+  try {
+    addresses = await lookupImpl(host);
+  } catch (err) {
+    const dnsErr = err instanceof Error ? err : new Error(String(err));
+    if (!dnsErr.code) {
+      dnsErr.code = "SSRF_DNS_ERROR";
+    }
+    throw dnsErr;
+  }
+
+  const rawList = Array.isArray(addresses) ? addresses : addresses ? [addresses] : [];
+  const pinnedEntries = [];
+  for (const entry of rawList) {
+    const rawAddress = typeof entry === "string" ? entry : entry?.address;
+    if (typeof rawAddress !== "string") continue;
+    const trimmedAddress = rawAddress.trim();
+    if (!trimmedAddress) continue;
+    const normalizedAddr = normalizeHostname(trimmedAddress);
+    const ipVersion = net.isIP(normalizedAddr);
+    if (ipVersion === 0) {
+      const err = new Error(
+        `SSRF guard blocked request: hostname "${host}" returned invalid address "${trimmedAddress}".`
+      );
+      err.code = "SSRF_BLOCKED";
+      throw err;
+    }
+    const family =
+      typeof entry === "object" && (entry.family === 4 || entry.family === 6)
+        ? entry.family
+        : ipVersion;
+    pinnedEntries.push({ address: trimmedAddress, family });
+  }
+
+  if (pinnedEntries.length === 0) {
+    const err = new Error(`SSRF guard blocked request: DNS lookup for "${host}" returned no addresses.`);
+    err.code = "SSRF_BLOCKED";
+    throw err;
+  }
+
+  const hostIsLoopback = isLoopbackHost(host);
+  for (const entry of pinnedEntries) {
+    const normalizedAddr = normalizeHostname(entry.address);
+    const addrIsLoopback = isLoopbackHost(normalizedAddr);
+    if (hostIsLoopback) {
+      if (ssrfOptions.allowLoopback === false || !addrIsLoopback) {
+        const err = new Error(
+          `SSRF guard blocked request: loopback hostname "${host}" resolved to non-loopback address "${entry.address}".`
+        );
+        err.code = "SSRF_BLOCKED";
+        throw err;
+      }
+      continue;
+    }
+
+    if (addrIsLoopback || (!ssrfOptions.allowPrivateNetwork && isMetadataOrPrivateIp(normalizedAddr))) {
+      const err = new Error(
+        `SSRF guard blocked request: hostname "${host}" resolves to blocked address "${entry.address}".`
+      );
+      err.code = "SSRF_BLOCKED";
+      throw err;
+    }
+  }
+
+  return pinnedEntries;
+}
+
+/**
+ * Executes an HTTP/HTTPS request directly via node:http/node:https with a custom DNS
+ * lookup pinned to pre-validated IP addresses, eliminating TOCTOU / DNS-rebinding windows
+ * while preserving the original Host header and TLS SNI servername, and rejecting redirects.
+ *
+ * @param {URL} validatedUrl
+ * @param {RequestInit} fetchOptions
+ * @param {Array<{ address: string, family: number }>} pinnedEntries
+ * @returns {Promise<Response>}
+ */
+export async function pinnedNodeFetch(validatedUrl, fetchOptions = {}, pinnedEntries = []) {
+  if (!Array.isArray(pinnedEntries) || pinnedEntries.length === 0) {
+    const err = new Error("SSRF guard blocked request: no pinned IP addresses provided.");
+    err.code = "SSRF_BLOCKED";
+    throw err;
+  }
+
+  const signal = fetchOptions.signal;
+  if (signal?.aborted) {
+    throw makeAbortError(signal);
+  }
+
+  const expectedHost = normalizeHostname(validatedUrl.hostname);
+  const method = (fetchOptions.method || "GET").toUpperCase();
+  const headers = normalizeRequestHeaders(fetchOptions.headers);
+  const bodyBuf = await normalizeRequestBody(fetchOptions.body, headers);
+  const transport = validatedUrl.protocol === "https:" ? https : http;
+
+  const reqOptions = {
+    protocol: validatedUrl.protocol,
+    hostname: expectedHost,
+    port: validatedUrl.port || undefined,
+    path: `${validatedUrl.pathname}${validatedUrl.search}`,
+    method,
+    headers,
+    signal,
+    lookup(requestedHost, opts, cb) {
+      if (typeof opts === "function") {
+        cb = opts;
+        opts = {};
+      }
+      if (normalizeHostname(requestedHost) !== expectedHost) {
+        const err = new Error(`SSRF guard blocked unexpected DNS lookup for "${requestedHost}".`);
+        err.code = "SSRF_BLOCKED";
+        cb(err);
+        return;
+      }
+      if (opts && opts.all) {
+        cb(null, pinnedEntries);
+      } else {
+        cb(null, pinnedEntries[0].address, pinnedEntries[0].family);
+      }
+    },
+  };
+
+  if (validatedUrl.protocol === "https:" && net.isIP(expectedHost) === 0) {
+    reqOptions.servername = expectedHost;
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let activeRes = null;
+
+    const cleanup = () => {
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = (resObj) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(resObj);
+    };
+
+    const onAbort = () => {
+      const abortErr = makeAbortError(signal);
+      if (activeRes) {
+        activeRes.destroy(abortErr);
+      }
+      req.destroy(abortErr);
+      fail(abortErr);
+    };
+
+    const req = transport.request(reqOptions, (res) => {
+      activeRes = res;
+      const statusCode = res.statusCode ?? 0;
+      if (
+        REDIRECT_STATUS_CODES.has(statusCode) ||
+        (statusCode >= 300 && statusCode < 400 && res.headers.location !== undefined)
+      ) {
+        res.resume();
+        const redirectErr = new TypeError(
+          `SSRF guard blocked redirect response (HTTP ${statusCode}) for "${validatedUrl.origin}${validatedUrl.pathname}".`
+        );
+        redirectErr.code = "SSRF_REDIRECT_BLOCKED";
+        fail(redirectErr);
+        return;
+      }
+
+      const chunks = [];
+      res.on("data", (chunk) => {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      });
+      res.on("aborted", () => {
+        fail(signal?.aborted ? makeAbortError(signal) : new Error("Response aborted unexpectedly."));
+      });
+      res.on("error", (err) => {
+        fail(err);
+      });
+      res.on("end", () => {
+        if (settled) return;
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(res.headers)) {
+          if (Array.isArray(value)) {
+            for (const item of value) {
+              responseHeaders.append(key, String(item));
+            }
+          } else if (value !== undefined) {
+            responseHeaders.append(key, String(value));
+          }
+        }
+        const noBody =
+          statusCode === 204 || statusCode === 205 || statusCode === 304 || method === "HEAD";
+        const bodyData = noBody ? null : Buffer.concat(chunks);
+        try {
+          succeed(
+            new Response(bodyData, {
+              status: statusCode,
+              statusText: res.statusMessage || "",
+              headers: responseHeaders,
+            })
+          );
+        } catch (err) {
+          fail(err);
+        }
+      });
+    });
+
+    req.on("error", (err) => {
+      if (signal?.aborted) {
+        fail(makeAbortError(signal));
+        return;
+      }
+      fail(err);
+    });
+
+    if (signal) {
+      if (signal.aborted) {
+        req.destroy(makeAbortError(signal));
+        fail(makeAbortError(signal));
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    if (bodyBuf !== null) {
+      req.end(bodyBuf);
+    } else {
+      req.end();
+    }
+  });
+}
+
+/**
+ * SSRF-hardened fetch wrapper enforcing validateBaseUrl, DNS resolution validation with
+ * socket-level IP pinning, and redirect: "error" on every request (G7).
  * @param {string | URL} url
  * @param {RequestInit} fetchOptions
- * @param {{ allowLoopback?: boolean, allowHttp?: boolean, allowPrivateNetwork?: boolean, fetchImpl?: typeof fetch }} ssrfOptions
+ * @param {{ allowLoopback?: boolean, allowHttp?: boolean, allowPrivateNetwork?: boolean, fetchImpl?: typeof fetch, lookupImpl?: (host: string) => Promise<Array<{ address: string, family?: number }> | { address: string, family?: number } | string> }} ssrfOptions
  * @returns {Promise<Response>}
  */
 export async function safeFetch(url, fetchOptions = {}, ssrfOptions = {}) {
@@ -280,14 +621,21 @@ export async function safeFetch(url, fetchOptions = {}, ssrfOptions = {}) {
     throw err;
   }
 
-  const fetchImpl = ssrfOptions.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
-    throw new Error("No fetch implementation available.");
+  // Always fetch the exact URL object that passed validation (never a re-parsed raw string).
+  const validatedUrl = validation.url;
+  const hasCustomFetch =
+    typeof ssrfOptions.fetchImpl === "function" && ssrfOptions.fetchImpl !== globalThis.fetch;
+
+  if (hasCustomFetch) {
+    if (typeof ssrfOptions.lookupImpl === "function") {
+      await resolveAndValidateAddresses(validatedUrl, ssrfOptions);
+    }
+    return ssrfOptions.fetchImpl(validatedUrl.toString(), {
+      ...fetchOptions,
+      redirect: "error",
+    });
   }
 
-  const requestUrl = typeof url === "string" ? url.trim() : validation.url.toString();
-  return fetchImpl(requestUrl, {
-    ...fetchOptions,
-    redirect: "error",
-  });
+  const pinnedEntries = await resolveAndValidateAddresses(validatedUrl, ssrfOptions);
+  return pinnedNodeFetch(validatedUrl, fetchOptions, pinnedEntries);
 }

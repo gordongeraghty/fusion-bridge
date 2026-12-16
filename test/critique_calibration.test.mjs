@@ -431,6 +431,7 @@ describe("JSON Grammar Mode & cache_prompt: false", () => {
         apiKey: "test-key",
         model: "bad-primary-model",
         fallbackModel: "gpt-4.1-mini",
+        fallbackCostTier: "low",
         systemPrompt: "sys",
         userPrompt: "usr",
         locality: "cloud",

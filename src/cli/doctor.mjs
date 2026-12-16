@@ -86,7 +86,9 @@ function runSecretRedactionCheck(redactFn) {
   };
 }
 
-function runAirlockCheck(airlockFn) {
+function runAirlockCheck(rawAirlockFn) {
+  // Self-test the rule set deterministically, independent of the caller's FUSION_OFFLINE env.
+  const airlockFn = (params) => rawAirlockFn({ env: {}, ...params });
   const localOnlyCfg = {
     ...DEFAULT_CONFIG,
     active_preset: "local-only",
@@ -214,6 +216,31 @@ function runAirlockCheck(airlockFn) {
       }),
       expectAllowed: false,
       expectCode: "IMAGE_EGRESS_BLOCKED",
+    },
+    {
+      label: "FUSION_OFFLINE=1 blocks cloud egress even in hybrid mode",
+      res: airlockFn({
+        targetUrl: "https://api.openai.com/v1",
+        locality: "cloud",
+        costTier: "low",
+        estimatedCostUsd: 0.01,
+        config: hybridOptInCfg,
+        env: { FUSION_OFFLINE: "1" },
+      }),
+      expectAllowed: false,
+      expectCode: "OFFLINE_AIRLOCK_BLOCKED",
+    },
+    {
+      label: "unrecognised privacy_mode fails closed",
+      res: airlockFn({
+        targetUrl: "https://api.openai.com/v1",
+        locality: "cloud",
+        costTier: "low",
+        estimatedCostUsd: 0.01,
+        config: { ...hybridOptInCfg, privacy_mode: "hybird" },
+      }),
+      expectAllowed: false,
+      expectCode: "PRIVACY_AIRLOCK_BLOCKED",
     },
   ];
 

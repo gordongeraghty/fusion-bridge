@@ -8,6 +8,20 @@ const ALLOWED_ENV_TEMPLATES = new Set([
   ".env.template",
 ]);
 
+const SENSITIVE_CREDENTIAL_FILENAMES = new Set([
+  ".netrc",
+  "_netrc",
+  ".git-credentials",
+  ".npmrc",
+  ".pypirc",
+  ".pgpass",
+  ".my.cnf",
+  ".htpasswd",
+  ".dockercfg",
+  ".vault-token",
+  "application_default_credentials.json",
+]);
+
 /**
  * Checks whether a file path refers to a sensitive secret/key/env file.
  * Allows safe template files (.env.example, .env.sample, .env.template).
@@ -29,7 +43,10 @@ export function isSensitiveFilePath(filePath) {
   if (base === ".env" || base === ".envrc" || /^\.env[._-]/.test(base)) {
     return true;
   }
-  if (/\.(pem|key|p12|pfx)$/i.test(base)) {
+  if (SENSITIVE_CREDENTIAL_FILENAMES.has(base)) {
+    return true;
+  }
+  if (/\.(pem|key|p12|pfx|kdbx|jks|keystore)$/i.test(base)) {
     return true;
   }
   if (/^id_(rsa|ed25519|ecdsa|dsa)(\.pub)?$/i.test(base)) {

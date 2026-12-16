@@ -1,5 +1,11 @@
 import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
+import { isOfflineMode } from "./offline.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "./ssrf.mjs";
+
+// Only these privacy modes permit non-loopback egress; anything else (including typos) fails closed.
+const EGRESS_PRIVACY_MODES = new Set(["hybrid", "cloud"]);
+// Only these confidentiality tiers permit non-loopback egress; anything else fails closed.
+const EGRESS_CONFIDENTIALITY_TIERS = new Set(["public", "internal"]);
 
 function normalizeModeToken(value) {
   if (typeof value !== "string") {
@@ -36,6 +42,7 @@ export function evaluateAirlock({
   publicOnly = false,
   hasImages = false,
   config,
+  env = process.env,
 } = {}) {
   const cfg = config ?? DEFAULT_CONFIG;
   const privacyMode = normalizeModeToken(cfg.privacy_mode ?? DEFAULT_CONFIG.privacy_mode);
@@ -61,16 +68,23 @@ export function evaluateAirlock({
   const effectiveLocality = locality || (urlIsLoopback ? "local" : "cloud");
   const isExternalEgress = effectiveLocality !== "local" || (hasUrl && !urlIsLoopback);
 
-  // 1. Privacy Airlock: local_only / confidential workloads never leave loopback
+  // 1. Privacy Airlock: offline / local_only / confidential workloads never leave loopback
   if (isExternalEgress) {
-    if (privacyMode === "local_only" || privacyMode === "confidential") {
+    if (isOfflineMode({ config: cfg, env })) {
+      return {
+        allowed: false,
+        reason: "External egress blocked because offline mode (FUSION_OFFLINE=1) is active.",
+        code: "OFFLINE_AIRLOCK_BLOCKED",
+      };
+    }
+    if (!EGRESS_PRIVACY_MODES.has(privacyMode)) {
       return {
         allowed: false,
         reason: `External egress blocked by privacy_mode="${cfg.privacy_mode ?? "local-only"}".`,
         code: "PRIVACY_AIRLOCK_BLOCKED",
       };
     }
-    if (confTier === "local_only" || confTier === "confidential") {
+    if (!EGRESS_CONFIDENTIALITY_TIERS.has(confTier)) {
       return {
         allowed: false,
         reason: `External egress blocked by confidentialityTier="${confidentialityTier}".`,

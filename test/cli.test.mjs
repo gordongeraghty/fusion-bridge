@@ -860,3 +860,52 @@ test("fusion-bridge stats CLI reports --session, --days, and --json savings and 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("fusion-bridge status --offline --refresh skips both HTTP and CLI adapter probes (CWE-693 #18)", () => {
+  const tmpDir = makeTempDir("fusion-cli-status-offline-");
+  try {
+    const configPath = path.join(tmpDir, "config.json");
+    const sentinelPath = path.join(tmpDir, "cli-adapter-ran.txt");
+    const cfg = validateConfig({
+      active_preset: "research-multicloud",
+      allow_adapters: true,
+      adapters: [
+        {
+          id: "remote-http",
+          type: "http",
+          url: "https://compute.example.com/adapter",
+          enabled: true,
+        },
+        {
+          id: "local-cli",
+          type: "cli",
+          command: process.execPath,
+          args: [
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(sentinelPath)}, "ran");`,
+          ],
+          enabled: true,
+        },
+      ],
+    }).config;
+    fs.writeFileSync(configPath, `${JSON.stringify(cfg, null, 2)}\n`, "utf8");
+
+    const env = { ...process.env, FUSION_CONFIG_DIR: tmpDir, FUSION_CONFIG_PATH: configPath };
+    const statusRes = spawnSync(
+      process.execPath,
+      [CLI_BIN, "status", "--offline", "--refresh", "--json", "--config", configPath],
+      { encoding: "utf8", env }
+    );
+    assert.equal(statusRes.status, 0, statusRes.stderr);
+    const parsed = JSON.parse(statusRes.stdout);
+    assert.equal(parsed.update_check.skipped, true);
+    assert.equal(parsed.adapters.length, 2);
+    for (const adapter of parsed.adapters) {
+      assert.equal(adapter.probed?.ok, false);
+      assert.equal(adapter.probed?.skipped, true);
+    }
+    assert.equal(fs.existsSync(sentinelPath), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,6 +21,7 @@ import {
 import {
   isLoopbackUrl,
   isMetadataOrPrivateIp,
+  pinnedNodeFetch,
   safeFetch,
   validateBaseUrl,
 } from "../src/safety/ssrf.mjs";
@@ -635,5 +637,240 @@ test("Phase 3: loadGuardedFilePaths enforces path_guard, binary/size limits, and
         maxFileBytes: 1024,
       }),
     /exceeds max single-file size/i
+  );
+});
+
+test("safeFetch enforces DNS validation (fail closed), IP pinning, and redirect rejection (CWE-918 #6)", async (t) => {
+  // 1. Blocks hostnames resolving to metadata, RFC1918, loopback, link-local, or mapped IPv6
+  for (const addr of [
+    { address: "169.254.169.254", family: 4 },
+    { address: "10.0.0.1", family: 4 },
+    { address: "127.0.0.1", family: 4 },
+    { address: "fe80::1", family: 6 },
+    { address: "::ffff:127.0.0.1", family: 6 },
+  ]) {
+    await assert.rejects(
+      () =>
+        safeFetch(
+          "https://rebind-target.example/v1/chat",
+          { method: "GET" },
+          {
+            lookupImpl: async () => [addr],
+            fetchImpl: async () => {
+              throw new Error("fetchImpl must not be invoked for blocked DNS target");
+            },
+          }
+        ),
+      (err) => err?.code === "SSRF_BLOCKED"
+    );
+  }
+
+  // Non-loopback hostname resolving to 127.0.0.1 stays blocked even when allowPrivateNetwork is true
+  await assert.rejects(
+    () =>
+      safeFetch(
+        "https://rebind-target.example/v1/chat",
+        { method: "GET" },
+        {
+          allowPrivateNetwork: true,
+          lookupImpl: async () => [{ address: "127.0.0.1", family: 4 }],
+        }
+      ),
+    (err) => err?.code === "SSRF_BLOCKED"
+  );
+
+  // 2. Fails closed when DNS lookup throws or returns empty results
+  await assert.rejects(
+    () =>
+      safeFetch(
+        "https://dns-error.example/v1",
+        {},
+        {
+          lookupImpl: async () => {
+            throw new Error("ENOTFOUND");
+          },
+        }
+      ),
+    (err) => err?.code === "SSRF_DNS_ERROR"
+  );
+  await assert.rejects(
+    () =>
+      safeFetch(
+        "https://empty-dns.example/v1",
+        {},
+        {
+          lookupImpl: async () => [],
+        }
+      ),
+    (err) => err?.code === "SSRF_BLOCKED"
+  );
+
+  // 3. Real ephemeral HTTP server: pins DNS after single lookup & blocks HTTP 302 redirects
+  const server = http.createServer((req, res) => {
+    if (req.url === "/redirect") {
+      res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, host: req.headers.host }));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const port = server.address().port;
+
+  let lookupCount = 0;
+  const pinningLookup = async () => {
+    lookupCount += 1;
+    return lookupCount === 1
+      ? [{ address: "127.0.0.1", family: 4 }]
+      : [{ address: "169.254.169.254", family: 4 }];
+  };
+
+  const pinnedRes = await safeFetch(`http://localhost:${port}/ping`, {}, { lookupImpl: pinningLookup });
+  assert.equal(pinnedRes.status, 200);
+  assert.equal(lookupCount, 1);
+  assert.deepEqual(await pinnedRes.json(), { ok: true, host: `localhost:${port}` });
+
+  // Direct pinnedNodeFetch connects to pinned IP for unresolvable hostname and keeps Host header
+  const directPinnedRes = await pinnedNodeFetch(
+    new URL(`http://pinned.example.test:${port}/ping`),
+    { method: "GET" },
+    [{ address: "127.0.0.1", family: 4 }]
+  );
+  assert.equal(directPinnedRes.status, 200);
+  assert.deepEqual(await directPinnedRes.json(), { ok: true, host: `pinned.example.test:${port}` });
+
+  await assert.rejects(
+    () => safeFetch(`http://127.0.0.1:${port}/redirect`),
+    (err) => err?.code === "SSRF_REDIRECT_BLOCKED"
+  );
+});
+
+test("path_guard.mjs blocks expanded credential stores and omits os.tmpdir() default root (CWE-184 #11, CWE-22 #12)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-cred-guard-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const sensitiveRelPaths = [
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+    ".pypirc",
+    ".pgpass",
+    path.join(".kube", "config"),
+    path.join(".docker", "config.json"),
+    path.join(".config", "gcloud", "credentials.db"),
+    path.join(".azure", "accessTokens.json"),
+  ];
+
+  for (const rel of sensitiveRelPaths) {
+    const abs = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, "secret-value=supersecret\n", "utf8");
+
+    const check = validateLocalFilePath(rel, {
+      allowedRoots: [dir],
+      baseDir: dir,
+      mustExist: true,
+    });
+    assert.equal(check.ok, false, `Expected validateLocalFilePath to block ${rel}`);
+
+    assert.throws(
+      () => loadGuardedFilePaths([rel], { allowedRoots: [dir], baseDir: dir }),
+      (err) => err?.code === "PATH_GUARD_BLOCKED"
+    );
+  }
+
+  // Omitting allowedRoots must reject files inside os.tmpdir() outside process.cwd()
+  const tmpPng = path.join(dir, "other-app-screenshot.png");
+  fs.writeFileSync(tmpPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  const tmpCheck = validateLocalFilePath(tmpPng, { allowImagesOnly: true, mustExist: true });
+  assert.equal(tmpCheck.ok, false);
+});
+
+test("evaluateAirlock honors FUSION_OFFLINE=1 and fails closed on unknown modes (CWE-693 #13)", () => {
+  const cloudCfg = {
+    ...DEFAULT_CONFIG,
+    active_preset: "research-multicloud",
+    privacy_mode: "cloud",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 10,
+  };
+
+  const blockedCloud = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.05,
+    config: cloudCfg,
+    env: { FUSION_OFFLINE: "1" },
+  });
+  assert.equal(blockedCloud.allowed, false);
+  assert.equal(blockedCloud.code, "OFFLINE_AIRLOCK_BLOCKED");
+
+  const allowedLoopback = evaluateAirlock({
+    targetUrl: "http://127.0.0.1:8080/v1",
+    locality: "local",
+    costTier: "free",
+    estimatedCostUsd: 0,
+    config: cloudCfg,
+    env: { FUSION_OFFLINE: "1" },
+  });
+  assert.equal(allowedLoopback.allowed, true);
+
+  const badPrivacy = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.01,
+    config: { ...cloudCfg, privacy_mode: "hybird" },
+    env: {},
+  });
+  assert.equal(badPrivacy.allowed, false);
+  assert.equal(badPrivacy.code, "PRIVACY_AIRLOCK_BLOCKED");
+
+  const badConf = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.01,
+    confidentialityTier: "secret",
+    config: cloudCfg,
+    env: {},
+  });
+  assert.equal(badConf.allowed, false);
+  assert.equal(badConf.code, "PRIVACY_AIRLOCK_BLOCKED");
+});
+
+test("loadGuardedFilePaths rejects TOCTOU inode swaps and ELOOP symlinks (CWE-367 #15)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-toctou-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const noteFile = path.join(dir, "note.txt");
+  fs.writeFileSync(noteFile, "safe text\n", "utf8");
+
+  const swapFs = {
+    ...fs,
+    statSync(p, ...rest) {
+      const st = fs.statSync(p, ...rest);
+      return { ...st, ino: st.ino + 999, isFile: () => st.isFile() };
+    },
+  };
+  assert.throws(
+    () => loadGuardedFilePaths([noteFile], { allowedRoots: [dir], baseDir: dir, fs: swapFs }),
+    (err) => err?.code === "PATH_GUARD_BLOCKED"
+  );
+
+  const eloopFs = {
+    ...fs,
+    openSync() {
+      const err = new Error("ELOOP: too many levels of symbolic links");
+      err.code = "ELOOP";
+      throw err;
+    },
+  };
+  assert.throws(
+    () => loadGuardedFilePaths([noteFile], { allowedRoots: [dir], baseDir: dir, fs: eloopFs }),
+    (err) => err?.code === "PATH_GUARD_BLOCKED"
   );
 });
