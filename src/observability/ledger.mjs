@@ -441,6 +441,17 @@ export function createLedger(options = {}) {
     return hints;
   }
 
+  function getLatestSessionId({ limit = 5000 } = {}) {
+    const entries = readEntries({ limit });
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const sid = entries[i]?.session_id;
+      if (typeof sid === "string" && sid.length > 0) {
+        return sid;
+      }
+    }
+    return null;
+  }
+
   /**
    * Computes session-scoped or windowed cost, context-avoidance, and per-model telemetry.
    */
@@ -451,27 +462,11 @@ export function createLedger(options = {}) {
     now = Date.now(),
     frontierInputPerM = FRONTIER_INPUT_USD_PER_M,
     frontierOutputPerM = FRONTIER_OUTPUT_USD_PER_M,
+    maxModels = null,
+    maxRecentTasks = 25,
+    compactTasks = false,
   } = {}) {
     const allEntries = readEntries({ limit });
-    const sessionMap = new Map();
-    for (const entry of allEntries) {
-      const sid = typeof entry.session_id === "string" && entry.session_id ? entry.session_id : null;
-      if (!sid) continue;
-      const existing = sessionMap.get(sid) || {
-        session_id: sid,
-        started_at: entry.ts || null,
-        last_at: entry.ts || null,
-        total_calls: 0,
-        estimated_savings_usd: 0,
-      };
-      existing.total_calls += 1;
-      existing.last_at = entry.ts || existing.last_at;
-      existing.estimated_savings_usd = Number(
-        (existing.estimated_savings_usd + (Number(entry.estimated_savings_usd) || 0)).toFixed(6)
-      );
-      sessionMap.set(sid, existing);
-    }
-    const sessions = [...sessionMap.values()].reverse().slice(0, 15);
 
     const maxAgeMs =
       typeof days === "number" && Number.isFinite(days) && days > 0 ? days * 86_400_000 : null;
@@ -587,7 +582,7 @@ export function createLedger(options = {}) {
       }
     }
 
-    const byModel = [...modelMap.values()]
+    const sortedModels = [...modelMap.values()]
       .map((m) => ({
         backend_id: m.backend_id,
         model: m.model,
@@ -604,16 +599,50 @@ export function createLedger(options = {}) {
       }))
       .sort((a, b) => b.calls - a.calls || b.estimated_savings_usd - a.estimated_savings_usd);
 
+    const byModel =
+      typeof maxModels === "number" && Number.isInteger(maxModels) && maxModels >= 0
+        ? sortedModels.slice(0, maxModels)
+        : sortedModels;
+
     const totalWorkTokens = totalPromptTokens + totalCompletionTokens + Math.ceil(totalOffloadedFileBytes / 4);
     const contextAvoidedPct =
       totalWorkTokens > 0
         ? Number(Math.min(100, (contextTokensAvoided / totalWorkTokens) * 100).toFixed(1))
         : 0;
 
-    const recentTasks = filtered
-      .slice(-25)
-      .reverse()
-      .map((e) => ({
+    const recentLimit =
+      typeof maxRecentTasks === "number" && Number.isInteger(maxRecentTasks) && maxRecentTasks >= 0
+        ? maxRecentTasks
+        : 25;
+    const recentSlice = recentLimit > 0 ? filtered.slice(-recentLimit).reverse() : [];
+    const recentTasks = recentSlice.map((e) => {
+      if (compactTasks) {
+        const offloadedBytes = Number(e.offloaded_file_bytes) || 0;
+        const redactions = Number(e.redactions_applied) || 0;
+        const cost = Number(e.estimated_cost_usd) || 0;
+        return {
+          tool: e.tool || "unknown",
+          backend_id: e.backend_id || "unknown",
+          model: e.model || "unknown",
+          locality: e.locality || "local",
+          tier: e.tier || "fast",
+          ok: Boolean(e.ok),
+          ...(e.error_code ? { error_code: e.error_code } : {}),
+          latency_ms: Number(e.latency_ms) || 0,
+          prompt_tokens: Number(e.prompt_tokens) || 0,
+          completion_tokens: Number(e.completion_tokens) || 0,
+          ...(offloadedBytes > 0 ? { offloaded_file_bytes: offloadedBytes } : {}),
+          ...(e.routing_reason ? { routing_reason: e.routing_reason } : {}),
+          ...(e.task_label ? { task_label: e.task_label } : {}),
+          ...(e.escalated ? { escalated: true } : {}),
+          ...(redactions > 0 ? { redactions_applied: redactions } : {}),
+          ...(e.secret_detected ? { secret_detected: true } : {}),
+          ...(e.secret_blocked ? { secret_blocked: true } : {}),
+          ...(cost > 0 ? { estimated_cost_usd: cost } : {}),
+          estimated_savings_usd: Number(e.estimated_savings_usd) || 0,
+        };
+      }
+      return {
         ts: e.ts || null,
         session_id: e.session_id || null,
         tool: e.tool || "unknown",
@@ -635,11 +664,12 @@ export function createLedger(options = {}) {
         secret_blocked: Boolean(e.secret_blocked),
         estimated_cost_usd: Number(e.estimated_cost_usd) || 0,
         estimated_savings_usd: Number(e.estimated_savings_usd) || 0,
-      }));
+      };
+    });
 
     return {
-      session_id: sessionId,
-      days,
+      ...(sessionId ? { session_id: sessionId } : {}),
+      ...(days !== null && days !== undefined ? { days } : {}),
       frontier_rates: {
         input_per_m: frontierInputPerM,
         output_per_m: frontierOutputPerM,
@@ -667,7 +697,6 @@ export function createLedger(options = {}) {
       rate_limit_hits_total: rateLimitHitsTotal,
       by_model: byModel,
       recent_tasks: recentTasks,
-      sessions,
     };
   }
 
@@ -680,6 +709,7 @@ export function createLedger(options = {}) {
     getCircuitStates,
     getRateLimitCooldowns,
     readEntries,
+    getLatestSessionId,
     getScorecard,
     getSessionStats,
     getTuningHints,

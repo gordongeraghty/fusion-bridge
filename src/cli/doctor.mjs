@@ -6,6 +6,7 @@ import {
   validateConfig,
 } from "../contracts/config_schema.mjs";
 import { getRegisteredTools } from "../contracts/tool_schemas.mjs";
+import { readPackageVersion } from "../contracts/version.mjs";
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
@@ -641,7 +642,7 @@ export async function runDoctor(options = {}) {
   const stdout = options.stdout ?? process.stdout;
   const deps = options.deps ?? {};
   const offline = Boolean(options.offline) || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
-  const version = options.version ?? "2.1.4";
+  const version = options.version ?? readPackageVersion();
 
   const checks = [];
   let activeConfig = DEFAULT_CONFIG;

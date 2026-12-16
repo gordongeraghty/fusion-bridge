@@ -13,11 +13,19 @@ description: Why Fusion Bridge keeps dependencies empty, avoids localhost HTTP p
 
 Measured locally on `Windows 11` (`NVIDIA GeForce RTX 5070 Laptop GPU`, `12,231 MiB` VRAM, `58°C`, `Intel Core Ultra 9 290HX Plus`) in `$0.00` `local-only` mode across `26` audit events (`22` local GPU calls packing `1.42 MiB` of workspace `file_paths` plus `4` cloud-egress attempts blocked by Layer 1):
 
-| Backend & model | Tier / context | Calls | Prompt / completion tokens | Offloaded file bytes | Avg latency | Frontier saved (`$3/$15`) |
+| Backend & model | Tier / context | Calls | Effective prompt / completion tokens | Offloaded file bytes | Avg latency | Frontier saved (`$3/$15`) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ollama · gemma4:12b` | `fast · local` (`32K` ctx) | `12` | `56,409` / `5,174` (`61.6K`) | `733,098 bytes` | `29,176 ms` | `+$0.25` |
-| `llama-server · gemma4-26b` | `fast · local` (`65K` ctx) | `6` | `49,079` / `182` (`49.3K`) | `511,633 bytes` | `34,724 ms` | `+$0.15` |
-| `llama-server · qwen3.8-27b` | `deep · local` (`65K` ctx) | `4` | `1,868` / `159` (`2.0K`) | `218,028 bytes` | `25,602 ms` | `+$0.01` |
+| `ollama · gemma4:12b` | `fast · local` (`32K` ctx) | `12` | `192,988` / `5,174` (`198.2K`) | `733,098 bytes` | `29,176 ms` | `+$0.66` |
+| `llama-server · gemma4-26b` | `fast · local` (`65K` ctx) | `6` | `136,367` / `182` (`136.5K`) | `511,633 bytes` | `34,724 ms` | `+$0.41` |
+| `llama-server · qwen3.8-27b` | `deep · local` (`65K` ctx) | `4` | `54,509` / `159` (`54.7K`) | `218,028 bytes` | `25,602 ms` | `+$0.17` |
 | `layer1-airlock` (cloud blocked) | `AIRLOCK_SECRET_DETECTED` | `4` | `0` (blocked pre-dispatch) | `22,632 bytes` | `0 ms` | `$0.00` (leak prevented) |
 
-Session totals: `478.6K` tokens kept out of the host prompt (`98.8%` context avoided), `$0.00` spent vs `$0.40` Standard Frontier baseline (`$0.67` on Flagship `$5/$25`), `29` Layer-1 redactions, and `4` airlock blocks.
+Session totals: `478.6K` tokens kept out of the host prompt (`98.8%` context avoided), `$0.00` spent vs `$1.23` Standard Frontier baseline (`$3 / $15` per 1M tokens; `$2.06` on Flagship `$5 / $25`; `$6.17` on Deep Reasoning `$15 / $75`), `29` Layer-1 redactions, and `4` airlock blocks.
+
+### Single-pass vs. multi-turn agent session savings
+
+| Workload scope | Local GPU spend | Standard (`$3/$15`) | Flagship (`$5/$25`) | Deep Reasoning (`$15/$75`) |
+| :--- | :--- | :--- | :--- | :--- |
+| Measured 11-minute audit (`1` pass) | `$0.00` | `$1.23` | `$2.06` | `$6.17` |
+| `15`-turn coding session (`50%` cache replay, `8x` input) | `$0.00` | `$9.30` | `$15.49` | `$46.48` |
+| `20`-day active month (`2` sessions/day = `40` sessions) | `$0.00` | `$371.82` | `$619.70` | `$1,859.09` |

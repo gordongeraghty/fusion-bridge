@@ -15,15 +15,18 @@
     <div class="fb-code-wrap">
       <span class="fb-copy-wrap">
         <button type="button" class="fb-copy-btn" data-fb-copy="fb-sim-json" aria-label="Copy simulated provenance JSON">Copy</button>
-        <span class="fb-copy-tip" role="status"></span>
+        <span class="fb-copy-tip" aria-hidden="true"></span>
       </span>
-      <pre tabindex="0"><code id="fb-sim-json"></code></pre>
+      <pre tabindex="0" aria-label="Simulated provenance JSON output"><code id="fb-sim-json"></code></pre>
     </div>
   </div>
 </section>
 
 <script>
+  import { initCopyHandler } from "../scripts/copy-handler";
+
   (() => {
+    initCopyHandler();
     const root = document.getElementById("fb-simulator");
     if (!root) return;
     const SCENARIOS: Record<string, { verdict: string; gates: Array<{ name: string; state: string; ok: boolean; sym: string }>; output: Record<string, unknown> }> = {

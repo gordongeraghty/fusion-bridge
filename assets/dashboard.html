@@ -48,6 +48,7 @@
       -webkit-font-smoothing: antialiased;
     }
     .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    .main-content { display: flex; flex-direction: column; gap: 12px; }
     .header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
@@ -68,6 +69,15 @@
     select, button {
       font-family: inherit; font-size: 12px; border-radius: 6px; border: 1px solid var(--border);
       background: var(--bg); color: var(--fg); padding: 5px 9px; cursor: pointer;
+      min-block-size: 24px;
+    }
+    :is(button, select, [tabindex]):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
     button.primary {
       background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600;
@@ -137,11 +147,25 @@
       border-radius: 8px; padding: 8px 10px; font-size: 12px;
     }
     .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+    @media (forced-colors: active) {
+      :is(button, select, [tabindex]):focus-visible {
+        outline: 2px solid Highlight;
+      }
+      .task-btn.selected, button.active {
+        border-color: Highlight;
+      }
+    }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="header">
+    <header class="header">
       <div class="brand">
         <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <rect width="64" height="64" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2"/>
@@ -150,16 +174,19 @@
         </svg>
         <h1>Fusion Bridge Telemetry</h1>
         <span id="preset-pill" class="pill">
-          <span class="dot" style="background:var(--success)"></span>
+          <span class="dot" aria-hidden="true" style="background:var(--success)"></span>
           <span id="preset-text">local-only · $0.00</span>
         </span>
       </div>
       <div class="controls-left">
         <span id="session-badge" class="pill mono">session: —</span>
       </div>
-    </div>
+    </header>
 
+    <main class="main-content">
+    <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
     <div id="update-banner" class="update-banner" style="display:none"></div>
+    <div id="compact-note" class="muted" style="display:none"></div>
 
     <div class="controls">
       <div class="controls-left">
@@ -228,7 +255,7 @@
       <div class="card card-pad">
         <div class="sec-head">
           <h2>Machine &amp; VRAM Guard</h2>
-          <span id="hw-pill" class="pill"><span class="dot" id="hw-dot" style="background:var(--success)"></span><span id="hw-status">Ready</span></span>
+          <span id="hw-pill" class="pill"><span class="dot" id="hw-dot" aria-hidden="true" style="background:var(--success)"></span><span id="hw-status">Ready</span></span>
         </div>
         <div id="hw-body"></div>
       </div>
@@ -245,11 +272,12 @@
       <div class="card card-pad">
         <div class="sec-head">
           <h2>Provenance Inspector</h2>
-          <span class="pill mono"><span class="dot" style="background:var(--success)"></span>verification_needed: true</span>
+          <span class="pill mono"><span class="dot" aria-hidden="true" style="background:var(--success)"></span>verification_needed: true</span>
         </div>
         <div id="inspector"></div>
       </div>
     </div>
+    </main>
   </div>
 
   <script>
@@ -273,9 +301,27 @@
       }
 
       function sendRequest(method, params) {
+        if (!(window.parent && window.parent !== window)) {
+          return Promise.reject(new Error("No MCP host parent window"));
+        }
         const id = "fb_" + (reqCounter++);
         return new Promise((resolve, reject) => {
-          pending.set(id, { resolve, reject });
+          const timer = setTimeout(() => {
+            if (pending.has(id)) {
+              pending.delete(id);
+              reject(new Error("MCP host request timed out"));
+            }
+          }, 15000);
+          pending.set(id, {
+            resolve: (val) => {
+              clearTimeout(timer);
+              resolve(val);
+            },
+            reject: (err) => {
+              clearTimeout(timer);
+              reject(err);
+            },
+          });
           postRpc({ jsonrpc: "2.0", id, method, params });
         });
       }
@@ -335,14 +381,14 @@
         if (!stats) return null;
         const tasks = Array.isArray(stats.recent_tasks) ? stats.recent_tasks : [];
         const scaleMatches = rates.inPerM === 3 && rates.outPerM === 15;
-        if (scaleMatches) return stats;
+        if (scaleMatches || !Array.isArray(stats.by_model) || stats.by_model.length === 0) return stats;
 
         // Recompute model, task, & total savings from recorded token counts under chosen frontier rate
-        const byModel = (stats.by_model || []).map((m) => {
+        const byModel = stats.by_model.map((m) => {
           const { saved } = computeRateSavings(
             m.prompt_tokens || 0,
             m.completion_tokens || 0,
-            m.succeeded_calls || 0,
+            toFiniteNum(m.succeeded_calls, toFiniteNum(m.calls, 0)),
             m.locality,
             m.estimated_cost_usd || 0,
             rates
@@ -354,7 +400,7 @@
             acc +
             (m.prompt_tokens > 0 || m.completion_tokens > 0
               ? (m.prompt_tokens / 1e6) * rates.inPerM + (m.completion_tokens / 1e6) * rates.outPerM
-              : m.succeeded_calls * 0.03),
+              : toFiniteNum(m.succeeded_calls, toFiniteNum(m.calls, 0)) * 0.03),
           0
         );
         const totalSaved = byModel.reduce((acc, m) => acc + m.estimated_savings_usd, 0);
@@ -427,6 +473,7 @@
       function mkSavedPill(usd) {
         const pill = mk("span", "saved-pill");
         const dot = mk("span", "dot");
+        dot.setAttribute("aria-hidden", "true");
         dot.style.background = "var(--success)";
         pill.append(dot, "+" + fmtMoney(usd));
         return pill;
@@ -533,6 +580,16 @@
 
       function render() {
         if (!statusPayload) return;
+        const compactEl = document.getElementById("compact-note");
+        if (compactEl) {
+          if (statusPayload.compact === true) {
+            compactEl.textContent = "Compact view - click Refresh for full history";
+            compactEl.style.display = "block";
+          } else {
+            compactEl.textContent = "";
+            compactEl.style.display = "none";
+          }
+        }
         document.getElementById("preset-text").textContent =
           `${statusPayload.active_preset || "local-only"} · ${statusPayload.privacy_mode || "local-only"}`;
         document.getElementById("session-badge").textContent =
@@ -592,6 +649,7 @@
           left.style.gap = "6px";
           left.style.minWidth = "0";
           const dot = mk("span", "dot");
+          dot.setAttribute("aria-hidden", "true");
           dot.style.background = c;
           const title = mk("span", "", `${m.backend_id || ""} · ${m.model || ""}`);
           title.style.fontWeight = "600";
@@ -616,13 +674,26 @@
           row.append(meta, track);
           return row;
         });
-        document.getElementById("model-list").replaceChildren(...modelNodes);
+        if (modelNodes.length === 0) {
+          document.getElementById("model-list").replaceChildren(
+            mk(
+              "div",
+              "empty",
+              statusPayload.compact === true
+                ? "Compact summary - click Refresh Live Data for per-model breakdown."
+                : "No model breakdown in this scope."
+            )
+          );
+        } else {
+          document.getElementById("model-list").replaceChildren(...modelNodes);
+        }
 
         const filters = ["All", "Delegate", "Critique", "Safety", "Escalated"];
         const filterNodes = filters.map((f) => {
           const btn = mk("button", f === filterValue ? "active" : "", f);
           btn.type = "button";
           btn.dataset.filter = f;
+          btn.setAttribute("aria-pressed", String(f === filterValue));
           return btn;
         });
         document.getElementById("filter-bar").replaceChildren(...filterNodes);
@@ -639,7 +710,11 @@
         if (selectedIdx >= tasks.length) selectedIdx = 0;
         const taskListEl = document.getElementById("task-list");
         if (tasks.length === 0) {
-          taskListEl.replaceChildren(mk("div", "empty", `No tasks match "${filterValue}".`));
+          const emptyMsg =
+            statusPayload.compact === true && filterValue === "All"
+              ? "Compact summary - click Refresh Live Data for task history."
+              : `No tasks match "${filterValue}".`;
+          taskListEl.replaceChildren(mk("div", "empty", emptyMsg));
         } else {
           const taskNodes = tasks.map((t, idx) => {
             const label = t.task_label || t.tool || "";
@@ -651,6 +726,7 @@
             const btn = mk("button", idx === selectedIdx ? "task-btn selected" : "task-btn");
             btn.type = "button";
             btn.dataset.idx = String(idx);
+            btn.setAttribute("aria-pressed", String(idx === selectedIdx));
 
             const top = mk("div", "task-top");
             const topLeft = mk("div");
@@ -703,21 +779,29 @@
         }
       }
 
+      function announceStatus(msg) {
+        const liveEl = document.getElementById("live-status");
+        if (liveEl) liveEl.textContent = msg;
+      }
+
       async function refreshStatus() {
         const btn = document.getElementById("refresh-btn");
         btn.textContent = "Refreshing...";
         btn.disabled = true;
+        announceStatus("Refreshing Fusion Bridge telemetry.");
         try {
           const res = await sendRequest("tools/call", {
             name: "fusion_status",
-            arguments: { refresh: true, include_hints: true },
+            arguments: { refresh: true, include_hints: true, verbose: true },
           });
           if (res && res.structuredContent) {
             applyStatusPayload(res.structuredContent);
+            announceStatus("Telemetry refreshed.");
           }
           btn.textContent = "Refresh Live Data";
         } catch {
           btn.textContent = "Refresh unavailable";
+          announceStatus("Telemetry refresh unavailable.");
           setTimeout(() => {
             btn.textContent = "Refresh Live Data";
           }, 2000);
@@ -760,15 +844,18 @@
           renderUpdateBanner(null);
         } else if (action === "copy") {
           try {
-            if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-              await navigator.clipboard.writeText("npm i -g fusion-bridge@latest");
+            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+              throw new Error("Clipboard unavailable");
             }
+            await navigator.clipboard.writeText("npm i -g fusion-bridge@latest");
             btn.textContent = "Copied!";
+            announceStatus("Update command copied to clipboard.");
             setTimeout(() => {
               btn.textContent = "Copy Command";
             }, 1800);
           } catch {
             btn.textContent = "Copy manually";
+            announceStatus("Copy failed. Copy the command manually.");
           }
         } else if (action === "ask") {
           const lat = statusPayload?.update_check?.latest_version || "latest";
@@ -832,7 +919,7 @@
 
       sendRequest("ui/initialize", {
         protocolVersion: "2026-01-26",
-        appInfo: { name: "fusion-bridge-dashboard", version: "2.1.4" },
+        appInfo: { name: "fusion-bridge-dashboard", version: "2.1.5" },
         appCapabilities: {},
       })
         .then((res) => {

@@ -14,9 +14,9 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-antigravity" aria-label="Copy Antigravity MCP config">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-cfg-antigravity" is:raw>{
+        <pre tabindex="0" aria-label="Antigravity MCP JSON configuration"><code id="fb-cfg-antigravity" is:raw>{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -32,9 +32,9 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-claude" aria-label="Copy Claude Code CLI command">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
+        <pre tabindex="0" aria-label="Claude Code CLI setup command"><code id="fb-cfg-claude">claude mcp add fusion-bridge -- npx -y fusion-bridge@latest</code></pre>
       </div>
     </div>
 
@@ -43,9 +43,9 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-cursor" aria-label="Copy Cursor (Grok Build) MCP config">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-cfg-cursor" is:raw>{
+        <pre tabindex="0" aria-label="Cursor (Grok Build) MCP JSON configuration"><code id="fb-cfg-cursor" is:raw>{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -61,9 +61,9 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-windsurf" aria-label="Copy Windsurf MCP config">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-cfg-windsurf" is:raw>{
+        <pre tabindex="0" aria-label="Windsurf MCP JSON configuration"><code id="fb-cfg-windsurf" is:raw>{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -79,9 +79,9 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-codex" aria-label="Copy Codex TOML config">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-cfg-codex">[mcp_servers.fusion-bridge]
+        <pre tabindex="0" aria-label="Codex TOML MCP configuration"><code id="fb-cfg-codex">[mcp_servers.fusion-bridge]
 command = "npx"
 args = ["-y", "fusion-bridge@latest"]</code></pre>
       </div>
@@ -121,9 +121,9 @@ args = ["-y", "fusion-bridge@latest"]</code></pre></details>
     <div class="fb-code-wrap">
       <span class="fb-copy-wrap">
         <button type="button" class="fb-copy-btn" data-fb-copy="fb-preset-json" aria-label="Copy preset JSON">Copy</button>
-        <span class="fb-copy-tip" role="status"></span>
+        <span class="fb-copy-tip" aria-hidden="true"></span>
       </span>
-      <pre tabindex="0"><code id="fb-preset-json" is:raw>{
+      <pre tabindex="0" aria-label="Generated config.json starter preset"><code id="fb-preset-json" is:raw>{
   "schema_version": 1,
   "active_preset": "local-only",
   "privacy_mode": "local-only",
@@ -137,7 +137,10 @@ args = ["-y", "fusion-bridge@latest"]</code></pre></details>
 </div>
 
 <script>
+  import { initCopyHandler } from "../scripts/copy-handler";
+
   (() => {
+    initCopyHandler();
     const root = document.getElementById("fb-setup-builder");
     if (!root) return;
     const tabs = Array.from(root.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
@@ -183,12 +186,12 @@ args = ["-y", "fusion-bridge@latest"]</code></pre></details>
         summary: "Spend Cap: $0.50 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 4 core tools (fusion_dispatch hidden)",
       },
       "cloud-multi-model": {
-        config: { schema_version: 1, active_preset: "cloud-multi-model", privacy_mode: "cloud", cloud_spend_opt_in: true, max_cost_usd: 1.0, allow_adapters: false, max_escalations: 2 },
-        summary: "Spend Cap: $1.00 | Cloud Egress: Enabled for non-secret payloads | Registered Tools: 4 core tools (fusion_dispatch hidden)",
+        config: { schema_version: 1, active_preset: "cloud-multi-model", privacy_mode: "cloud", cloud_spend_opt_in: true, max_cost_usd: 2.0, allow_adapters: false, max_escalations: 2 },
+        summary: "Spend Cap: $2.00 | Cloud Egress: Enabled for non-secret payloads | Registered Tools: 4 core tools (fusion_dispatch hidden)",
       },
       "research-multicloud": {
-        config: { schema_version: 1, active_preset: "research-multicloud", privacy_mode: "hybrid", cloud_spend_opt_in: true, max_cost_usd: 1.0, allow_adapters: true, max_escalations: 2 },
-        summary: "Spend Cap: $1.00 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 5 tools (fusion_dispatch active when adapters configured)",
+        config: { schema_version: 1, active_preset: "research-multicloud", privacy_mode: "hybrid", cloud_spend_opt_in: true, max_cost_usd: 5.0, allow_adapters: true, max_escalations: 2 },
+        summary: "Spend Cap: $5.00 | Cloud Egress: Capped (auto-blocked on secrets) | Registered Tools: 5 tools (fusion_dispatch active when adapters configured)",
       },
     };
 

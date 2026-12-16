@@ -7,6 +7,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PKG_VERSION = JSON.parse(
+  fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")
+).version;
 
 function createIsolatedEnv(emptyCfgDir) {
   const env = { ...process.env };
@@ -79,6 +82,10 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
     entries.includes("package/package.json"),
     "Tarball must contain package/package.json"
   );
+  assert.ok(
+    entries.includes("package/CHANGELOG.md"),
+    "Tarball must contain package/CHANGELOG.md"
+  );
 
   const packedTestEntries = entries.filter((entry) => /(?:^|\/)test\//i.test(entry));
   const packedHandoffEntries = entries.filter((entry) => /(?:^|\/)handoff\//i.test(entry));
@@ -110,14 +117,14 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
 
   const isolatedEnv = createIsolatedEnv(emptyCfgDir);
 
-  // 4.1 Verify --version outputs 2.1.4
+  // 4.1 Verify --version outputs current package.json version
   const versionRes = spawnSync(process.execPath, [unpackedBin, "--version"], {
     cwd: extractDir,
     env: isolatedEnv,
     encoding: "utf8",
   });
   assert.equal(versionRes.status, 0, versionRes.stderr);
-  assert.match(versionRes.stdout, /2\.1\.4/);
+  assert.ok(versionRes.stdout.includes(PKG_VERSION));
 
   // 4.2 Verify status --offline --json shows safe $0.00 local-only defaults and 4 tools
   const statusRes = spawnSync(process.execPath, [unpackedBin, "status", "--offline", "--json"], {
@@ -178,7 +185,7 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
   assert.equal(rpcMessages.length, 2, `Expected 2 JSON-RPC responses, got: ${mcpRes.stdout}`);
   assert.equal(rpcMessages[0].id, 1);
   assert.equal(rpcMessages[0].result.serverInfo.name, "fusion-bridge");
-  assert.equal(rpcMessages[0].result.serverInfo.version, "2.1.4");
+  assert.equal(rpcMessages[0].result.serverInfo.version, PKG_VERSION);
 
   assert.equal(rpcMessages[1].id, 2);
   const listedTools = rpcMessages[1].result.tools;

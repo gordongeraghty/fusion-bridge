@@ -1460,7 +1460,8 @@ describe("Capability Router: Context-Floor Guard & Escalation Cap (G1, G12)", ()
       // 7-day window excludes sess_old
       const last7d = ledger.getSessionStats({ days: 7, now });
       assert.equal(last7d.total_calls, 1);
-      assert.equal(last7d.sessions.length, 2);
+      assert.equal("sessions" in last7d, false);
+      assert.equal(ledger.getLatestSessionId(), "sess_cur");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

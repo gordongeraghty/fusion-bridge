@@ -15,7 +15,7 @@ Fusion Bridge는 Windows, macOS, Linux에서 Antigravity, Claude Code, Cursor (G
 
 일상적인 하위 작업을 로컬 모델(`llama-server`, Ollama, LM Studio, vLLM)로 라우팅하고, 서로 다른 모델 패밀리 간 코드 리뷰를 수행하며, 결정론적 Node.js 코드로 시크릿 마스킹과 `$0.00` 예산 상한을 적용합니다.
 
-[대화형 문서 및 설정 빌더](https://gordongeraghty.github.io/fusion-bridge/?lang=ko) | [문서 허브](../README.md) | [빠른 시작](../quick-start.md)
+[대화형 문서 및 설정 빌더](https://gordongeraghty.github.io/fusion-bridge/ko/) | [문서 허브](../README.md) | [빠른 시작](../quick-start.md)
 
 ## 30초 설치
 

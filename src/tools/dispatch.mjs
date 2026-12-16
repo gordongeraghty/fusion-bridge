@@ -108,11 +108,18 @@ export async function runDispatchTool(args = {}, runtime = {}) {
       adapter_id: targetAdapter.id,
       adapter_type: targetAdapter.type,
       operation,
-      request_id: res.requestId,
+      ...(res.requestId ? { request_id: res.requestId } : {}),
       status: res.status,
-      result: res.result,
-      error: res.error,
-      metadata: res.metadata,
+      ...(res.result !== null && res.result !== undefined
+        ? {
+            result:
+              typeof res.result === "object" && !Array.isArray(res.result)
+                ? res.result
+                : { value: res.result },
+          }
+        : {}),
+      ...(res.error ? { error: res.error } : {}),
+      ...(res.metadata && typeof res.metadata === "object" ? { metadata: res.metadata } : {}),
       provenance,
     };
   } catch (err) {

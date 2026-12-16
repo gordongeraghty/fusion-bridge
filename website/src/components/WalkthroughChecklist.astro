@@ -13,47 +13,53 @@
 
   <ol style="list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
     <li class="fb-widget-card" style="margin:0;">
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
-        <input type="checkbox" data-fb-walk="step-1" style="width:24px;height:24px;flex:none;" />
-        <span>1. Run onboarding (optional)</span>
-      </label>
+      <h3 style="margin:0 0 2px;font-size:1rem;">
+        <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
+          <input type="checkbox" data-fb-walk="step-1" style="width:24px;height:24px;flex:none;" />
+          <span>1. Run onboarding (optional)</span>
+        </label>
+      </h3>
       <p style="margin:6px 0 8px;font-size:0.875rem;">Detect GPUs, local servers, and API key presence, then write <code>config.json</code>.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-walk-cmd-1" aria-label="Copy step 1 command">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-walk-cmd-1">npx -y fusion-bridge@latest init</code></pre>
+        <pre tabindex="0" aria-label="Step 1 command: npx -y fusion-bridge@latest init"><code id="fb-walk-cmd-1">npx -y fusion-bridge@latest init</code></pre>
       </div>
     </li>
 
     <li class="fb-widget-card" style="margin:0;">
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
-        <input type="checkbox" data-fb-walk="step-2" style="width:24px;height:24px;flex:none;" />
-        <span>2. Verify Layer-1 safety</span>
-      </label>
+      <h3 style="margin:0 0 2px;font-size:1rem;">
+        <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
+          <input type="checkbox" data-fb-walk="step-2" style="width:24px;height:24px;flex:none;" />
+          <span>2. Verify Layer-1 safety</span>
+        </label>
+      </h3>
       <p style="margin:6px 0 8px;font-size:0.875rem;">Confirm secret redaction, privacy airlock, and SSRF guards pass offline.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-walk-cmd-2" aria-label="Copy step 2 command">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-walk-cmd-2">npx -y fusion-bridge@latest doctor --offline</code></pre>
+        <pre tabindex="0" aria-label="Step 2 command: npx -y fusion-bridge@latest doctor --offline"><code id="fb-walk-cmd-2">npx -y fusion-bridge@latest doctor --offline</code></pre>
       </div>
     </li>
 
     <li class="fb-widget-card" style="margin:0;">
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
-        <input type="checkbox" data-fb-walk="step-3" style="width:24px;height:24px;flex:none;" />
-        <span>3. Register in your MCP host</span>
-      </label>
+      <h3 style="margin:0 0 2px;font-size:1rem;">
+        <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
+          <input type="checkbox" data-fb-walk="step-3" style="width:24px;height:24px;flex:none;" />
+          <span>3. Register in your MCP host</span>
+        </label>
+      </h3>
       <p style="margin:6px 0 8px;font-size:0.875rem;">Synced with active host (<strong id="fb-walk-host-label">Antigravity</strong>). Copy into your host config and restart.</p>
       <div class="fb-code-wrap" style="margin-bottom:8px;">
         <span class="fb-copy-wrap">
           <button type="button" id="fb-walk-copy-3" class="fb-copy-btn" data-fb-copy="fb-walk-cmd-3" aria-label="Copy Antigravity host setup snippet">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-walk-cmd-3" is:raw>{
+        <pre tabindex="0" aria-label="Step 3 MCP host configuration snippet"><code id="fb-walk-cmd-3" is:raw>{
   "mcpServers": {
     "fusion-bridge": {
       "command": "npx",
@@ -66,31 +72,36 @@
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-walk-cmd-3-verify" aria-label="Copy optional status command">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-walk-cmd-3-verify">npx -y fusion-bridge@latest status --json</code></pre>
+        <pre tabindex="0" aria-label="Optional CLI status command: npx -y fusion-bridge@latest status --json"><code id="fb-walk-cmd-3-verify">npx -y fusion-bridge@latest status --json</code></pre>
       </div>
     </li>
 
     <li class="fb-widget-card" style="margin:0;">
-      <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
-        <input type="checkbox" data-fb-walk="step-4" style="width:24px;height:24px;flex:none;" />
-        <span>4. Ask your agent to run fusion_status</span>
-      </label>
+      <h3 style="margin:0 0 2px;font-size:1rem;">
+        <label style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;font-weight:700;">
+          <input type="checkbox" data-fb-walk="step-4" style="width:24px;height:24px;flex:none;" />
+          <span>4. Ask your agent to run fusion_status</span>
+        </label>
+      </h3>
       <p style="margin:6px 0 8px;font-size:0.875rem;">Inspect GPU headroom and run your first local cross-family critique.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-walk-cmd-4" aria-label="Copy step 4 prompt">Copy</button>
-          <span class="fb-copy-tip" role="status"></span>
+          <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0"><code id="fb-walk-cmd-4">Check fusion_status and run /cross-critique on my last change</code></pre>
+        <pre tabindex="0" aria-label="Step 4 prompt: Check fusion_status and run /cross-critique on my last change"><code id="fb-walk-cmd-4">Check fusion_status and run /cross-critique on my last change</code></pre>
       </div>
     </li>
   </ol>
 </section>
 
 <script>
+  import { initCopyHandler } from "../scripts/copy-handler";
+
   (() => {
+    initCopyHandler();
     const KEY = "fb-starlight-walkthrough";
     const boxes = Array.from(document.querySelectorAll("input[data-fb-walk]")) as HTMLInputElement[];
     const meter = document.getElementById("fb-walk-meter") as HTMLProgressElement | null;
@@ -98,7 +109,12 @@
     const resetBtn = document.getElementById("fb-walk-reset");
 
     function load(): Record<string, boolean> {
-      try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch { return {}; }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(KEY) || "{}");
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch {
+        return {};
+      }
     }
     function save(st: Record<string, boolean>) {
       try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {}
@@ -136,22 +152,6 @@
       if (cmd) cmd.textContent = detail.snippet;
       if (label) label.textContent = detail.host;
       if (copyBtn) copyBtn.setAttribute("aria-label", `Copy ${detail.host} host setup snippet`);
-    });
-
-    document.addEventListener("click", async (ev) => {
-      const btn = (ev.target as HTMLElement | null)?.closest("button[data-fb-copy]") as HTMLButtonElement | null;
-      if (!btn) return;
-      const targetId = btn.getAttribute("data-fb-copy") || "";
-      const target = document.getElementById(targetId);
-      const tip = btn.nextElementSibling as HTMLElement | null;
-      if (!target) return;
-      try {
-        await navigator.clipboard.writeText(target.textContent?.trim() || "");
-        if (tip) tip.textContent = "Copied";
-      } catch {
-        if (tip) tip.textContent = "Copy failed";
-      }
-      setTimeout(() => { if (tip) tip.textContent = ""; }, 1800);
     });
 
     sync();

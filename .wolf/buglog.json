@@ -1,0 +1,37 @@
+[
+  {
+    "card_id": "19c8610f-b0be-40e1-af91-22820d637a79",
+    "captured_at_utc": "2026-12-16T10:03:57Z",
+    "signature_hash": "c3e29e5f18c86674c0c5f6ee",
+    "status": "provisional",
+    "summary": "Have you QA'd this? If you haven't run local agents QAing this, fable, judge, etc., please do that now. Then I'm happy to do the authorization. This needs to be safe. It's a really big upgrade. If you have any other QA or skills or critique skills, please run them now.",
+    "changed_files": [
+      ".claude-plugin/marketplace.json",
+      ".claude-plugin/plugin.json",
+      ".github/workflows/ci.yml",
+      ".github/workflows/docs-quality.yml",
+      "assets/dashboard.html",
+      "bin/fusion-bridge.mjs",
+      "docs/cli-reference.md",
+      "docs/configuration.md",
+      "docs/gemini-decision-2-optional-pre-triage-spec.md",
+      "docs/i18n/README.es.md",
+      "docs/i18n/README.fr.md",
+      "docs/i18n/README.ja.md",
+      "docs/i18n/README.ko.md",
+      "docs/i18n/README.zh-CN.md",
+      "docs/index.html",
+      "docs/sitemap.xml",
+      "package.json",
+      "plugin.json",
+      "server.json",
+      "skills/fusion-stats/SKILL.md",
+      "src/cli/doctor.mjs",
+      "src/cli/stats.mjs",
+      "src/contracts/tool_schemas.mjs",
+      "src/mcp/server.mjs",
+      "src/observability/ledger.mjs"
+    ],
+    "explicit_user_correction": false
+  }
+]

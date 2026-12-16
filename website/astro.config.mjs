@@ -9,6 +9,9 @@ export default defineConfig({
       title: "Fusion Bridge",
       description:
         "Zero-dependency Node.js 18+ stdio MCP router for local GPUs, cross-family critiques, and deterministic Layer-1 safety gates.",
+      editLink: {
+        baseUrl: "https://github.com/gordongeraghty/fusion-bridge/edit/main/website/",
+      },
       logo: {
         src: "./src/assets/logo.svg",
         alt: "Fusion Bridge logo",
@@ -56,7 +59,7 @@ export default defineConfig({
             name: "Fusion Bridge",
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Windows, macOS, Linux",
-            softwareVersion: "2.1.4",
+            softwareVersion: "2.1.5",
             license: "https://opensource.org/licenses/MIT",
             url: "https://gordongeraghty.github.io/fusion-bridge/",
             codeRepository: "https://github.com/gordongeraghty/fusion-bridge",

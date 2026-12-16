@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfigDir } from "../contracts/config_schema.mjs";
+import { readPackageVersion } from "../contracts/version.mjs";
 import { safeFetch } from "../safety/ssrf.mjs";
 
 export const UPDATE_CACHE_FILENAME = "update-check.json";
@@ -11,6 +12,7 @@ export const DEFAULT_UPDATE_TIMEOUT_MS = 1500;
 export const DEFAULT_PACKAGE_NAME = "fusion-bridge";
 
 function readDefaultPackageInfo() {
+  const version = readPackageVersion();
   try {
     const pkgPath = fileURLToPath(new URL("../../package.json", import.meta.url));
     const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
@@ -19,13 +21,10 @@ function readDefaultPackageInfo() {
         typeof parsed?.name === "string" && parsed.name.trim().length > 0
           ? parsed.name.trim()
           : DEFAULT_PACKAGE_NAME,
-      version:
-        typeof parsed?.version === "string" && parsed.version.trim().length > 0
-          ? parsed.version.trim()
-          : "2.1.4",
+      version,
     };
   } catch {
-    return { name: DEFAULT_PACKAGE_NAME, version: "2.1.4" };
+    return { name: DEFAULT_PACKAGE_NAME, version };
   }
 }
 

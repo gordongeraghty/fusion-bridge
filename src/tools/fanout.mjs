@@ -46,6 +46,7 @@ export async function runFanoutTool(args = {}, runtime = {}) {
 
   const itemRuntime = {
     ...runtime,
+    continuationStore: null,
     hardware,
     onProgress: null,
   };

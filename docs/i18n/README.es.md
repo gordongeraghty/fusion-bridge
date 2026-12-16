@@ -15,7 +15,7 @@ Fusion Bridge es un servidor MCP local por `stdio` sin dependencias de ejecució
 
 Enruta tareas rutinarias a modelos locales (`llama-server`, Ollama, LM Studio, vLLM), ejecuta críticas entre familias de modelos y aplica redacción de secretos y límites de presupuesto de `$0.00` en código Node.js antes de que nada salga de tu equipo.
 
-[Documentación interactiva](https://gordongeraghty.github.io/fusion-bridge/?lang=es) | [Índice de documentación](../README.md) | [Inicio rápido](../quick-start.md)
+[Documentación interactiva](https://gordongeraghty.github.io/fusion-bridge/es/) | [Índice de documentación](../README.md) | [Inicio rápido](../quick-start.md)
 
 ## Instalación en 30 segundos
 

@@ -15,7 +15,7 @@ Fusion Bridge は、Antigravity、Claude Code、Cursor (Grok Build)、Windsurf�
 
 日常的なサブタスクをローカルモデル（`llama-server`、Ollama、LM Studio、vLLM）にルーティングし、異なるモデルファミリー間でのレビューを実行し、外部送信前に Node.js コードでシークレット除去と `$0.00` 予算上限を強制します。
 
-[インタラクティブドキュメント](https://gordongeraghty.github.io/fusion-bridge/?lang=ja) | [ドキュメント一覧](../README.md) | [クイックスタート](../quick-start.md)
+[インタラクティブドキュメント](https://gordongeraghty.github.io/fusion-bridge/ja/) | [ドキュメント一覧](../README.md) | [クイックスタート](../quick-start.md)
 
 ## 30秒セットアップ
 

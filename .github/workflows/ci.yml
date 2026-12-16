@@ -4,26 +4,12 @@ on:
   pull_request:
     branches: [main, master]
     paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'website/**'
-      - '.vale/**'
-      - '.vale.ini'
-      - '.markdownlint-cli2.jsonc'
-      - '.htmlvalidate.json'
       - '.wolf/**'
       - '.github/workflows/docs-quality.yml'
       - '.github/workflows/deploy-docs.yml'
   push:
     branches: [main, master]
     paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - 'website/**'
-      - '.vale/**'
-      - '.vale.ini'
-      - '.markdownlint-cli2.jsonc'
-      - '.htmlvalidate.json'
       - '.wolf/**'
       - '.github/workflows/docs-quality.yml'
       - '.github/workflows/deploy-docs.yml'
@@ -41,8 +27,49 @@ defaults:
     shell: bash
 
 jobs:
+  docs-sync-and-contracts:
+    name: Docs Sync & Contract Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code_changed: ${{ steps.changes.outputs.code_changed }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Run docs_sync and contract tests
+        run: node --test test/docs_sync.test.mjs test/contracts.test.mjs
+
+      - name: Check whether runtime or test code changed
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] || [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE_SHA" HEAD -- . ':!*.md' ':!docs/**' ':!website/**' ':!.vale/**' ':!.vale.ini' ':!.markdownlint-cli2.jsonc' ':!.htmlvalidate.json')
+          if [ -n "$CHANGED" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test-and-doctor:
     name: Test & Doctor (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    needs: docs-sync-and-contracts
+    if: needs.docs-sync-and-contracts.outputs.code_changed == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
@@ -72,6 +99,8 @@ jobs:
 
   test-and-doctor-macos:
     name: Test & Doctor (macos-26-intel, Node 18 & 22)
+    needs: docs-sync-and-contracts
+    if: needs.docs-sync-and-contracts.outputs.code_changed == 'true'
     runs-on: macos-26-intel
     timeout-minutes: 10
 

@@ -59,41 +59,46 @@ export async function runStats({
   const activeConfig = loadConfig({ env, ...(configPath ? { configPath } : {}) });
   const ledger = providedLedger || createLedger({ env });
 
-  const allStats = ledger.getSessionStats({});
   let targetSessionId = null;
   let label = "All-Time Ledger";
 
   if (session && !all) {
-    const newestSession = allStats.sessions?.[0]?.session_id || null;
+    const newestSession =
+      typeof ledger.getLatestSessionId === "function" ? ledger.getLatestSessionId() : null;
     if (newestSession) {
       targetSessionId = newestSession;
       label = `Session ${newestSession}`;
     } else {
       label = "Latest Session (none recorded)";
     }
-  } else if (typeof days === "number" && Number.isFinite(days) && days > 0) {
+  } else if (!all && typeof days === "number" && Number.isFinite(days) && days > 0) {
     label = `Last ${days} Day(s)`;
   }
 
-  const stats =
-    session && !all && !targetSessionId
-      ? {
-          ...ledger.getSessionStats({ sessionId: "__no_session_recorded__" }),
-          ledger_path: ledger.ledgerPath,
-        }
-      : {
-          ...ledger.getSessionStats({
-            sessionId: targetSessionId,
-            days: !session && !all ? days : null,
-          }),
-          ledger_path: ledger.ledgerPath,
-        };
+  let stats;
+  if (session && !all && !targetSessionId) {
+    const { session_id: _unusedSentinel, ...emptyStats } = ledger.getSessionStats({
+      sessionId: "__no_session_recorded__",
+    });
+    stats = {
+      ...emptyStats,
+      ledger_path: ledger.ledgerPath,
+    };
+  } else {
+    stats = {
+      ...ledger.getSessionStats({
+        sessionId: targetSessionId,
+        days: !session && !all ? days : null,
+      }),
+      ledger_path: ledger.ledgerPath,
+    };
+  }
 
   const payload = {
     ok: true,
     active_preset: activeConfig.active_preset,
     privacy_mode: activeConfig.privacy_mode,
-    scope: session && !all ? "session" : days ? `days:${days}` : "all",
+    scope: session && !all ? "session" : !all && days ? `days:${days}` : "all",
     ...stats,
   };
 

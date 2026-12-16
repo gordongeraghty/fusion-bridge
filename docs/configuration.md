@@ -1,6 +1,6 @@
 # Configuration reference
 
-User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`). On Windows, this resolves under `%APPDATA%\fusion-bridge\config.json` unless you override it.
+User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`, which resolves to `%USERPROFILE%\.config\fusion-bridge\config.json` on Windows) unless you override it.
 
 ## Starter presets
 
@@ -8,8 +8,8 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | :--- | :--- | :--- | :--- |
 | `local-only` (default) | `"local-only"` | `0.0` | Loopback inference only. Blocks all cloud egress. |
 | `budget-hybrid` | `"hybrid"` | `0.5` | Local-first routing with up to 2 escalation hops to cloud APIs. |
-| `cloud-multi-model` | `"cloud"` | `1.0` | Routes across configured cloud API keys for GPU-less machines. |
-| `research-multicloud` | `"hybrid"` | `1.0` | Enables CLI and HTTP compute adapters (`fusion_dispatch`). |
+| `cloud-multi-model` | `"cloud"` | `2.0` | Routes across configured cloud API keys for GPU-less machines. |
+| `research-multicloud` | `"hybrid"` | `5.0` | Enables CLI and HTTP compute adapters (`fusion_dispatch`). |
 
 ## Core fields
 

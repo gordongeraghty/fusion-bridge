@@ -15,7 +15,7 @@ Fusion Bridge 是一个零运行时依赖的本地 `stdio` MCP 服务器，支�
 
 它将日常子任务路由到本地模型（`llama-server`、Ollama、LM Studio、vLLM），执行跨模型家族的代码审查，并在请求离开本机前通过确定性 Node.js 代码执行密钥脱敏与 `$0.00` 预算限制。
 
-[交互式文档与配置生成器](https://gordongeraghty.github.io/fusion-bridge/?lang=zh-CN) | [完整文档目录](../README.md) | [快速开始](../quick-start.md)
+[交互式文档与配置生成器](https://gordongeraghty.github.io/fusion-bridge/zh-cn/) | [完整文档目录](../README.md) | [快速开始](../quick-start.md)
 
 ## 30 秒安装
 

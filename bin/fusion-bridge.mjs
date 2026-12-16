@@ -7,25 +7,13 @@ import { runInit } from "../src/cli/init.mjs";
 import { runStats } from "../src/cli/stats.mjs";
 import { loadConfig } from "../src/contracts/config_schema.mjs";
 import { getRegisteredTools } from "../src/contracts/tool_schemas.mjs";
+import { readPackageVersion } from "../src/contracts/version.mjs";
 import { startMcpServer } from "../src/mcp/server.mjs";
 import { checkForUpdates } from "../src/observability/update_check.mjs";
 import { isOfflineMode } from "../src/safety/offline.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
 const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status", "stats"]);
-
-function readPackageVersion() {
-  try {
-    const pkgPath = fileURLToPath(new URL("../package.json", import.meta.url));
-    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
-    if (typeof parsed?.version === "string" && parsed.version.length > 0) {
-      return parsed.version;
-    }
-  } catch {
-    // Fallback to frozen version string
-  }
-  return "2.1.4";
-}
 
 export const CLI_VERSION = readPackageVersion();
 
@@ -316,7 +304,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     };
 
     const statusPayload = await runStatusTool(
-      { refresh: flags.refresh, include_hints: true, offline },
+      { refresh: flags.refresh, include_hints: true, verbose: true, offline },
       { config: activeConfig, env, deps: statusDeps }
     );
 

@@ -23,10 +23,10 @@ fusion-bridge --version        # Print package version
 | Tool | Annotations | Purpose |
 | :--- | :--- | :--- |
 | `fusion_status` | `readOnlyHint: true`, `idempotentHint: true` | Hardware headroom, local servers, circuit breakers, telemetry, and `ui://fusion-bridge/dashboard.html`. |
-| `fusion_delegate` | `readOnlyHint: false`, `openWorldHint: true` | Bounded `text` or `image` offload with guarded `file_paths`, `continuation_id`, `accept`, `constraints`, and `escalate`. |
+| `fusion_delegate` | `readOnlyHint: true`, `openWorldHint: true` | Bounded `text` or `image` offload with guarded `file_paths`, `continuation_id`, `accept`, `constraints`, and `escalate`. |
 | `fusion_critique` | `readOnlyHint: true`, `openWorldHint: true` | Adversarial review across `correctness`, `security`, `hallucination`, and `scope_drift` returning `VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`. |
-| `fusion_fanout` | `readOnlyHint: false`, `openWorldHint: true` | Batch delegate or multi-lens critique; parallel on cloud/multi-GPU, serialized (`effective_concurrency: 1`) on single-GPU hosts. |
-| `fusion_dispatch` | Adapter-activated | Registered in `tools/list` only when an enabled CLI or HTTP compute adapter exists in `config.json`. |
+| `fusion_fanout` | `readOnlyHint: true`, `openWorldHint: true` | Batch delegate or multi-lens critique; parallel on cloud/multi-GPU, serialized (`effective_concurrency: 1`) on single-GPU hosts. |
+| `fusion_dispatch` | `readOnlyHint: false`, Adapter-activated | Registered in `tools/list` only when an enabled CLI or HTTP compute adapter exists in `config.json`. |
 
 ## Provenance envelope
 

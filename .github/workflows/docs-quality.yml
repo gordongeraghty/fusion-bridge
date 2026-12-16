@@ -5,6 +5,7 @@ on:
     paths:
       - "README.md"
       - "docs/**"
+      - "assets/dashboard.html"
       - "recipes/**"
       - "adapters/**/*.md"
       - ".github/**/*.md"
@@ -19,6 +20,7 @@ on:
     paths:
       - "README.md"
       - "docs/**"
+      - "assets/dashboard.html"
       - "recipes/**"
       - "adapters/**/*.md"
       - ".github/**/*.md"

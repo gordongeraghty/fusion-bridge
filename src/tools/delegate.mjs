@@ -158,18 +158,26 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     continuation_id: activeContinuationId,
   });
 
+  const constraintsCount = Array.isArray(constraints) ? constraints.length : 0;
+  const hasAccept = typeof accept === "string" && accept.length > 0;
+  const hasContractMeta = hasAccept || constraintsCount > 0 || Boolean(refuse_if_uncertain);
+
   return {
     ok: true,
     output: routed.text,
     refused: finalRefusal.refused,
-    refusal_reason: finalRefusal.reason,
-    contract: {
-      accept: accept || null,
-      constraints: Array.isArray(constraints) ? constraints : [],
-      refuse_if_uncertain: Boolean(refuse_if_uncertain),
-    },
+    ...(finalRefusal.reason ? { refusal_reason: finalRefusal.reason } : {}),
+    ...(hasContractMeta
+      ? {
+          contract: {
+            has_accept: hasAccept,
+            constraints_count: constraintsCount,
+            refuse_if_uncertain: Boolean(refuse_if_uncertain),
+          },
+        }
+      : {}),
     context_floor_bumped: routed.context_floor_bumped,
-    context_floor_reason: routed.context_floor_reason,
+    ...(routed.context_floor_reason ? { context_floor_reason: routed.context_floor_reason } : {}),
     ...(routed.routing_reason ? { routing_reason: routed.routing_reason } : {}),
     ...(activeContinuationId ? { continuation_id: activeContinuationId } : {}),
     packed: routed.packed,

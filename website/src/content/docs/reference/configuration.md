@@ -11,8 +11,8 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | :--- | :--- | :--- | :--- | :--- |
 | `local-only` (default) | `"local-only"` | `false` | `0.0` | `false` |
 | `budget-hybrid` | `"hybrid"` | `true` | `0.5` | `false` |
-| `cloud-multi-model` | `"cloud"` | `true` | `1.0` | `false` |
-| `research-multicloud` | `"hybrid"` | `true` | `1.0` | `true` |
+| `cloud-multi-model` | `"cloud"` | `true` | `2.0` | `false` |
+| `research-multicloud` | `"hybrid"` | `true` | `5.0` | `true` |
 
 ## Example `config.json`
 

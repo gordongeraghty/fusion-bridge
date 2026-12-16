@@ -1,4 +1,9 @@
+import fs from "node:fs";
 import { defineConfig } from "@playwright/test";
+
+const winChromePath = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const useLocalWinChrome =
+  !process.env.CI && process.platform === "win32" && fs.existsSync(winChromePath);
 
 export default defineConfig({
   testDir: "./tests",
@@ -6,9 +11,7 @@ export default defineConfig({
   timeout: 30000,
   use: {
     baseURL: "http://127.0.0.1:4321",
-    ...(process.env.CI
-      ? {}
-      : { launchOptions: { executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" } }),
+    ...(useLocalWinChrome ? { launchOptions: { executablePath: winChromePath } } : {}),
   },
   webServer: {
     command: "npx astro preview --port 4321 --host 127.0.0.1",

@@ -1,0 +1,77 @@
+{
+  "hardware": {
+    "os": "Windows 11",
+    "gpu": "NVIDIA GeForce RTX 5070 Laptop GPU",
+    "vram_mib": 12231,
+    "temp_c": 58,
+    "cpu": "Intel Core Ultra 9 290HX Plus",
+    "cores": 24
+  },
+  "session_id": "sess_rtx5070_audit",
+  "audit_events": 26,
+  "local_calls": 22,
+  "airlock_blocks": 4,
+  "redactions": 29,
+  "offloaded_bytes": 1485391,
+  "offloaded_mib": "1.42 MiB",
+  "context_tokens_avoided": "478.6K",
+  "context_avoided_pct": "98.8%",
+  "effective_prompt_tokens": 383864,
+  "completion_tokens": 5515,
+  "local_spend_usd": "$0.00",
+  "models": [
+    {
+      "backend_model": "ollama · gemma4:12b",
+      "tier": "fast · local",
+      "ctx": "32K",
+      "calls": 12,
+      "effective_prompt_tokens": "192,988",
+      "completion_tokens": "5,174",
+      "total_tokens_short": "198.2K",
+      "offloaded_bytes": "733,098 bytes",
+      "avg_latency_ms": "29,176 ms",
+      "saved_standard": "+$0.66"
+    },
+    {
+      "backend_model": "llama-server · gemma4-26b",
+      "tier": "fast · local",
+      "ctx": "65K",
+      "calls": 6,
+      "effective_prompt_tokens": "136,367",
+      "completion_tokens": "182",
+      "total_tokens_short": "136.5K",
+      "offloaded_bytes": "511,633 bytes",
+      "avg_latency_ms": "34,724 ms",
+      "saved_standard": "+$0.41"
+    },
+    {
+      "backend_model": "llama-server · qwen3.8-27b",
+      "tier": "deep · local",
+      "ctx": "65K",
+      "calls": 4,
+      "effective_prompt_tokens": "54,509",
+      "completion_tokens": "159",
+      "total_tokens_short": "54.7K",
+      "offloaded_bytes": "218,028 bytes",
+      "avg_latency_ms": "25,602 ms",
+      "saved_standard": "+$0.17"
+    }
+  ],
+  "totals": {
+    "single_pass": {
+      "standard_3_15": "$1.23",
+      "flagship_5_25": "$2.06",
+      "deep_reasoning_15_75": "$6.17"
+    },
+    "session_15_turn": {
+      "standard_3_15": "$9.30",
+      "flagship_5_25": "$15.49",
+      "deep_reasoning_15_75": "$46.48"
+    },
+    "month_40_sessions": {
+      "standard_3_15": "$371.82",
+      "flagship_5_25": "$619.70",
+      "deep_reasoning_15_75": "$1,859.09"
+    }
+  }
+}

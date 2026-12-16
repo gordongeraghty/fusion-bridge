@@ -10,6 +10,7 @@ import {
   MCP_APP_MIME_TYPE,
   validateToolArguments,
 } from "../contracts/tool_schemas.mjs";
+import { readPackageVersion } from "../contracts/version.mjs";
 import { createLedger } from "../observability/ledger.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { createContinuationStore } from "../router/continuation.mjs";
@@ -20,11 +21,39 @@ import { runDispatchTool } from "../tools/dispatch.mjs";
 import { runFanoutTool } from "../tools/fanout.mjs";
 import { runStatusTool } from "../tools/status.mjs";
 
-export const MCP_PROTOCOL_VERSION = "2024-11-05";
+export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+]);
+export const MCP_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 export const MCP_SERVER_INFO = Object.freeze({
   name: "fusion-bridge",
-  version: "2.1.4",
+  version: readPackageVersion(),
 });
+
+function negotiateProtocolVersion(requested) {
+  if (typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) {
+    return requested;
+  }
+  return MCP_PROTOCOL_VERSION;
+}
+
+function sanitizeClientInfo(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const name = typeof raw.name === "string" ? raw.name.trim().slice(0, 128) : "";
+  const version = typeof raw.version === "string" ? raw.version.trim().slice(0, 128) : "";
+  if (!name && !version) {
+    return null;
+  }
+  return {
+    ...(name ? { name } : {}),
+    ...(version ? { version } : {}),
+  };
+}
 
 /**
  * Creates a testable MCP JSON-RPC protocol handler with strict schema validation,
@@ -55,6 +84,7 @@ export function createMcpServer(options = {}) {
   });
 
   const activeControllers = new Map();
+  let clientInfo = null;
   const sendMessage =
     typeof options.send === "function"
       ? options.send
@@ -89,7 +119,7 @@ export function createMcpServer(options = {}) {
     };
   }
 
-  async function dispatchTool(toolName, toolArgs, { signal, onProgress }) {
+  async function dispatchTool(toolName, toolArgs, { signal, onProgress, clientInfo: callClientInfo = null }) {
     const config = resolveConfig();
     const runtime = {
       config,
@@ -97,6 +127,7 @@ export function createMcpServer(options = {}) {
       localManager,
       continuationStore,
       sessionId,
+      clientInfo: callClientInfo ?? clientInfo,
       env,
       signal,
       onProgress,
@@ -135,11 +166,15 @@ export function createMcpServer(options = {}) {
             provenance: buildProvenanceEnvelope({}),
           };
 
-    return {
-      isError: Boolean(isError),
-      content: [{ type: "text", text: JSON.stringify(withProvenance, null, 2) }],
-      structuredContent: withProvenance,
+    const errorFlag = Boolean(isError);
+    const response = {
+      isError: errorFlag,
+      content: [{ type: "text", text: JSON.stringify(withProvenance) }],
     };
+    if (!errorFlag) {
+      response.structuredContent = withProvenance;
+    }
+    return response;
   }
 
   /**
@@ -182,11 +217,15 @@ export function createMcpServer(options = {}) {
 
     try {
       if (req.method === "initialize") {
+        const reqClientInfo = sanitizeClientInfo(req.params?.clientInfo);
+        if (reqClientInfo) {
+          clientInfo = reqClientInfo;
+        }
         return reply({
           jsonrpc: "2.0",
           id: req.id,
           result: {
-            protocolVersion: MCP_PROTOCOL_VERSION,
+            protocolVersion: negotiateProtocolVersion(req.params?.protocolVersion),
             capabilities: { tools: {}, resources: {} },
             serverInfo: MCP_SERVER_INFO,
           },
@@ -296,6 +335,8 @@ export function createMcpServer(options = {}) {
         }
 
         const progressToken = req.params?._meta?.progressToken;
+        const metaClientInfo = sanitizeClientInfo(req.params?._meta?.["modelcontextprotocol/clientInfo"]);
+        const callClientInfo = metaClientInfo ?? clientInfo;
         const onProgress = buildProgressEmitter(progressToken, reqController.signal);
         const startedAt = Date.now();
 
@@ -305,6 +346,7 @@ export function createMcpServer(options = {}) {
               dispatchTool(toolName, toolArgs, {
                 signal: reqController.signal,
                 onProgress,
+                clientInfo: callClientInfo,
               }),
             { signal: reqController.signal }
           );
@@ -398,6 +440,7 @@ export function createMcpServer(options = {}) {
       localManager,
       requestQueue,
       activeControllers,
+      getClientInfo: () => clientInfo,
     },
   };
 }

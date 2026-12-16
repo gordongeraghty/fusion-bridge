@@ -1,13 +1,13 @@
 {
   "name": "fusion-bridge-website",
   "private": true,
-  "version": "2.1.4",
+  "version": "2.1.5",
   "type": "module",
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "lint:html": "html-validate --config ../.htmlvalidate.json \"dist/**/*.html\" \"../docs/**/*.html\"",
+    "lint:html": "html-validate --config ../.htmlvalidate.json \"dist/**/*.html\" \"../assets/dashboard.html\"",
     "lint:md": "markdownlint-cli2 --config ../.markdownlint-cli2.jsonc \"../README.md\" \"../docs/**/*.md\" \"../recipes/**/*.md\" \"../adapters/**/*.md\" \"../.github/*.md\" \"src/content/docs/**/*.{md,mdx}\"",
     "test:a11y": "playwright test"
   },

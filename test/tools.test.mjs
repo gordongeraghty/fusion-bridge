@@ -267,7 +267,7 @@ describe("fusion_status & fusion_delegate", () => {
           jsonrpc: "2.0",
           id: 20,
           method: "tools/call",
-          params: { name: "fusion_status", arguments: { include_hints: true } },
+          params: { name: "fusion_status", arguments: { include_hints: true, verbose: true } },
         },
         { emit: false }
       );
@@ -527,7 +527,40 @@ describe("fusion_critique Structured Verdicts & Arbitration (G2)", () => {
         { emit: false }
       );
       assert.equal(errRes.result.isError, true);
-      assert.deepEqual(validateToolOutput("fusion_delegate", errRes.result.structuredContent).errors, []);
+      assert.equal(errRes.result.structuredContent, undefined);
+      const errBody = JSON.parse(errRes.result.content[0].text);
+      assert.equal(errBody.ok, false);
+      assert.deepEqual(validateToolOutput("fusion_delegate", errBody).errors, []);
+
+      // Also validate fusion_status verbose: true and fusion_dispatch outputSchemas
+      const verboseStatusRes = await server.handleMessage(
+        { jsonrpc: "2.0", id: id++, method: "tools/call", params: { name: "fusion_status", arguments: { verbose: true, include_hints: true } } },
+        { emit: false }
+      );
+      assert.equal(verboseStatusRes.result.isError, false);
+      assert.equal(verboseStatusRes.result.structuredContent.compact, false);
+      assert.deepEqual(validateToolOutput("fusion_status", verboseStatusRes.result.structuredContent).errors, []);
+      assert.equal(verboseStatusRes.result.content[0].text.includes("\n"), false);
+
+      const dispatchCfg = validateConfig({
+        active_preset: "research-multicloud",
+        adapters: [
+          {
+            id: "mock-cli",
+            type: "cli",
+            command: process.execPath,
+            args: ["-e", "process.stdout.write(JSON.stringify({schema_version:1,ok:true,status:'ok',result:{v:1}}))"],
+            enabled: true,
+          },
+        ],
+      }).config;
+      const dispatchServer = createMcpServer({ config: dispatchCfg, configDir: dir, send: () => {} });
+      const dispatchOut = await dispatchServer.handleMessage(
+        { jsonrpc: "2.0", id: id++, method: "tools/call", params: { name: "fusion_dispatch", arguments: { adapter_id: "mock-cli", operation: "probe", payload: {} } } },
+        { emit: false }
+      );
+      assert.equal(dispatchOut.result.isError, false);
+      assert.deepEqual(validateToolOutput("fusion_dispatch", dispatchOut.result.structuredContent).errors, []);
 
       const list = await server.handleMessage({ jsonrpc: "2.0", id: id++, method: "tools/list" }, { emit: false });
       for (const tool of list.result.tools) {
@@ -947,7 +980,8 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         { emit: false }
       );
       assert.equal(t2Blocked.result.isError, true);
-      assert.equal(t2Blocked.result.structuredContent.code, "AIRLOCK_SECRET_DETECTED");
+      assert.equal(t2Blocked.result.structuredContent, undefined);
+      assert.equal(JSON.parse(t2Blocked.result.content[0].text).code, "AIRLOCK_SECRET_DETECTED");
 
       // Turn 2b: escalate confidentiality to local_only and run locally -> succeeds & includes prior turn
       const t2Local = await server.handleMessage(
@@ -989,7 +1023,8 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         { emit: false }
       );
       assert.equal(t3Downgrade.result.isError, true);
-      assert.equal(t3Downgrade.result.structuredContent.code, "CONTINUATION_CONFIDENTIALITY_DOWNGRADE");
+      assert.equal(t3Downgrade.result.structuredContent, undefined);
+      assert.equal(JSON.parse(t3Downgrade.result.content[0].text).code, "CONTINUATION_CONFIDENTIALITY_DOWNGRADE");
 
       // Unknown continuation_id fails explicitly
       const tUnknown = await server.handleMessage(
@@ -1008,7 +1043,8 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         { emit: false }
       );
       assert.equal(tUnknown.result.isError, true);
-      assert.equal(tUnknown.result.structuredContent.code, "CONTINUATION_NOT_FOUND");
+      assert.equal(tUnknown.result.structuredContent, undefined);
+      assert.equal(JSON.parse(tUnknown.result.content[0].text).code, "CONTINUATION_NOT_FOUND");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -1084,7 +1120,11 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       assert.match(html, /telemetry_7d/);
       assert.match(html, /update-banner/);
       assert.match(html, /update_available/);
-      assert.match(html, /version:\s*"2\.1\.4"/);
+      const pkgVersion = JSON.parse(
+        fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")
+      ).version;
+      assert.ok(html.includes(`version: "${pkgVersion}"`), `dashboard.html must declare version: "${pkgVersion}"`);
+      assert.match(html, /compact-note/);
       // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
       assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
       // Zero HTML-parsing DOM XSS sinks
@@ -1141,6 +1181,8 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         ["filter-bar", makeMockNode("div")],
         ["task-list", makeMockNode("div")],
         ["update-banner", makeMockNode("div")],
+        ["compact-note", makeMockNode("div")],
+        ["live-status", makeMockNode("div")],
         ["preset-text", makeMockNode("span")],
         ["session-badge", makeMockNode("span")],
         ["hw-body", makeMockNode("div")],
@@ -1494,6 +1536,174 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       );
       assert.equal(res.provenance.estimated_cost_usd, 0.4);
       assert.equal(ledger.getScorecard().total_estimated_cost_usd, 0.4);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("v2.1.5: negotiates protocolVersion, captures clientInfo, keeps compact fusion_status <= 4 KB, and prevents fanout/delegate bloat", async () => {
+    const dir = makeTempDir("fusion-v215-");
+    try {
+      const cfg = validateConfig({ active_preset: "local-only" }).config;
+      const ledger = createLedger({ configDir: dir });
+      for (let i = 0; i < 10; i += 1) {
+        ledger.recordEvent({
+          session_id: "sess_compact_test",
+          tool: i % 2 === 0 ? "fusion_delegate" : "fusion_critique",
+          backend_id: i % 3 === 0 ? "ollama" : "llama-server",
+          model: `model-${i}`,
+          locality: "local",
+          tier: i % 2 === 0 ? "fast" : "deep",
+          ok: true,
+          prompt_tokens: 1500 + i * 100,
+          completion_tokens: 120 + i * 10,
+          offloaded_file_bytes: 16000,
+          latency_ms: 45 + i,
+          task_label: `task-${i} summary`,
+        });
+      }
+
+      const server = createMcpServer({
+        config: cfg,
+        ledger,
+        sessionId: "sess_compact_test",
+        candidates: makeMockCandidates().filter((c) => c.locality === "local"),
+        hardware: {
+          platform: "win32",
+          arch: "x64",
+          accelerator: "nvidia",
+          gpu_vendor: "nvidia",
+          gpu_count: 1,
+          total_vram_mib: 12231,
+          free_vram_mib: 8192,
+          total_ram_mib: 32768,
+          free_ram_mib: 16384,
+          power_source: "ac",
+          gpus: [{ index: 0, name: "RTX 5070", vendor: "nvidia", total_vram_mib: 12231, free_vram_mib: 8192 }],
+        },
+        send: () => {},
+        deps: {
+          probeLocalEndpoints: async () => [
+            { id: "llama-server", backend: "llama-server", base_url: "http://127.0.0.1:8080/v1", reachable: true, models: [{ id: "gemma4-26b" }] },
+          ],
+          detectCloudEnvKeys: () => ({ openai: false, anthropic: false, gemini: false }),
+          callLlm: async (req) => ({
+            ok: true,
+            model: req.model,
+            text: "ok",
+            usage: { promptTokens: 10, completionTokens: 5 },
+            estimatedCostUsd: 0,
+            latencyMs: 5,
+          }),
+        },
+      });
+
+      // 1. Protocol negotiation across supported versions + fallback + clientInfo sanitization
+      for (const ver of ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]) {
+        const initRes = await server.handleMessage(
+          {
+            jsonrpc: "2.0",
+            id: `init-${ver}`,
+            method: "initialize",
+            params: { protocolVersion: ver, clientInfo: { name: "cursor", version: "1.0", extraProp: 123 } },
+          },
+          { emit: false }
+        );
+        assert.equal(initRes.result.protocolVersion, ver);
+      }
+      assert.deepEqual(server.context.getClientInfo(), { name: "cursor", version: "1.0" });
+
+      const initFallback = await server.handleMessage(
+        { jsonrpc: "2.0", id: "init-fallback", method: "initialize", params: { protocolVersion: "2099-01-01" } },
+        { emit: false }
+      );
+      assert.equal(initFallback.result.protocolVersion, "2025-11-25");
+
+      // 2. Compact-by-default fusion_status <= 4096 bytes with 10 ledger events
+      const compactRes = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: "status-compact",
+          method: "tools/call",
+          params: {
+            name: "fusion_status",
+            arguments: {},
+            _meta: { "modelcontextprotocol/clientInfo": { name: "grok-build", version: "2.0" } },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(compactRes.result.isError, false);
+      const compactBytes = Buffer.byteLength(compactRes.result.content[0].text, "utf8");
+      assert.ok(compactBytes <= 4096, `Expected compact fusion_status <= 4096 bytes, got ${compactBytes}`);
+      const scCompact = compactRes.result.structuredContent;
+      assert.equal(scCompact.compact, true);
+      assert.ok(scCompact.telemetry.by_model.length <= 5);
+      assert.ok(scCompact.telemetry.recent_tasks.length <= 5);
+      assert.equal("tuning_hints" in scCompact, false);
+
+      // 3. Verbose fusion_status restores full history & hints
+      const verboseRes = await server.handleMessage(
+        { jsonrpc: "2.0", id: "status-verbose", method: "tools/call", params: { name: "fusion_status", arguments: { verbose: true } } },
+        { emit: false }
+      );
+      assert.equal(verboseRes.result.isError, false);
+      const scVerbose = verboseRes.result.structuredContent;
+      assert.equal(scVerbose.compact, false);
+      assert.equal(scVerbose.telemetry.by_model.length, 10);
+      assert.equal(scVerbose.telemetry.recent_tasks.length, 10);
+      assert.ok(Array.isArray(scVerbose.tuning_hints));
+
+      // 4. fusion_delegate omits null refusal_reason/context_floor_reason and does not echo raw accept/constraints
+      const delRes = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: "del-compact",
+          method: "tools/call",
+          params: {
+            name: "fusion_delegate",
+            arguments: {
+              task: "Summarize",
+              accept: "RAW_ACCEPT_SHOULD_NOT_ECHO",
+              constraints: ["RAW_CONSTRAINT_SHOULD_NOT_ECHO"],
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(delRes.result.isError, false);
+      const delBody = delRes.result.structuredContent;
+      assert.equal("refusal_reason" in delBody, false);
+      assert.equal("context_floor_reason" in delBody, false);
+      assert.deepEqual(delBody.contract, {
+        has_accept: true,
+        constraints_count: 1,
+        refuse_if_uncertain: false,
+      });
+      assert.equal(delRes.result.content[0].text.includes("RAW_ACCEPT_SHOULD_NOT_ECHO"), false);
+      assert.equal(delRes.result.content[0].text.includes("RAW_CONSTRAINT_SHOULD_NOT_ECHO"), false);
+
+      // 5. fusion_fanout does not leak continuation handles
+      const fanRes = await server.handleMessage(
+        {
+          jsonrpc: "2.0",
+          id: "fan-no-leak",
+          method: "tools/call",
+          params: {
+            name: "fusion_fanout",
+            arguments: {
+              mode: "delegate",
+              items: [{ id: "a", task: "t1" }, { id: "b", task: "t2" }],
+            },
+          },
+        },
+        { emit: false }
+      );
+      assert.equal(fanRes.result.isError, false);
+      for (const item of fanRes.result.structuredContent.items) {
+        assert.equal("continuation_id" in item, false);
+        assert.equal("continuation_id" in (item.provenance || {}), false);
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

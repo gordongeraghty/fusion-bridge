@@ -1,3 +1,7 @@
+html {
+  scroll-padding-top: 5rem;
+}
+
 :root {
   --sl-color-accent-low: #dbeafe;
   --sl-color-accent: #1d5fa7;
@@ -26,6 +30,18 @@
   outline-offset: 2px;
 }
 
+.fb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .fb-widget-card {
   background: var(--fb-card-bg);
   border: 1px solid var(--fb-border);
@@ -34,6 +50,7 @@
   margin-block: 1rem;
   min-width: 0;
   max-inline-size: 100%;
+  overflow-wrap: anywhere;
 }
 
 .fb-grid-2 {

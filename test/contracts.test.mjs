@@ -39,7 +39,8 @@ import {
   validateToolArguments,
 } from "../src/contracts/tool_schemas.mjs";
 
-import { parseCliArgs } from "../bin/fusion-bridge.mjs";
+import { CLI_VERSION, parseCliArgs } from "../bin/fusion-bridge.mjs";
+import { MCP_SERVER_INFO } from "../src/mcp/server.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PACKAGE_JSON_PATH = path.join(REPO_ROOT, "package.json");
@@ -57,7 +58,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.1.4");
+  assert.equal(pkg.version, "2.1.5");
   assert.equal(pkg.mcpName, "io.github.gordongeraghty/fusion-bridge");
   assert.equal(
     pkg.description,
@@ -109,6 +110,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "mcp_config.json",
     "AGENTS.md",
     "README.md",
+    "CHANGELOG.md",
     ".github/CONTRIBUTING.md",
     "LICENSE",
     ".github/SECURITY.md",
@@ -788,7 +790,8 @@ test("bin/fusion-bridge.mjs CLI stub handles --version, --help, subcommands, and
     env: isolatedEnv,
     encoding: "utf8",
   });
-  assert.match(versionOut, /2\.1\.4/);
+  const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
+  assert.ok(versionOut.includes(pkg.version), `Expected --version output to include ${pkg.version}`);
 
   const helpOut = execFileSync(process.execPath, [CLI_BIN_PATH, "--help"], {
     env: isolatedEnv,
@@ -812,4 +815,101 @@ test("bin/fusion-bridge.mjs CLI stub handles --version, --help, subcommands, and
     encoding: "utf8",
   });
   assert.notEqual(badCmd.status, 0);
+});
+
+test("version_parity keeps all manifests, runtime helpers, website metadata, and CHANGELOG aligned", () => {
+  const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
+  const v = pkg.version;
+
+  assert.equal(MCP_SERVER_INFO.version, v);
+  assert.equal(CLI_VERSION, v);
+
+  const serverJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "server.json"), "utf8"));
+  assert.equal(serverJson.version, v);
+  assert.equal(serverJson.packages?.[0]?.version, v);
+
+  const pluginJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugin.json"), "utf8"));
+  assert.equal(pluginJson.version, v);
+
+  const claudePlugin = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "plugin.json"), "utf8")
+  );
+  assert.equal(claudePlugin.version, v);
+
+  const marketplace = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "marketplace.json"), "utf8")
+  );
+  assert.equal(marketplace.plugins?.[0]?.version, v);
+
+  const dashboardHtml = fs.readFileSync(path.join(REPO_ROOT, "assets", "dashboard.html"), "utf8");
+  assert.ok(
+    dashboardHtml.includes(`version: "${v}"`),
+    `assets/dashboard.html appInfo.version must match ${v}`
+  );
+
+  const websitePkg = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "website", "package.json"), "utf8")
+  );
+  assert.equal(websitePkg.version, v);
+
+  const websiteLock = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "website", "package-lock.json"), "utf8")
+  );
+  assert.equal(websiteLock.version, v);
+  assert.equal(websiteLock.packages?.[""]?.version, v);
+
+  const astroCfg = fs.readFileSync(path.join(REPO_ROOT, "website", "astro.config.mjs"), "utf8");
+  assert.ok(
+    astroCfg.includes(`softwareVersion: "${v}"`),
+    `website/astro.config.mjs softwareVersion must match ${v}`
+  );
+
+  const changelog = fs.readFileSync(path.join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+  assert.ok(
+    changelog.includes(`## [${v}]`),
+    `CHANGELOG.md must contain release section ## [${v}]`
+  );
+});
+
+test("Glama TDQS Tier-A schema invariants hold across all 5 MCP tools", () => {
+  const forbiddenKeys = new Set(["anyOf", "oneOf"]);
+  const checkNode = (node, nodePath, isRoot = false) => {
+    assert.ok(node && typeof node === "object", `${nodePath}: schema node must be an object`);
+    for (const key of Object.keys(node)) {
+      assert.equal(forbiddenKeys.has(key), false, `${nodePath}: forbidden schema key "${key}"`);
+    }
+    assert.equal(typeof node.type, "string", `${nodePath}: missing concrete type`);
+    if (!isRoot) {
+      assert.equal(
+        typeof node.description === "string" && node.description.trim().length > 0,
+        true,
+        `${nodePath}: missing non-empty description`
+      );
+      assert.equal(
+        /[\u2013\u2014]/.test(node.description),
+        false,
+        `${nodePath}: description contains en/em dash`
+      );
+    }
+    if (node.type === "object" && node.properties) {
+      for (const [propName, propSchema] of Object.entries(node.properties)) {
+        checkNode(propSchema, `${nodePath}.${propName}`, false);
+      }
+    }
+    if (node.type === "array") {
+      assert.ok(node.items && typeof node.items === "object", `${nodePath}: array schema missing items`);
+      checkNode(node.items, `${nodePath}[]`, false);
+    }
+  };
+
+  for (const name of CORE_TOOL_NAMES) {
+    assert.equal(TOOL_SCHEMAS[name].annotations.readOnlyHint, true, `${name} must set readOnlyHint: true`);
+  }
+  assert.equal(TOOL_SCHEMAS[DISPATCH_TOOL_NAME].annotations.readOnlyHint, false);
+
+  for (const [name, spec] of Object.entries(TOOL_SCHEMAS)) {
+    assert.equal(/[\u2013\u2014]/.test(spec.description), false, `${name}: tool description has en/em dash`);
+    checkNode(spec.inputSchema, `${name}.inputSchema`, true);
+    checkNode(spec.outputSchema, `${name}.outputSchema`, true);
+  }
 });

@@ -967,7 +967,8 @@ describe("P1 Security, Timeout, Headroom & Budget Hard-Cap Regression Tests", ()
       assert.ok(timeoutReply, "MCP server must send a reply on LLM_TIMEOUT instead of returning null");
       assert.equal(timeoutReply.id, 77);
       assert.equal(timeoutReply.result.isError, true);
-      assert.equal(timeoutReply.result.structuredContent.code, "LLM_TIMEOUT");
+      assert.equal(timeoutReply.result.structuredContent, undefined);
+      assert.equal(JSON.parse(timeoutReply.result.content[0].text).code, "LLM_TIMEOUT");
       assert.equal(emitted.length, 1);
 
       // MCP server MUST also reply on ADAPTER_TIMEOUT via fusion_dispatch
@@ -994,7 +995,8 @@ describe("P1 Security, Timeout, Headroom & Budget Hard-Cap Regression Tests", ()
       });
       assert.ok(adapterTimeoutReply, "MCP server must send a reply on ADAPTER_TIMEOUT");
       assert.equal(adapterTimeoutReply.result.isError, true);
-      assert.equal(adapterTimeoutReply.result.structuredContent.code, "ADAPTER_TIMEOUT");
+      assert.equal(adapterTimeoutReply.result.structuredContent, undefined);
+      assert.equal(JSON.parse(adapterTimeoutReply.result.content[0].text).code, "ADAPTER_TIMEOUT");
       assert.equal(adapterEmitted.length, 1);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
