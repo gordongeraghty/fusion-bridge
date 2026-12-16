@@ -21,5 +21,9 @@
     "@playwright/test": "^1.52.0",
     "html-validate": "^11.29.0",
     "markdownlint-cli2": "^0.24.2"
+  },
+  "overrides": {
+    "css-what": "^8.1.0",
+    "katex": "^0.19.1"
   }
 }
