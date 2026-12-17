@@ -10,6 +10,9 @@ fusion-bridge serve
 # Interactive onboarding wizard (writes ~/.config/fusion-bridge/config.json)
 fusion-bridge init
 fusion-bridge init --non-interactive --preset local-only
+fusion-bridge init --host opencode --dry-run  # Preview OpenCode MCP config merge
+fusion-bridge init --host opencode            # Write ~/.config/opencode/opencode.jsonc
+fusion-bridge init --host opencode --project  # Write opencode.jsonc in current working directory
 
 # Run Layer-1 safety, redaction, airlock, SSRF, and backend probes
 fusion-bridge doctor

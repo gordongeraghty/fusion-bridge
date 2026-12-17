@@ -8,6 +8,7 @@ import test from "node:test";
 import { parseCliArgs, runCli } from "../bin/fusion-bridge.mjs";
 import {
   OPENCODE_SCHEMA_URL,
+  buildOpenCodeMcpEntry,
   mergeOpenCodeConfigText,
   parseJsonc,
   resolveOpenCodeConfigPath,
@@ -44,7 +45,31 @@ test("parseCliArgs supports --host, --dry-run, and --project", () => {
   assert.equal(eqParsed.flags.host, "opencode");
 });
 
-test("fresh install --dry-run prints target path and OpenCode mcp payload without writing files", async () => {
+test("buildOpenCodeMcpEntry defaults to v2 disabled:false and supports legacy:true", () => {
+  const v2 = buildOpenCodeMcpEntry({ env: {} });
+  assert.deepEqual(v2, {
+    type: "local",
+    command: ["npx", "-y", "fusion-bridge"],
+    disabled: false,
+    environment: {
+      FUSION_LLAMA_URL: "http://127.0.0.1:8080/v1",
+    },
+  });
+  assert.equal("enabled" in v2, false);
+
+  const v1 = buildOpenCodeMcpEntry({ env: {}, llamaUrl: "http://127.0.0.1:9000/v1", legacy: true });
+  assert.deepEqual(v1, {
+    type: "local",
+    command: ["npx", "-y", "fusion-bridge"],
+    enabled: true,
+    environment: {
+      FUSION_LLAMA_URL: "http://127.0.0.1:9000/v1",
+    },
+  });
+  assert.equal("disabled" in v1, false);
+});
+
+test("fresh install --dry-run emits v2 mcp.servers['fusion-bridge'] with disabled:false without writing files", async () => {
   const tmpDir = makeTempDir();
   try {
     const stdout = createCaptureStream();
@@ -62,8 +87,16 @@ test("fresh install --dry-run prints target path and OpenCode mcp payload withou
     const out = stdout.getText();
     assert.ok(out.includes(expectedTarget));
     assert.ok(out.includes(OPENCODE_SCHEMA_URL));
+    assert.ok(out.includes('"servers"'));
     assert.ok(out.includes('"fusion-bridge"'));
     assert.ok(out.includes('"type": "local"'));
+    assert.ok(out.includes('"disabled": false'));
+    assert.equal(out.includes('"enabled": true'), false);
+
+    const jsonStart = out.indexOf("{");
+    assert.notEqual(jsonStart, -1);
+    const parsed = JSON.parse(out.slice(jsonStart));
+    assert.equal(parsed.mcp.servers["fusion-bridge"].disabled, false);
     assert.equal(fs.existsSync(expectedTarget), false);
     assert.equal(fs.existsSync(path.join(tmpDir, ".config", "opencode")), false);
   } finally {
@@ -71,7 +104,7 @@ test("fresh install --dry-run prints target path and OpenCode mcp payload withou
   }
 });
 
-test("existing opencode.json preserves provider, model, and other mcp entries", async () => {
+test("existing v2 opencode.json with mcp.servers.gitnexus and mcp.timeout merges mcp.servers['fusion-bridge'] idempotently", async () => {
   const tmpDir = makeTempDir();
   try {
     const configDir = path.join(tmpDir, ".config", "opencode");
@@ -81,48 +114,67 @@ test("existing opencode.json preserves provider, model, and other mcp entries", 
       model: "llamacpp/gemma4-26b",
       provider: { llamacpp: { name: "Local" } },
       mcp: {
-        gitnexus: {
-          type: "local",
-          command: ["npx", "-y", "gitnexus"],
-          enabled: true,
-          environment: {},
+        timeout: 10000,
+        servers: {
+          gitnexus: {
+            type: "local",
+            command: ["npx", "-y", "gitnexus"],
+            disabled: false,
+            environment: {},
+          },
         },
       },
     };
     fs.writeFileSync(jsonPath, JSON.stringify(initial, null, 2), "utf8");
 
-    const stdout = createCaptureStream();
-    const stderr = createCaptureStream();
-    const res = await runHostInit({
+    const stdout1 = createCaptureStream();
+    const stderr1 = createCaptureStream();
+    const res1 = await runHostInit({
       host: "opencode",
       homeDir: tmpDir,
       env: {},
-      stdout: stdout.stream,
-      stderr: stderr.stream,
+      stdout: stdout1.stream,
+      stderr: stderr1.stream,
     });
 
-    assert.equal(res.ok, true);
-    assert.equal(res.exitCode, 0);
-    assert.equal(res.targetPath, jsonPath);
+    assert.equal(res1.ok, true);
+    assert.equal(res1.exitCode, 0);
+    assert.equal(res1.targetPath, jsonPath);
 
-    const saved = JSON.parse(fs.readFileSync(jsonPath, "utf8"));
+    const afterFirstText = fs.readFileSync(jsonPath, "utf8");
+    const saved = JSON.parse(afterFirstText);
+    assert.equal(saved.$schema, OPENCODE_SCHEMA_URL);
     assert.equal(saved.model, "llamacpp/gemma4-26b");
     assert.deepEqual(saved.provider, { llamacpp: { name: "Local" } });
-    assert.deepEqual(saved.mcp.gitnexus, initial.mcp.gitnexus);
-    assert.deepEqual(saved.mcp["fusion-bridge"], {
+    assert.equal(saved.mcp.timeout, 10000);
+    assert.deepEqual(saved.mcp.servers.gitnexus, initial.mcp.servers.gitnexus);
+    assert.deepEqual(saved.mcp.servers["fusion-bridge"], {
       type: "local",
       command: ["npx", "-y", "fusion-bridge"],
-      enabled: true,
+      disabled: false,
       environment: {
         FUSION_LLAMA_URL: "http://127.0.0.1:8080/v1",
       },
     });
+    assert.equal(saved.mcp["fusion-bridge"], undefined);
+
+    const stdout2 = createCaptureStream();
+    const stderr2 = createCaptureStream();
+    const res2 = await runHostInit({
+      host: "opencode",
+      homeDir: tmpDir,
+      env: {},
+      stdout: stdout2.stream,
+      stderr: stderr2.stream,
+    });
+    assert.equal(res2.ok, true);
+    assert.equal(fs.readFileSync(jsonPath, "utf8"), afterFirstText);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test("JSONC tolerance: preserves comments, strings with //, and trailing commas; refuses malformed JSONC", async () => {
+test("existing v2 opencode.jsonc preserves comments, timeout, and servers; refuses malformed JSONC", async () => {
   const tmpDir = makeTempDir();
   try {
     const configDir = path.join(tmpDir, ".config", "opencode");
@@ -134,9 +186,14 @@ test("JSONC tolerance: preserves comments, strings with //, and trailing commas;
   "model": "llamacpp/gemma4-26b",
   /* Block comment before mcp */
   "mcp": {
-    "gitnexus": {
-      "type": "local",
-      "command": ["npx", "-y", "gitnexus"],
+    "timeout": 15000,
+    "servers": {
+      // Keep gitnexus comment
+      "gitnexus": {
+        "type": "local",
+        "command": ["npx", "-y", "gitnexus"],
+        "disabled": false,
+      },
     },
   },
 }
@@ -159,19 +216,140 @@ test("JSONC tolerance: preserves comments, strings with //, and trailing commas;
     const updatedText = fs.readFileSync(jsoncPath, "utf8");
     assert.ok(updatedText.includes("// Keep this user comment intact"));
     assert.ok(updatedText.includes("/* Block comment before mcp */"));
+    assert.ok(updatedText.includes("// Keep gitnexus comment"));
     assert.ok(updatedText.includes("https://opencode.ai/config.json"));
 
     const parsed = parseJsonc(updatedText);
-    assert.equal(parsed.mcp["fusion-bridge"].environment.FUSION_LLAMA_URL, "http://127.0.0.1:9931/v1");
-    assert.deepEqual(parsed.mcp.gitnexus.command, ["npx", "-y", "gitnexus"]);
+    assert.equal(parsed.mcp.timeout, 15000);
+    assert.equal(parsed.mcp.servers["fusion-bridge"].disabled, false);
+    assert.equal(parsed.mcp.servers["fusion-bridge"].environment.FUSION_LLAMA_URL, "http://127.0.0.1:9931/v1");
+    assert.deepEqual(parsed.mcp.servers.gitnexus.command, ["npx", "-y", "gitnexus"]);
+    assert.equal(parsed.mcp["fusion-bridge"], undefined);
+
+    // Idempotent second run on v2 JSONC
+    const res2 = await runHostInit({
+      host: "opencode",
+      homeDir: tmpDir,
+      env: { FUSION_LLAMA_URL: "http://127.0.0.1:9931/v1" },
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(res2.ok, true);
+    assert.equal(fs.readFileSync(jsoncPath, "utf8"), updatedText);
 
     // Malformed JSONC must fail safely without modifying disk
     const broken = '{ "model": "x", // unclosed ';
     const brokenPath = path.join(tmpDir, "broken.jsonc");
     fs.writeFileSync(brokenPath, broken, "utf8");
-    const brokenMerge = mergeOpenCodeConfigText(broken, res.config.mcp["fusion-bridge"]);
+    const brokenMerge = mergeOpenCodeConfigText(broken, res.config.mcp.servers["fusion-bridge"]);
     assert.equal(brokenMerge.ok, false);
     assert.equal(fs.readFileSync(brokenPath, "utf8"), broken);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("existing legacy v1 opencode.json and opencode.jsonc with flat mcp.gitnexus preserve legacy layout with enabled:true", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    // Legacy opencode.json
+    const jsonHome = path.join(tmpDir, "json-home");
+    const jsonDir = path.join(jsonHome, ".config", "opencode");
+    fs.mkdirSync(jsonDir, { recursive: true });
+    const jsonPath = path.join(jsonDir, "opencode.json");
+    const legacyInitial = {
+      model: "llamacpp/gemma4-26b",
+      mcp: {
+        gitnexus: {
+          type: "local",
+          command: ["npx", "-y", "gitnexus"],
+          enabled: true,
+          environment: {},
+        },
+      },
+    };
+    fs.writeFileSync(jsonPath, JSON.stringify(legacyInitial, null, 2), "utf8");
+
+    const resJson1 = await runHostInit({
+      host: "opencode",
+      homeDir: jsonHome,
+      env: {},
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(resJson1.ok, true);
+    const savedJsonText = fs.readFileSync(jsonPath, "utf8");
+    const savedJson = JSON.parse(savedJsonText);
+    assert.equal(savedJson.mcp.servers, undefined);
+    assert.deepEqual(savedJson.mcp.gitnexus, legacyInitial.mcp.gitnexus);
+    assert.deepEqual(savedJson.mcp["fusion-bridge"], {
+      type: "local",
+      command: ["npx", "-y", "fusion-bridge"],
+      enabled: true,
+      environment: {
+        FUSION_LLAMA_URL: "http://127.0.0.1:8080/v1",
+      },
+    });
+
+    const resJson2 = await runHostInit({
+      host: "opencode",
+      homeDir: jsonHome,
+      env: {},
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(resJson2.ok, true);
+    assert.equal(fs.readFileSync(jsonPath, "utf8"), savedJsonText);
+
+    // Legacy opencode.jsonc with comments and trailing commas
+    const jsoncHome = path.join(tmpDir, "jsonc-home");
+    const jsoncDir = path.join(jsoncHome, ".config", "opencode");
+    fs.mkdirSync(jsoncDir, { recursive: true });
+    const jsoncPath = path.join(jsoncDir, "opencode.jsonc");
+    const legacyJsonc = `{
+  "$schema": "https://opencode.ai/config.json",
+  // Legacy v1 comment
+  "mcp": {
+    "gitnexus": {
+      "type": "local",
+      "command": ["npx", "-y", "gitnexus"],
+      "enabled": true,
+      "environment": {
+        "GITNEXUS_MODE": "fast",
+      },
+    },
+  },
+}
+`;
+    fs.writeFileSync(jsoncPath, legacyJsonc, "utf8");
+
+    const resJsonc1 = await runHostInit({
+      host: "opencode",
+      homeDir: jsoncHome,
+      env: {},
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(resJsonc1.ok, true);
+    const savedJsoncText = fs.readFileSync(jsoncPath, "utf8");
+    assert.ok(savedJsoncText.includes("// Legacy v1 comment"));
+    const savedJsonc = parseJsonc(savedJsoncText);
+    assert.equal(savedJsonc.mcp.servers, undefined);
+    assert.deepEqual(savedJsonc.mcp.gitnexus.command, ["npx", "-y", "gitnexus"]);
+    assert.deepEqual(savedJsonc.mcp.gitnexus.environment, { GITNEXUS_MODE: "fast" });
+    assert.equal(savedJsonc.mcp.gitnexus.enabled, true);
+    assert.equal(savedJsonc.mcp["fusion-bridge"].enabled, true);
+    assert.equal(savedJsonc.mcp["fusion-bridge"].disabled, undefined);
+
+    const resJsonc2 = await runHostInit({
+      host: "opencode",
+      homeDir: jsoncHome,
+      env: {},
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(resJsonc2.ok, true);
+    assert.equal(fs.readFileSync(jsoncPath, "utf8"), savedJsoncText);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -238,42 +416,166 @@ test("idempotency, --project resolution, and unknown host handling", async () =>
   }
 });
 
-test("JSONC edge cases: leading comment with brace, comment before mcp brace, empty commented mcp, non-object entry, CRLF, and JSONC idempotency", () => {
-  const leadingAndInline = [
+test("JSONC edge cases: leading comment with brace, comment before brace, empty commented servers, timeout-only mcp, non-object entry, CRLF, and idempotency", () => {
+  const leadingAndEmptyServers = [
     "// Header { v2 }",
     "{",
     '  "model": "llamacpp/gemma4-26b",',
     '  "mcp": /* local */ {',
-    "    // existing comment inside empty mcp",
+    '    "timeout": 8000,',
+    '    "servers": /* v2 */ {',
+    "      // existing comment inside empty servers",
+    "    }",
     "  }",
     "}",
     "",
   ].join("\r\n");
 
-  const entry = {
-    type: "local",
-    command: ["npx", "-y", "fusion-bridge"],
-    enabled: true,
-    environment: { FUSION_LLAMA_URL: "http://127.0.0.1:8080/v1" },
-  };
+  const v2Entry = buildOpenCodeMcpEntry({ env: {} });
 
-  const first = mergeOpenCodeConfigText(leadingAndInline, entry);
+  const first = mergeOpenCodeConfigText(leadingAndEmptyServers, v2Entry);
   assert.equal(first.ok, true, first.error);
   assert.ok(first.content.includes("// Header { v2 }"));
-  assert.ok(first.content.includes("// existing comment inside empty mcp"));
+  assert.ok(first.content.includes("// existing comment inside empty servers"));
   assert.ok(first.content.includes("\r\n"));
   assert.equal(first.config.$schema, OPENCODE_SCHEMA_URL);
-  assert.equal(first.config.mcp["fusion-bridge"].enabled, true);
+  assert.equal(first.config.mcp.timeout, 8000);
+  assert.equal(first.config.mcp.servers["fusion-bridge"].disabled, false);
 
   // Idempotent update on JSONC (fbSpan replacement)
-  const second = mergeOpenCodeConfigText(first.content, entry);
+  const second = mergeOpenCodeConfigText(first.content, v2Entry);
   assert.equal(second.ok, true, second.error);
   assert.equal(second.content, first.content);
 
-  // Non-object existing fusion-bridge entry is replaced cleanly
-  const nonObj = '// note\n{\n  "mcp": {\n    "fusion-bridge": null\n  }\n}\n';
-  const replaced = mergeOpenCodeConfigText(nonObj, entry);
-  assert.equal(replaced.ok, true, replaced.error);
-  assert.equal(replaced.content.split('"fusion-bridge":').length - 1, 1);
-  assert.equal(replaced.config.mcp["fusion-bridge"].type, "local");
+  // Empty commented mcp object upgrades cleanly to v2 mcp.servers
+  const emptyCommentedMcp = [
+    "// Header { v2 }",
+    "{",
+    '  "mcp": /* empty */ {',
+    "    // keep this comment",
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  const fromEmptyMcp = mergeOpenCodeConfigText(emptyCommentedMcp, { env: {} });
+  assert.equal(fromEmptyMcp.ok, true, fromEmptyMcp.error);
+  assert.ok(fromEmptyMcp.content.includes("// keep this comment"));
+  assert.equal(fromEmptyMcp.content.includes("  \n"), false);
+  assert.equal(fromEmptyMcp.config.mcp.servers["fusion-bridge"].disabled, false);
+  const fromEmptyMcpAgain = mergeOpenCodeConfigText(fromEmptyMcp.content, { env: {} });
+  assert.equal(fromEmptyMcpAgain.ok, true, fromEmptyMcpAgain.error);
+  assert.equal(fromEmptyMcpAgain.content, fromEmptyMcp.content);
+
+  // Timeout-only mcp (JSON and JSONC with inline // ms comment) upgrades to v2 mcp.servers and keeps comment attached
+  const timeoutOnlyJson = JSON.stringify({ mcp: { timeout: { startup: 10000 } } }, null, 2);
+  const fromTimeoutJson = mergeOpenCodeConfigText(timeoutOnlyJson, { env: {} });
+  assert.equal(fromTimeoutJson.ok, true, fromTimeoutJson.error);
+  assert.deepEqual(fromTimeoutJson.config.mcp.timeout, { startup: 10000 });
+  assert.equal(fromTimeoutJson.config.mcp.servers["fusion-bridge"].disabled, false);
+  assert.equal(fromTimeoutJson.config.mcp["fusion-bridge"], undefined);
+
+  const timeoutOnlyJsonc = [
+    "{",
+    '  "$schema": "https://opencode.ai/config.json",',
+    '  "mcp": {',
+    '    "timeout": 10000 // ms',
+    "  }",
+    "}",
+    "",
+  ].join("\n");
+  const fromTimeoutJsonc = mergeOpenCodeConfigText(timeoutOnlyJsonc, { env: {} });
+  assert.equal(fromTimeoutJsonc.ok, true, fromTimeoutJsonc.error);
+  assert.ok(fromTimeoutJsonc.content.includes('"timeout": 10000, // ms\n    "servers": {'));
+  assert.equal(fromTimeoutJsonc.config.mcp.timeout, 10000);
+  assert.equal(fromTimeoutJsonc.config.mcp.servers["fusion-bridge"].disabled, false);
+  const fromTimeoutJsoncAgain = mergeOpenCodeConfigText(fromTimeoutJsonc.content, { env: {} });
+  assert.equal(fromTimeoutJsoncAgain.ok, true, fromTimeoutJsoncAgain.error);
+  assert.equal(fromTimeoutJsoncAgain.content, fromTimeoutJsonc.content);
+
+  // Pre-built legacy v1 entry passed into v2 config adapts to disabled:false without enabled
+  const prebuiltLegacy = buildOpenCodeMcpEntry({ env: {}, legacy: true });
+  const v2Adapted = mergeOpenCodeConfigText('{"mcp": {"servers": {}}}', prebuiltLegacy);
+  assert.equal(v2Adapted.ok, true, v2Adapted.error);
+  assert.equal(v2Adapted.config.mcp.servers["fusion-bridge"].disabled, false);
+  assert.equal(v2Adapted.config.mcp.servers["fusion-bridge"].enabled, undefined);
+
+  // Partial object { disabled: false } does not bypass buildOpenCodeMcpEntry
+  const partialIgnored = mergeOpenCodeConfigText("", { disabled: false });
+  assert.equal(partialIgnored.ok, true, partialIgnored.error);
+  assert.deepEqual(partialIgnored.config.mcp.servers["fusion-bridge"], {
+    type: "local",
+    command: ["npx", "-y", "fusion-bridge"],
+    disabled: false,
+    environment: { FUSION_LLAMA_URL: "http://127.0.0.1:8080/v1" },
+  });
+
+  // Non-object existing fusion-bridge entry is replaced cleanly in v2 and legacy v1
+  const nonObjV2 = '// note\n{\n  "mcp": {\n    "servers": {\n      "fusion-bridge": null\n    }\n  }\n}\n';
+  const replacedV2 = mergeOpenCodeConfigText(nonObjV2, v2Entry);
+  assert.equal(replacedV2.ok, true, replacedV2.error);
+  assert.equal(replacedV2.content.split('"fusion-bridge":').length - 1, 1);
+  assert.equal(replacedV2.config.mcp.servers["fusion-bridge"].type, "local");
+  assert.equal(replacedV2.config.mcp.servers["fusion-bridge"].disabled, false);
+
+  const nonObjLegacy = '// note\n{\n  "mcp": {\n    "other": { "type": "local", "command": ["x"], "enabled": true },\n    "fusion-bridge": null\n  }\n}\n';
+  const replacedLegacy = mergeOpenCodeConfigText(nonObjLegacy, v2Entry);
+  assert.equal(replacedLegacy.ok, true, replacedLegacy.error);
+  assert.equal(replacedLegacy.content.split('"fusion-bridge":').length - 1, 1);
+  assert.equal(replacedLegacy.config.mcp.servers, undefined);
+  assert.equal(replacedLegacy.config.mcp["fusion-bridge"].enabled, true);
+  assert.equal(replacedLegacy.config.mcp["fusion-bridge"].disabled, undefined);
+
+  // Non-object mcp or mcp.servers is refused
+  const badMcp = mergeOpenCodeConfigText('{"mcp": "bad"}');
+  assert.equal(badMcp.ok, false);
+  const badServers = mergeOpenCodeConfigText('{"mcp": {"servers": "bad"}}');
+  assert.equal(badServers.ok, false);
+});
+
+test("runHostInit supports json:true and refuses to overwrite malformed opencode.jsonc on disk", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const jsonStdout = createCaptureStream();
+    const jsonStderr = createCaptureStream();
+    const jsonRes = await runHostInit({
+      host: "opencode",
+      homeDir: tmpDir,
+      dryRun: true,
+      json: true,
+      env: {},
+      stdout: jsonStdout.stream,
+      stderr: jsonStderr.stream,
+    });
+    assert.equal(jsonRes.ok, true);
+    assert.equal(jsonRes.exitCode, 0);
+    assert.equal(jsonStderr.getText(), "");
+    const payload = JSON.parse(jsonStdout.getText());
+    assert.equal(payload.ok, true);
+    assert.equal(payload.host, "opencode");
+    assert.equal(payload.dry_run, true);
+    assert.equal(payload.wrote, false);
+    assert.equal(payload.config.mcp.servers["fusion-bridge"].disabled, false);
+
+    const configDir = path.join(tmpDir, ".config", "opencode");
+    fs.mkdirSync(configDir, { recursive: true });
+    const badPath = path.join(configDir, "opencode.jsonc");
+    const badContent = '{ "mcp": { // unclosed ';
+    fs.writeFileSync(badPath, badContent, "utf8");
+
+    const errOut = createCaptureStream();
+    const errStream = createCaptureStream();
+    const failRes = await runHostInit({
+      host: "opencode",
+      homeDir: tmpDir,
+      env: {},
+      stdout: errOut.stream,
+      stderr: errStream.stream,
+    });
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.exitCode, 1);
+    assert.match(errStream.getText(), /Error:/);
+    assert.equal(fs.readFileSync(badPath, "utf8"), badContent);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
