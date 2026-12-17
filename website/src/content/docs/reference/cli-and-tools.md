@@ -9,6 +9,7 @@ description: Complete CLI flags, 5 MCP tool schemas, annotations, and provenance
 fusion-bridge                  # Start the stdio MCP server (default)
 fusion-bridge serve            # Explicit stdio MCP server mode
 fusion-bridge init             # Interactive onboarding wizard
+fusion-bridge init --host opencode --dry-run # Preview OpenCode MCP config merge
 fusion-bridge doctor           # Layer-1 safety + live endpoint probe
 fusion-bridge doctor --offline # Air-gapped Layer-1 safety self-test
 fusion-bridge status --json    # Hardware, endpoints, and telemetry JSON
