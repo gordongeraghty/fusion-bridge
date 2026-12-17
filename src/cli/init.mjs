@@ -11,6 +11,7 @@ import {
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "../safety/ssrf.mjs";
+import { runHostInit } from "./hosts.mjs";
 
 const CLOUD_KEY_TO_PROVIDER = Object.freeze({
   OPENAI_API_KEY: "openai",
@@ -386,6 +387,21 @@ export async function runInit(options = {}) {
   const stdin = options.stdin ?? process.stdin;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
+
+  if (typeof options.host === "string" && options.host.trim().length > 0) {
+    return runHostInit({
+      host: options.host,
+      dryRun: options.dryRun,
+      project: options.project,
+      json: options.json,
+      cwd: options.cwd,
+      homeDir: options.homeDir,
+      llamaUrl: options.llamaUrl,
+      env,
+      stdout,
+      stderr,
+    });
+  }
   const deps = options.deps ?? {};
   const nonInteractive = Boolean(options.nonInteractive);
   const offline = Boolean(options.offline) || String(env?.FUSION_OFFLINE ?? "").trim() === "1";

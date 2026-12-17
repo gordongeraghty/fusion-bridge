@@ -33,6 +33,9 @@ export function formatHelpText() {
     "",
     "Options:",
     "  --config <path>      Override path to config.json",
+    "  --host <name>        Generate MCP config for a host client (opencode)",
+    "  --dry-run            Print host config output without writing files",
+    "  --project            Write host config to current working directory",
     "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
     "  --non-interactive    Run init without interactive prompts (alias: -y, --yes)",
     "  --overwrite          Allow init to overwrite existing custom config fields",
@@ -66,6 +69,9 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     days: null,
     preset: null,
     configPath: null,
+    host: null,
+    dryRun: false,
+    project: false,
   };
   const positionals = [];
   const unknownFlags = [];
@@ -85,6 +91,25 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       flags.nonInteractive = true;
     } else if (arg === "--overwrite") {
       flags.overwrite = true;
+    } else if (arg === "--dry-run") {
+      flags.dryRun = true;
+    } else if (arg === "--project") {
+      flags.project = true;
+    } else if (arg === "--host") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        missingValueFlags.push("--host");
+      } else {
+        flags.host = next;
+        i += 1;
+      }
+    } else if (arg.startsWith("--host=")) {
+      const val = arg.slice("--host=".length);
+      if (!val) {
+        missingValueFlags.push("--host");
+      } else {
+        flags.host = val;
+      }
     } else if (arg === "--refresh") {
       flags.refresh = true;
     } else if (arg === "--session") {
@@ -242,6 +267,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       nonInteractive: flags.nonInteractive,
       preset: flags.preset ?? undefined,
       configPath,
+      host: flags.host ?? undefined,
+      dryRun: flags.dryRun,
+      project: flags.project,
       overwrite: flags.overwrite,
       offline: flags.offline,
       json: flags.json,

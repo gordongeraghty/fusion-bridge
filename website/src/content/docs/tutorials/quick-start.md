@@ -80,6 +80,30 @@ command = "npx"
 args = ["-y", "fusion-bridge@latest"]
 ```
 
+### OpenCode (`~/.config/opencode/opencode.jsonc`)
+
+Generate or merge the OpenCode `"mcp"` block non-destructively:
+
+```bash
+npx -y fusion-bridge@latest init --host opencode --dry-run
+```
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "fusion-bridge": {
+      "type": "local",
+      "command": ["npx", "-y", "fusion-bridge"],
+      "enabled": true,
+      "environment": {
+        "FUSION_LLAMA_URL": "http://127.0.0.1:8080/v1"
+      }
+    }
+  }
+}
+```
+
 ## Step 4: Verify in your agent
 
 Restart your MCP host and ask your agent:
