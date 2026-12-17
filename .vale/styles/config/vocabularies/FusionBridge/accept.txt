@@ -6,6 +6,7 @@ Cursor
 Grok Build
 Windsurf
 Codex
+OpenCode
 llama-server
 Ollama
 LM Studio

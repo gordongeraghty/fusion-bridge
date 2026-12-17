@@ -1,6 +1,6 @@
 # Quick start
 
-Follow these steps to set up a verified local MCP bridge in under five minutes.
+Follow these steps to connect Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, or OpenCode to a local MCP bridge in under five minutes.
 
 ## Prerequisites
 
@@ -81,6 +81,37 @@ For Cursor (Grok Build), paste into `~/.cursor/mcp.json` (project `.mcp.json` an
 [mcp_servers.fusion-bridge]
 command = "npx"
 args = ["-y", "fusion-bridge@latest"]
+```
+
+### OpenCode (`~/.config/opencode/opencode.jsonc`)
+
+Preview or write the OpenCode v2 `"mcp"` block non-destructively:
+
+```bash
+# Preview without writing files
+npx -y fusion-bridge@latest init --host opencode --dry-run
+
+# Write global ~/.config/opencode/opencode.jsonc (or add --project for ./opencode.jsonc)
+npx -y fusion-bridge@latest init --host opencode
+npx -y fusion-bridge@latest init --host opencode --project
+```
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "fusion-bridge": {
+        "type": "local",
+        "command": ["npx", "-y", "fusion-bridge"],
+        "disabled": false,
+        "environment": {
+          "FUSION_LLAMA_URL": "http://127.0.0.1:8080/v1"
+        }
+      }
+    }
+  }
+}
 ```
 
 ## Step 4: Verify in your agent

@@ -1,9 +1,9 @@
 ---
 title: Quick Start (5 Minutes)
-description: Install and verify Fusion Bridge across Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex.
+description: Install and verify Fusion Bridge across Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, and OpenCode.
 ---
 
-Follow these steps to connect **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, or Codex** to a local MCP bridge in under five minutes.
+Follow these steps to connect **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, or OpenCode** to a local MCP bridge in under five minutes.
 
 ## Prerequisites
 
@@ -82,22 +82,29 @@ args = ["-y", "fusion-bridge@latest"]
 
 ### OpenCode (`~/.config/opencode/opencode.jsonc`)
 
-Generate or merge the OpenCode `"mcp"` block non-destructively:
+Preview or write the OpenCode v2 `"mcp"` block non-destructively:
 
 ```bash
+# Preview without writing files
 npx -y fusion-bridge@latest init --host opencode --dry-run
+
+# Write global ~/.config/opencode/opencode.jsonc (or add --project for ./opencode.jsonc)
+npx -y fusion-bridge@latest init --host opencode
+npx -y fusion-bridge@latest init --host opencode --project
 ```
 
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "fusion-bridge": {
-      "type": "local",
-      "command": ["npx", "-y", "fusion-bridge"],
-      "enabled": true,
-      "environment": {
-        "FUSION_LLAMA_URL": "http://127.0.0.1:8080/v1"
+    "servers": {
+      "fusion-bridge": {
+        "type": "local",
+        "command": ["npx", "-y", "fusion-bridge"],
+        "disabled": false,
+        "environment": {
+          "FUSION_LLAMA_URL": "http://127.0.0.1:8080/v1"
+        }
       }
     }
   }

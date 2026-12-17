@@ -163,10 +163,11 @@ function hasJsoncComments(text) {
 }
 
 /**
- * Builds the OpenCode MCP entry for fusion-bridge.
+ * Builds the OpenCode MCP entry for fusion-bridge (v2 by default, legacy v1 when legacy: true).
  */
 export function buildOpenCodeMcpEntry(options = {}) {
   const env = options.env ?? process.env;
+  const legacy = Boolean(options.legacy);
   const llamaUrl =
     typeof options.llamaUrl === "string" && options.llamaUrl.trim()
       ? options.llamaUrl.trim()
@@ -174,10 +175,21 @@ export function buildOpenCodeMcpEntry(options = {}) {
         ? env.FUSION_LLAMA_URL.trim()
         : DEFAULT_LLAMA_URL;
 
+  if (legacy) {
+    return {
+      type: "local",
+      command: ["npx", "-y", "fusion-bridge"],
+      enabled: true,
+      environment: {
+        FUSION_LLAMA_URL: llamaUrl,
+      },
+    };
+  }
+
   return {
     type: "local",
     command: ["npx", "-y", "fusion-bridge"],
-    enabled: true,
+    disabled: false,
     environment: {
       FUSION_LLAMA_URL: llamaUrl,
     },
@@ -437,7 +449,7 @@ function insertPropertyIntoObjectSpan(text, openIdx, closeIdx, propKey, valueJso
 
   if (lastTokenIdx === -1) {
     // Empty object (possibly containing comments): insert before closing brace without deleting comments.
-    const beforeClose = text.slice(0, closeIdx);
+    const beforeClose = text.slice(0, closeIdx).replace(/[ \t]+$/, "");
     const afterClose = text.slice(closeIdx);
     const needsLeadingNewline = beforeClose.length > 0 && !beforeClose.endsWith("\n");
     const closingIndent = indent.length >= 2 ? indent.slice(0, -2) : "";
@@ -445,21 +457,74 @@ function insertPropertyIntoObjectSpan(text, openIdx, closeIdx, propKey, valueJso
   }
 
   const needsComma = text[lastTokenIdx] !== ",";
-  const insertPos = lastTokenIdx + 1;
-  const prefix = text.slice(0, insertPos) + (needsComma ? "," : "");
-  const suffix = text.slice(insertPos);
+  const commaPos = lastTokenIdx + 1;
+  let lineEnd = commaPos;
+  while (lineEnd < closeIdx && text[lineEnd] !== "\r" && text[lineEnd] !== "\n") {
+    lineEnd += 1;
+  }
+  const prefix = text.slice(0, commaPos) + (needsComma ? "," : "") + text.slice(commaPos, lineEnd);
+  const suffix = text.slice(lineEnd);
   return `${prefix}${eol}${entryText}${suffix}`;
+}
+
+function detectLegacyOpenCodeMcp(parsed) {
+  if (!isPlainObject(parsed?.mcp)) return false;
+  if (isPlainObject(parsed.mcp.servers)) return false;
+  return Object.keys(parsed.mcp).some((key) => key !== "servers" && key !== "timeout");
+}
+
+function isPrebuiltOpenCodeEntry(value) {
+  return (
+    isPlainObject(value) &&
+    typeof value.type === "string" &&
+    Array.isArray(value.command)
+  );
+}
+
+function resolveOpenCodeEntry(entryOrOptions, isLegacy) {
+  if (!isPrebuiltOpenCodeEntry(entryOrOptions)) {
+    const opts = isPlainObject(entryOrOptions) ? entryOrOptions : {};
+    return buildOpenCodeMcpEntry({ ...opts, legacy: isLegacy });
+  }
+  const { enabled, disabled, ...rest } = entryOrOptions;
+  const out = {};
+  if (Object.hasOwn(rest, "type")) out.type = rest.type;
+  if (Object.hasOwn(rest, "command")) out.command = rest.command;
+  if (isLegacy) {
+    out.enabled =
+      typeof enabled === "boolean"
+        ? enabled
+        : typeof disabled === "boolean"
+          ? !disabled
+          : true;
+  } else {
+    out.disabled =
+      typeof disabled === "boolean"
+        ? disabled
+        : typeof enabled === "boolean"
+          ? !enabled
+          : false;
+  }
+  for (const [k, v] of Object.entries(rest)) {
+    if (k !== "type" && k !== "command") {
+      out[k] = v;
+    }
+  }
+  return out;
 }
 
 /**
  * Merges fusion-bridge into existing OpenCode JSON or JSONC text without destroying comments.
  */
-export function mergeOpenCodeConfigText(existingText, entry) {
+export function mergeOpenCodeConfigText(existingText, entryOrOptions) {
   if (existingText === null || existingText === undefined || String(existingText).trim() === "") {
+    const entry = resolveOpenCodeEntry(entryOrOptions, false);
     const fresh = {
       $schema: OPENCODE_SCHEMA_URL,
       mcp: {
-        "fusion-bridge": entry,
+        servers: {
+          "fusion-bridge": entry,
+        },
       },
     };
     return {
@@ -493,14 +558,33 @@ export function mergeOpenCodeConfigText(existingText, entry) {
     };
   }
 
+  if (parsed.mcp?.servers !== undefined && !isPlainObject(parsed.mcp.servers)) {
+    return {
+      ok: false,
+      error: 'Existing OpenCode config "mcp.servers" field must be an object.',
+    };
+  }
+
+  const isLegacy = detectLegacyOpenCodeMcp(parsed);
+  const entry = resolveOpenCodeEntry(entryOrOptions, isLegacy);
+
   if (!hasJsoncComments(existingText)) {
+    const mergedMcp = isLegacy
+      ? {
+          ...(parsed.mcp ?? {}),
+          "fusion-bridge": entry,
+        }
+      : {
+          ...(parsed.mcp ?? {}),
+          servers: {
+            ...(parsed.mcp?.servers ?? {}),
+            "fusion-bridge": entry,
+          },
+        };
     const merged = {
       ...parsed,
       ...(parsed.$schema ? {} : { $schema: OPENCODE_SCHEMA_URL }),
-      mcp: {
-        ...(parsed.mcp ?? {}),
-        "fusion-bridge": entry,
-      },
+      mcp: mergedMcp,
     };
     return {
       ok: true,
@@ -538,30 +622,77 @@ export function mergeOpenCodeConfigText(existingText, entry) {
   const mcpSpan = findTopLevelPropertyValueSpan(nextText, rootOpen, rootClose, "mcp");
 
   if (mcpSpan && mcpSpan.isObject) {
-    const fbSpan = findTopLevelPropertyValueSpan(
-      nextText,
-      mcpSpan.start,
-      mcpSpan.end - 1,
-      "fusion-bridge"
-    );
-    if (fbSpan) {
-      nextText =
-        nextText.slice(0, fbSpan.start) +
-        indentMultiline(entryJson, "    ", eol) +
-        nextText.slice(fbSpan.end);
-    } else {
-      nextText = insertPropertyIntoObjectSpan(
+    if (isLegacy) {
+      const fbSpan = findTopLevelPropertyValueSpan(
         nextText,
         mcpSpan.start,
         mcpSpan.end - 1,
-        "fusion-bridge",
-        entryJson,
-        "    ",
-        eol
+        "fusion-bridge"
       );
+      if (fbSpan) {
+        nextText =
+          nextText.slice(0, fbSpan.start) +
+          indentMultiline(entryJson, "    ", eol) +
+          nextText.slice(fbSpan.end);
+      } else {
+        nextText = insertPropertyIntoObjectSpan(
+          nextText,
+          mcpSpan.start,
+          mcpSpan.end - 1,
+          "fusion-bridge",
+          entryJson,
+          "    ",
+          eol
+        );
+      }
+    } else {
+      const serversSpan = findTopLevelPropertyValueSpan(
+        nextText,
+        mcpSpan.start,
+        mcpSpan.end - 1,
+        "servers"
+      );
+      if (serversSpan && serversSpan.isObject) {
+        const fbSpan = findTopLevelPropertyValueSpan(
+          nextText,
+          serversSpan.start,
+          serversSpan.end - 1,
+          "fusion-bridge"
+        );
+        if (fbSpan) {
+          nextText =
+            nextText.slice(0, fbSpan.start) +
+            indentMultiline(entryJson, "      ", eol) +
+            nextText.slice(fbSpan.end);
+        } else {
+          nextText = insertPropertyIntoObjectSpan(
+            nextText,
+            serversSpan.start,
+            serversSpan.end - 1,
+            "fusion-bridge",
+            entryJson,
+            "      ",
+            eol
+          );
+        }
+      } else {
+        const serversBlockJson = JSON.stringify({ "fusion-bridge": entry }, null, 2);
+        nextText = insertPropertyIntoObjectSpan(
+          nextText,
+          mcpSpan.start,
+          mcpSpan.end - 1,
+          "servers",
+          serversBlockJson,
+          "    ",
+          eol
+        );
+      }
     }
   } else {
-    const mcpBlockJson = JSON.stringify({ "fusion-bridge": entry }, null, 2);
+    const mcpBlock = isLegacy
+      ? { "fusion-bridge": entry }
+      : { servers: { "fusion-bridge": entry } };
+    const mcpBlockJson = JSON.stringify(mcpBlock, null, 2);
     nextText = insertPropertyIntoObjectSpan(
       nextText,
       rootOpen,
@@ -583,10 +714,15 @@ export function mergeOpenCodeConfigText(existingText, entry) {
     };
   }
 
-  if (!isPlainObject(reparsed?.mcp?.["fusion-bridge"])) {
+  const hasEntry = isLegacy
+    ? isPlainObject(reparsed?.mcp?.["fusion-bridge"])
+    : isPlainObject(reparsed?.mcp?.servers?.["fusion-bridge"]);
+  if (!hasEntry) {
     return {
       ok: false,
-      error: 'Refusing write because merged JSONC is missing mcp["fusion-bridge"].',
+      error: isLegacy
+        ? 'Refusing write because merged JSONC is missing mcp["fusion-bridge"].'
+        : 'Refusing write because merged JSONC is missing mcp.servers["fusion-bridge"].',
     };
   }
 
@@ -624,8 +760,10 @@ export async function runHostInit(options = {}) {
   const targetPath = resolveOpenCodeConfigPath({ project, cwd, homeDir });
   const existed = fs.existsSync(targetPath);
   const existingText = existed ? fs.readFileSync(targetPath, "utf8") : null;
-  const entry = buildOpenCodeMcpEntry({ env, llamaUrl: options.llamaUrl });
-  const merged = mergeOpenCodeConfigText(existingText, entry);
+  const merged = mergeOpenCodeConfigText(existingText, {
+    env,
+    llamaUrl: options.llamaUrl,
+  });
 
   if (!merged.ok) {
     stderr.write(`Error: ${merged.error}\n`);
