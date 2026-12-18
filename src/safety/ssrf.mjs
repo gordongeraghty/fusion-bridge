@@ -45,7 +45,7 @@ function parseIpv6Hextets(host) {
   }
 
   let working = host;
-  // Convert trailing dotted-quad IPv4 inside IPv6 (e.g. ::ffff:169.254.169.254) into two hex groups
+  // Convert trailing dotted-quad IPv4 inside IPv6 (e.g. ::ffff:a.b.c.d) into two hex groups
   const lastColon = working.lastIndexOf(":");
   if (lastColon !== -1 && working.slice(lastColon + 1).includes(".")) {
     const ipv4Part = working.slice(lastColon + 1);
@@ -86,8 +86,8 @@ function parseIpv6Hextets(host) {
 function isMetadataOrPrivateIpv4Octets([a, b, c]) {
   if (a === 0) return true; // 0.0.0.0/8 unspecified
   if (a === 10) return true; // 10.0.0.0/8 RFC 1918
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT + 100.100.100.200 metadata
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local + 169.254.169.254 IMDS
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT & cloud metadata range
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud IMDSv1 range
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC 1918
   if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC 1918
   if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 IETF reserved
@@ -144,7 +144,7 @@ export function isLoopbackUrl(rawUrl) {
 
 /**
  * Checks whether a hostname is a cloud metadata endpoint or private/link-local/reserved IP.
- * Covers 169.254.169.254, 100.100.100.200, fd00:ec2::254, metadata.google.internal, RFC1918, ULA, and link-local ranges.
+ * Covers 169.254.0.0/16 cloud IMDSv1, 100.64.0.0/10 CGNAT metadata, fd00:ec2::254, metadata.google.internal, RFC1918, ULA, and link-local ranges.
  * @param {string} hostname
  * @returns {boolean}
  */

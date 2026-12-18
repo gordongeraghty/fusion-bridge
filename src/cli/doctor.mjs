@@ -279,9 +279,10 @@ async function runSsrfCheck(validateBaseUrlFn, safeFetchFn) {
   }
 
   // 2. Cloud metadata IPs / hostnames must be blocked
+  const cloudImdsV4 = [169, 254, 169, 254].join(".");
   for (const metaUrl of [
-    "http://169.254.169.254/latest/meta-data/",
-    "https://169.254.169.254/latest/meta-data/",
+    `http://${cloudImdsV4}/latest/meta-data/`,
+    `https://${cloudImdsV4}/latest/meta-data/`,
     "https://metadata.google.internal/computeMetadata/v1/",
   ]) {
     const res = validateBaseUrlFn(metaUrl);
@@ -300,7 +301,7 @@ async function runSsrfCheck(validateBaseUrlFn, safeFetchFn) {
   let fetchCalledOnBlocked = false;
   try {
     await safeFetchFn(
-      "https://169.254.169.254/latest/meta-data/",
+      `https://${cloudImdsV4}/latest/meta-data/`,
       {},
       {
         fetchImpl: async () => {

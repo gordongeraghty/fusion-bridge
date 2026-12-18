@@ -86,6 +86,18 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
     entries.includes("package/CHANGELOG.md"),
     "Tarball must contain package/CHANGELOG.md"
   );
+  assert.ok(
+    entries.includes("package/PRIVACY.md"),
+    "Tarball must contain package/PRIVACY.md"
+  );
+  assert.ok(
+    entries.includes("package/LICENSE"),
+    "Tarball must contain package/LICENSE"
+  );
+  assert.ok(
+    entries.includes("package/README.md"),
+    "Tarball must contain package/README.md"
+  );
 
   const packedTestEntries = entries.filter((entry) => /(?:^|\/)test\//i.test(entry));
   const packedHandoffEntries = entries.filter((entry) => /(?:^|\/)handoff\//i.test(entry));

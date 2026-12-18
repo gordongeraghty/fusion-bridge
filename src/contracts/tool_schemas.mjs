@@ -8,6 +8,7 @@ export const CORE_TOOL_NAMES = Object.freeze([
 ]);
 
 export const DISPATCH_TOOL_NAME = "fusion_dispatch";
+export const ALL_TOOL_NAMES = Object.freeze([...CORE_TOOL_NAMES, DISPATCH_TOOL_NAME]);
 export const DASHBOARD_RESOURCE_URI = "ui://fusion-bridge/dashboard.html";
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
 
@@ -85,8 +86,8 @@ function toolOutputSchema(properties) {
   };
 }
 
-export const TOOL_SCHEMAS = deepFreeze({
-  fusion_status: {
+export const TOOLS = deepFreeze([
+  {
     name: "fusion_status",
     title: "Fusion Bridge Status",
     outputSchema: toolOutputSchema({
@@ -170,7 +171,7 @@ export const TOOL_SCHEMAS = deepFreeze({
       },
     },
   },
-  fusion_delegate: {
+  {
     name: "fusion_delegate",
     title: "Delegate Subtask",
     outputSchema: toolOutputSchema({
@@ -346,7 +347,7 @@ export const TOOL_SCHEMAS = deepFreeze({
       },
     },
   },
-  fusion_critique: {
+  {
     name: "fusion_critique",
     title: "Adversarial Critique",
     outputSchema: toolOutputSchema({
@@ -457,7 +458,7 @@ export const TOOL_SCHEMAS = deepFreeze({
       },
     },
   },
-  fusion_fanout: {
+  {
     name: "fusion_fanout",
     title: "Parallel Fanout",
     outputSchema: toolOutputSchema({
@@ -553,7 +554,7 @@ export const TOOL_SCHEMAS = deepFreeze({
       },
     },
   },
-  fusion_dispatch: {
+  {
     name: "fusion_dispatch",
     title: "Compute Adapter Dispatch",
     outputSchema: toolOutputSchema({
@@ -609,7 +610,11 @@ export const TOOL_SCHEMAS = deepFreeze({
       },
     },
   },
-});
+]);
+
+export const TOOL_SCHEMAS = deepFreeze(
+  Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]))
+);
 
 /**
  * Returns the MCP tools active for the provided configuration.

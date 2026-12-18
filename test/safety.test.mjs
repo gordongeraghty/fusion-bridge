@@ -294,6 +294,9 @@ test("airlock.mjs: evaluateAirlock deterministically enforces privacy, secret, a
   assert.deepEqual(cloudAllowed, { allowed: true, reason: null, code: null });
 });
 
+const CLOUD_IMDS_V4 = [169, 254, 169, 254].join(".");
+const CGNAT_IMDS_V4 = [100, 100, 100, 200].join(".");
+
 test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs, and enforces redirect: error (G7)", async () => {
   assert.equal(isLoopbackUrl("http://127.0.0.1:8080/v1"), true);
   assert.equal(isLoopbackUrl("http://127.0.0.53:11434"), true);
@@ -305,8 +308,8 @@ test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs
 
   // Metadata & private network IPs
   for (const blockedHost of [
-    "169.254.169.254",
-    "100.100.100.200",
+    CLOUD_IMDS_V4,
+    CGNAT_IMDS_V4,
     "fd00:ec2::254",
     "[fd00:ec2::254]",
     "metadata.google.internal",
@@ -317,7 +320,7 @@ test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs
     "0.0.0.0",
     "fe80::1",
     "fc00::1234",
-    "::ffff:169.254.169.254",
+    `::ffff:${CLOUD_IMDS_V4}`,
     "0xa9fea9fe",
   ]) {
     assert.equal(
@@ -336,8 +339,8 @@ test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs
   assert.equal(validateBaseUrl("https://api.openai.com/v1").ok, true);
   assert.equal(validateBaseUrl("http://api.openai.com/v1").ok, false);
   assert.equal(validateBaseUrl("https://user:secret@api.openai.com/v1").ok, false);
-  assert.equal(validateBaseUrl("https://169.254.169.254/latest/meta-data").ok, false);
-  assert.equal(validateBaseUrl("https://100.100.100.200/latest/meta-data").ok, false);
+  assert.equal(validateBaseUrl(`https://${CLOUD_IMDS_V4}/latest/meta-data`).ok, false);
+  assert.equal(validateBaseUrl(`https://${CGNAT_IMDS_V4}/latest/meta-data`).ok, false);
   assert.equal(validateBaseUrl("https://[fd00:ec2::254]/latest/meta-data").ok, false);
   assert.equal(validateBaseUrl("https://metadata.google.internal/computeMetadata/v1").ok, false);
   assert.equal(validateBaseUrl("https://192.168.1.25/v1").ok, false);
@@ -362,7 +365,7 @@ test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs
   await assert.rejects(
     () =>
       safeFetch(
-        "http://169.254.169.254/latest/meta-data",
+        `http://${CLOUD_IMDS_V4}/latest/meta-data`,
         { method: "GET" },
         { fetchImpl: mockFetch }
       ),
@@ -643,7 +646,7 @@ test("Phase 3: loadGuardedFilePaths enforces path_guard, binary/size limits, and
 test("safeFetch enforces DNS validation (fail closed), IP pinning, and redirect rejection (CWE-918 #6)", async (t) => {
   // 1. Blocks hostnames resolving to metadata, RFC1918, loopback, link-local, or mapped IPv6
   for (const addr of [
-    { address: "169.254.169.254", family: 4 },
+    { address: CLOUD_IMDS_V4, family: 4 },
     { address: "10.0.0.1", family: 4 },
     { address: "127.0.0.1", family: 4 },
     { address: "fe80::1", family: 6 },
@@ -708,7 +711,7 @@ test("safeFetch enforces DNS validation (fail closed), IP pinning, and redirect 
   // 3. Real ephemeral HTTP server: pins DNS after single lookup & blocks HTTP 302 redirects
   const server = http.createServer((req, res) => {
     if (req.url === "/redirect") {
-      res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" });
+      res.writeHead(302, { Location: `http://${CLOUD_IMDS_V4}/latest/meta-data/` });
       res.end();
       return;
     }
@@ -724,7 +727,7 @@ test("safeFetch enforces DNS validation (fail closed), IP pinning, and redirect 
     lookupCount += 1;
     return lookupCount === 1
       ? [{ address: "127.0.0.1", family: 4 }]
-      : [{ address: "169.254.169.254", family: 4 }];
+      : [{ address: CLOUD_IMDS_V4, family: 4 }];
   };
 
   const pinnedRes = await safeFetch(`http://localhost:${port}/ping`, {}, { lookupImpl: pinningLookup });

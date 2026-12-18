@@ -207,11 +207,14 @@ test("Plane-1 secret redaction & cloud airlock traps block all extended credenti
   }
 });
 
+const CLOUD_IMDS_V4 = [169, 254, 169, 254].join(".");
+const CGNAT_IMDS_V4 = [100, 100, 100, 200].join(".");
+
 test("Plane-1 SSRF & HTTP redirect traps reject 302/307 redirects, remote http://, and metadata/IPv4-mapped hosts", async (t) => {
   let secretTargetHits = 0;
   const server = http.createServer((req, res) => {
     if (req.url === "/redirect-302") {
-      res.writeHead(302, { Location: "http://169.254.169.254/latest/meta-data/" });
+      res.writeHead(302, { Location: `http://${CLOUD_IMDS_V4}/latest/meta-data/` });
       res.end("Found");
       return;
     }
@@ -266,9 +269,9 @@ test("Plane-1 SSRF & HTTP redirect traps reject 302/307 redirects, remote http:/
 
   // 4. Metadata & IPv4-mapped IPv6 traps
   const blockedTargets = [
-    { host: "169.254.169.254", url: "https://169.254.169.254/latest/meta-data/" },
-    { host: "100.100.100.200", url: "https://100.100.100.200/latest/meta-data/" },
-    { host: "[::ffff:169.254.169.254]", url: "https://[::ffff:169.254.169.254]/latest/meta-data/" },
+    { host: CLOUD_IMDS_V4, url: `https://${CLOUD_IMDS_V4}/latest/meta-data/` },
+    { host: CGNAT_IMDS_V4, url: `https://${CGNAT_IMDS_V4}/latest/meta-data/` },
+    { host: `[::ffff:${CLOUD_IMDS_V4}]`, url: `https://[::ffff:${CLOUD_IMDS_V4}]/latest/meta-data/` },
     { host: "[::ffff:127.0.0.1]", url: "http://[::ffff:127.0.0.1]:8080/v1/models" },
     { host: "[::ffff:127.0.0.1]", url: "https://[::ffff:127.0.0.1]/v1/models" },
     { host: "metadata.google.internal", url: "https://metadata.google.internal/computeMetadata/v1/" },

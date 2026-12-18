@@ -21,6 +21,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1d5fa7.svg" alt="MIT License"></a>
     <a href="https://gordongeraghty.github.io/fusion-bridge/"><img src="https://img.shields.io/badge/docs-interactive%20workbench-1d5fa7.svg" alt="Interactive Docs"></a>
     <a href="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge"><img src="https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/score.svg" alt="Fusion Bridge MCP server quality and maintenance score on Glama"></a>
+    <a href="https://m8ven.ai/mcp/gordongeraghty/fusion-bridge?s=readme"><img src="https://m8ven.ai/badge/mcp/gordongeraghty/fusion-bridge" alt="M8ven Trust Score"></a>
     <a href="https://mcpservers.org/servers/gordongeraghty/fusion-bridge"><img src="https://mcpservers.org/badge.svg" alt="Listed on mcpservers.org"></a>
   </p>
   <p>
@@ -271,6 +272,14 @@ Every safety gate runs in Node.js code before dispatch instead of asking an LLM 
   <img width="100%" alt="Six compensating Layer-1 Node.js safety gates: Secret Redaction, Privacy Airlock, Hard Budget Cap, Hardware and VRAM Guard, SSRF and Redirect Block, and Injection Fence and Path Guard" src="https://raw.githubusercontent.com/gordongeraghty/fusion-bridge/main/docs/assets/safety-stack-light.svg">
 </picture>
 
+### Privacy and outbound network scope
+
+Fusion Bridge runs 100% locally over `stdio` with zero publisher servers and zero telemetry. See [PRIVACY.md](./PRIVACY.md) ([web docs](https://gordongeraghty.github.io/fusion-bridge/reference/privacy/)) for full details:
+
+- **Default (`local-only`, `$0.00` cap):** Model traffic stays strictly on local loopback (`127.0.0.1` / `localhost`). Cloud metadata ranges (`169.254.0.0/16`, `100.64.0.0/10`) are hard-blocked by built-in SSRF validation.
+- **Opt-In Hybrid/Cloud Presets:** Layer-1 secret-redacted prompts are sent only to provider endpoints you explicitly configure (`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`, `openrouter.ai`, `api.groq.com`, or your custom allowlisted HTTPS host).
+- **Update Notice:** Outside `local-only` and offline modes, `fusion_status` and CLI runs perform at most one cached version check per 24 hours against `registry.npmjs.org` (disable anytime with `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1`).
+
 ---
 
 ## Frequently asked questions
@@ -311,7 +320,7 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [Quick start](docs/quick-start.md), [Provider cookbook](docs/providers.md), [Configuration](docs/configuration.md), [CLI and MCP reference](docs/cli-reference.md), and [Troubleshooting](docs/troubleshooting.md)
 - [Universal host agent guide](AGENTS.md) and [Community recipes](recipes/README.md)
 - [Compute adapter templates](adapters/examples/README.md) and [`llama-server` router example](examples/llama-server/llama-models.ini.example)
-- [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), and [Security policy](.github/SECURITY.md)
+- [Architecture specification](docs/ARCHITECTURE.md), [Security and portability audit](docs/SECURITY_AND_PORTABILITY.md), [Privacy policy](PRIVACY.md), and [Security policy](.github/SECURITY.md)
 - [Contributing](.github/CONTRIBUTING.md) and [MIT License](LICENSE)
 
 ---
@@ -321,6 +330,7 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [Official MCP Registry](https://registry.modelcontextprotocol.io/) (`io.github.gordongeraghty/fusion-bridge`)
 - [npm package](https://www.npmjs.com/package/fusion-bridge)
 - [Glama MCP server listing](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge) (inspect tools, quality score, and test online)
+- [M8ven Trust Index listing](https://m8ven.ai/mcp/gordongeraghty/fusion-bridge)
 - [Grok Build Directory](https://grok-build.directory/plugins/fusion-bridge)
 - [mcpservers.org listing](https://mcpservers.org/servers/gordongeraghty/fusion-bridge)
 

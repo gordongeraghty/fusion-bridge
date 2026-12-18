@@ -59,7 +59,7 @@ export default defineConfig({
             name: "Fusion Bridge",
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Windows, macOS, Linux",
-            softwareVersion: "2.1.5",
+            softwareVersion: "2.1.6",
             license: "https://opensource.org/licenses/MIT",
             url: "https://gordongeraghty.github.io/fusion-bridge/",
             codeRepository: "https://github.com/gordongeraghty/fusion-bridge",
@@ -132,6 +132,7 @@ export default defineConfig({
             { label: "CLI & MCP Tools", slug: "reference/cli-and-tools" },
             { label: "Configuration Schema", slug: "reference/configuration" },
             { label: "Manifests & Packaging", slug: "reference/manifests-and-packaging" },
+            { label: "Privacy Policy", slug: "reference/privacy" },
           ],
         },
         {

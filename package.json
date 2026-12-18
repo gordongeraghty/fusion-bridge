@@ -1,6 +1,6 @@
 {
   "name": "fusion-bridge",
-  "version": "2.1.5",
+  "version": "2.1.6",
   "mcpName": "io.github.gordongeraghty/fusion-bridge",
   "description": "Zero-dependency cross-OS task, critique, and compute routing MCP bridge",
   "type": "module",
@@ -9,7 +9,7 @@
     "type": "git",
     "url": "git+https://github.com/gordongeraghty/fusion-bridge.git"
   },
-  "homepage": "https://github.com/gordongeraghty/fusion-bridge#readme",
+  "homepage": "https://gordongeraghty.github.io/fusion-bridge/",
   "bugs": {
     "url": "https://github.com/gordongeraghty/fusion-bridge/issues"
   },
@@ -54,6 +54,7 @@
     "CHANGELOG.md",
     ".github/CONTRIBUTING.md",
     "LICENSE",
+    "PRIVACY.md",
     ".github/SECURITY.md"
   ],
   "scripts": {

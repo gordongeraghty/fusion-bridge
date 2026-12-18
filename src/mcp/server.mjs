@@ -6,8 +6,9 @@ import { loadConfig } from "../contracts/config_schema.mjs";
 import {
   buildProvenanceEnvelope,
   DASHBOARD_RESOURCE_URI,
-  getRegisteredTools,
+  DISPATCH_TOOL_NAME,
   MCP_APP_MIME_TYPE,
+  TOOL_SCHEMAS,
   validateToolArguments,
 } from "../contracts/tool_schemas.mjs";
 import { readPackageVersion } from "../contracts/version.mjs";
@@ -32,6 +33,35 @@ export const MCP_SERVER_INFO = Object.freeze({
   name: "fusion-bridge",
   version: readPackageVersion(),
 });
+
+const ListToolsRequestSchema = "tools/list";
+const CallToolRequestSchema = "tools/call";
+
+function hasEnabledAdapter(config) {
+  return (
+    Array.isArray(config?.adapters) &&
+    config.adapters.some((adapter) => adapter && adapter.enabled !== false)
+  );
+}
+
+function createZeroDepRegistry() {
+  const registeredTools = new Map();
+  const requestHandlers = new Map();
+  return {
+    registerTool(name, definition, handler) {
+      registeredTools.set(name, { definition, handler });
+    },
+    setRequestHandler(method, handler) {
+      requestHandlers.set(method, handler);
+    },
+    getRegisteredMap() {
+      return registeredTools;
+    },
+    getHandler(method) {
+      return requestHandlers.get(method);
+    },
+  };
+}
 
 function negotiateProtocolVersion(requested) {
   if (typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) {
@@ -96,8 +126,52 @@ export function createMcpServer(options = {}) {
     return getConfigFn();
   }
 
+  function buildToolRuntime({ signal, onProgress, clientInfo: callClientInfo = null }) {
+    const config = resolveConfig();
+    return {
+      config,
+      ledger,
+      localManager,
+      continuationStore,
+      sessionId,
+      clientInfo: callClientInfo ?? clientInfo,
+      env,
+      signal,
+      onProgress,
+      deps,
+      ...(candidates ? { candidates } : {}),
+      ...(hardware ? { hardware } : {}),
+      ...(discoveredEndpoints ? { discoveredEndpoints } : {}),
+      ...(cloudEnvKeys ? { cloudEnvKeys } : {}),
+    };
+  }
+
+  const server = createZeroDepRegistry();
+
+  server.registerTool("fusion_status", TOOL_SCHEMAS.fusion_status, (toolArgs, runtime) =>
+    runStatusTool(toolArgs, runtime)
+  );
+  server.registerTool("fusion_delegate", TOOL_SCHEMAS.fusion_delegate, (toolArgs, runtime) =>
+    runDelegateTool(toolArgs, runtime)
+  );
+  server.registerTool("fusion_critique", TOOL_SCHEMAS.fusion_critique, (toolArgs, runtime) =>
+    runCritiqueTool(toolArgs, runtime)
+  );
+  server.registerTool("fusion_fanout", TOOL_SCHEMAS.fusion_fanout, (toolArgs, runtime) =>
+    runFanoutTool(toolArgs, runtime)
+  );
+  server.registerTool("fusion_dispatch", TOOL_SCHEMAS.fusion_dispatch, (toolArgs, runtime) =>
+    runDispatchTool(toolArgs, runtime)
+  );
+
   function getTools() {
-    return getRegisteredTools(resolveConfig());
+    const includeDispatch = hasEnabledAdapter(resolveConfig());
+    const tools = [];
+    for (const [name, entry] of server.getRegisteredMap().entries()) {
+      if (name === DISPATCH_TOOL_NAME && !includeDispatch) continue;
+      tools.push(entry.definition);
+    }
+    return tools;
   }
 
   function buildProgressEmitter(progressToken, signal) {
@@ -119,44 +193,6 @@ export function createMcpServer(options = {}) {
     };
   }
 
-  async function dispatchTool(toolName, toolArgs, { signal, onProgress, clientInfo: callClientInfo = null }) {
-    const config = resolveConfig();
-    const runtime = {
-      config,
-      ledger,
-      localManager,
-      continuationStore,
-      sessionId,
-      clientInfo: callClientInfo ?? clientInfo,
-      env,
-      signal,
-      onProgress,
-      deps,
-      ...(candidates ? { candidates } : {}),
-      ...(hardware ? { hardware } : {}),
-      ...(discoveredEndpoints ? { discoveredEndpoints } : {}),
-      ...(cloudEnvKeys ? { cloudEnvKeys } : {}),
-    };
-
-    switch (toolName) {
-      case "fusion_status":
-        return runStatusTool(toolArgs, runtime);
-      case "fusion_delegate":
-        return runDelegateTool(toolArgs, runtime);
-      case "fusion_critique":
-        return runCritiqueTool(toolArgs, runtime);
-      case "fusion_fanout":
-        return runFanoutTool(toolArgs, runtime);
-      case "fusion_dispatch":
-        return runDispatchTool(toolArgs, runtime);
-      default: {
-        const err = new Error(`Unknown tool: ${toolName}`);
-        err.jsonRpcCode = -32601;
-        throw err;
-      }
-    }
-  }
-
   function formatToolResponse(payload, isError = false) {
     const withProvenance =
       payload && typeof payload === "object" && payload.provenance
@@ -176,6 +212,86 @@ export function createMcpServer(options = {}) {
     }
     return response;
   }
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: getTools(),
+  }));
+
+  server.setRequestHandler(CallToolRequestSchema, async (params, callCtx) => {
+    const toolName = params?.name;
+    const toolArgs = params?.arguments ?? {};
+    const entry = server.getRegisteredMap().get(toolName);
+    const dispatchAllowed = toolName !== DISPATCH_TOOL_NAME || hasEnabledAdapter(resolveConfig());
+    if (!entry || !dispatchAllowed) {
+      return {
+        error: {
+          code: -32601,
+          message: `Tool "${String(toolName)}" is not registered or not enabled.`,
+        },
+      };
+    }
+
+    const validation = validateToolArguments(toolName, toolArgs);
+    if (!validation.ok) {
+      return {
+        error: {
+          code: -32602,
+          message: `Invalid arguments for ${toolName}: ${validation.errors.join(" ")}`,
+          data: { errors: validation.errors },
+        },
+      };
+    }
+
+    const progressToken = params?._meta?.progressToken;
+    const metaClientInfo = sanitizeClientInfo(params?._meta?.["modelcontextprotocol/clientInfo"]);
+    const callClientInfo = metaClientInfo ?? clientInfo;
+    const onProgress = buildProgressEmitter(progressToken, callCtx.signal);
+    const startedAt = Date.now();
+
+    try {
+      const toolOutput = await requestQueue.enqueue(
+        () =>
+          entry.handler(
+            toolArgs,
+            buildToolRuntime({
+              signal: callCtx.signal,
+              onProgress,
+              clientInfo: callClientInfo,
+            })
+          ),
+        { signal: callCtx.signal }
+      );
+      if (callCtx.signal.aborted) {
+        return { aborted: true };
+      }
+      return { result: formatToolResponse(toolOutput, toolOutput?.ok === false) };
+    } catch (err) {
+      if (callCtx.signal.aborted) {
+        return { aborted: true };
+      }
+      if (typeof err?.jsonRpcCode === "number") {
+        return { error: { code: err.jsonRpcCode, message: err.message } };
+      }
+      const errorPayload = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+        code: err?.code || "TOOL_EXECUTION_ERROR",
+        provenance: buildProvenanceEnvelope({
+          backend_used: "none",
+          model_used: "none",
+          locality: "local",
+          tier: "fast",
+          escalated: false,
+          escalation_chain: Array.isArray(err?.escalation_chain) ? err.escalation_chain : [],
+          redactions_applied: 0,
+          secret_detected: Boolean(err?.secretDetected),
+          estimated_cost_usd: 0,
+          latency_ms: Date.now() - startedAt,
+        }),
+      };
+      return { result: formatToolResponse(errorPayload, true) };
+    }
+  });
 
   /**
    * Handles a single JSON-RPC 2.0 request or notification object.
@@ -298,104 +414,33 @@ export function createMcpServer(options = {}) {
       }
 
       if (req.method === "tools/list") {
+        const result = await server.getHandler(ListToolsRequestSchema)();
         return reply({
           jsonrpc: "2.0",
           id: req.id,
-          result: { tools: getTools() },
+          result,
         });
       }
 
       if (req.method === "tools/call") {
-        const toolName = req.params?.name;
-        const toolArgs = req.params?.arguments ?? {};
-        const registered = getTools();
-
-        if (!registered.some((t) => t.name === toolName)) {
+        const outcome = await server.getHandler(CallToolRequestSchema)(req.params, {
+          signal: reqController.signal,
+        });
+        if (outcome.aborted) {
+          return null;
+        }
+        if (outcome.error) {
           return reply({
             jsonrpc: "2.0",
             id: req.id,
-            error: {
-              code: -32601,
-              message: `Tool "${String(toolName)}" is not registered or not enabled.`,
-            },
+            error: outcome.error,
           });
         }
-
-        const validation = validateToolArguments(toolName, toolArgs);
-        if (!validation.ok) {
-          return reply({
-            jsonrpc: "2.0",
-            id: req.id,
-            error: {
-              code: -32602,
-              message: `Invalid arguments for ${toolName}: ${validation.errors.join(" ")}`,
-              data: { errors: validation.errors },
-            },
-          });
-        }
-
-        const progressToken = req.params?._meta?.progressToken;
-        const metaClientInfo = sanitizeClientInfo(req.params?._meta?.["modelcontextprotocol/clientInfo"]);
-        const callClientInfo = metaClientInfo ?? clientInfo;
-        const onProgress = buildProgressEmitter(progressToken, reqController.signal);
-        const startedAt = Date.now();
-
-        try {
-          const toolOutput = await requestQueue.enqueue(
-            () =>
-              dispatchTool(toolName, toolArgs, {
-                signal: reqController.signal,
-                onProgress,
-                clientInfo: callClientInfo,
-              }),
-            { signal: reqController.signal }
-          );
-
-          if (reqController.signal.aborted) {
-            return null;
-          }
-
-          return reply({
-            jsonrpc: "2.0",
-            id: req.id,
-            result: formatToolResponse(toolOutput, toolOutput?.ok === false),
-          });
-        } catch (err) {
-          if (reqController.signal.aborted) {
-            return null;
-          }
-          if (typeof err?.jsonRpcCode === "number") {
-            return reply({
-              jsonrpc: "2.0",
-              id: req.id,
-              error: { code: err.jsonRpcCode, message: err.message },
-            });
-          }
-
-          const errorPayload = {
-            ok: false,
-            error: err instanceof Error ? err.message : String(err),
-            code: err?.code || "TOOL_EXECUTION_ERROR",
-            provenance: buildProvenanceEnvelope({
-              backend_used: "none",
-              model_used: "none",
-              locality: "local",
-              tier: "fast",
-              escalated: false,
-              escalation_chain: Array.isArray(err?.escalation_chain) ? err.escalation_chain : [],
-              redactions_applied: 0,
-              secret_detected: Boolean(err?.secretDetected),
-              estimated_cost_usd: 0,
-              latency_ms: Date.now() - startedAt,
-            }),
-          };
-
-          return reply({
-            jsonrpc: "2.0",
-            id: req.id,
-            result: formatToolResponse(errorPayload, true),
-          });
-        }
+        return reply({
+          jsonrpc: "2.0",
+          id: req.id,
+          result: outcome.result,
+        });
       }
 
       return reply({

@@ -114,3 +114,30 @@ test("docs_sync: localized READMEs use path-based lowercase locale links and leg
     assert.equal(fs.existsSync(path.join(REPO_ROOT, removedPath)), false, `${removedPath} must be removed`);
   }
 });
+
+test("docs_sync: PRIVACY.md and Starlight privacy page are synced, accurate, and free of en/em dashes", () => {
+  const rootPrivacyPath = path.join(REPO_ROOT, "PRIVACY.md");
+  const webPrivacyPath = path.join(REPO_ROOT, "website", "src", "content", "docs", "reference", "privacy.md");
+  assert.equal(fs.existsSync(rootPrivacyPath), true, "PRIVACY.md must exist at repo root");
+  assert.equal(fs.existsSync(webPrivacyPath), true, "website/src/content/docs/reference/privacy.md must exist");
+
+  const rootPrivacy = readRepoFile("PRIVACY.md");
+  const webPrivacy = readRepoFile("website/src/content/docs/reference/privacy.md");
+  const astroCfg = readRepoFile("website/astro.config.mjs");
+
+  for (const [label, text] of [
+    ["PRIVACY.md", rootPrivacy],
+    ["website/src/content/docs/reference/privacy.md", webPrivacy],
+  ]) {
+    assert.equal(text.includes("%APPDATA%"), false, `${label} must not cite %APPDATA%`);
+    assert.equal(text.includes("FUSION_NO_UPDATE_CHECK"), false, `${label} must not cite FUSION_NO_UPDATE_CHECK`);
+    assert.equal(/[\u2013\u2014]/.test(text), false, `${label} must not contain en/em dashes`);
+    assert.ok(text.includes("FUSION_DISABLE_UPDATE_CHECK"), `${label} must document FUSION_DISABLE_UPDATE_CHECK`);
+    assert.ok(text.includes("~/.config/fusion-bridge/"), `${label} must document ~/.config/fusion-bridge/`);
+  }
+
+  assert.ok(
+    astroCfg.includes("reference/privacy"),
+    "website/astro.config.mjs must register reference/privacy in sidebar"
+  );
+});

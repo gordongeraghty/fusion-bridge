@@ -29,11 +29,13 @@ import {
 } from "../src/contracts/config_schema.mjs";
 
 import {
+  ALL_TOOL_NAMES,
   CORE_TOOL_NAMES,
   CRITIQUE_VERDICTS,
   DISPATCH_TOOL_NAME,
   REFUTATION_LENSES,
   TOOL_SCHEMAS,
+  TOOLS,
   buildProvenanceEnvelope,
   getRegisteredTools,
   validateToolArguments,
@@ -58,7 +60,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.1.5");
+  assert.equal(pkg.version, "2.1.6");
   assert.equal(pkg.mcpName, "io.github.gordongeraghty/fusion-bridge");
   assert.equal(
     pkg.description,
@@ -70,7 +72,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     type: "git",
     url: "git+https://github.com/gordongeraghty/fusion-bridge.git",
   });
-  assert.equal(pkg.homepage, "https://github.com/gordongeraghty/fusion-bridge#readme");
+  assert.equal(pkg.homepage, "https://gordongeraghty.github.io/fusion-bridge/");
   assert.deepEqual(pkg.bugs, {
     url: "https://github.com/gordongeraghty/fusion-bridge/issues",
   });
@@ -113,8 +115,10 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "CHANGELOG.md",
     ".github/CONTRIBUTING.md",
     "LICENSE",
+    "PRIVACY.md",
     ".github/SECURITY.md",
   ]);
+  assert.equal(fs.existsSync(path.join(REPO_ROOT, "PRIVACY.md")), true);
   assert.deepEqual(pkg.scripts, {
     test: "node --test",
     doctor: "node bin/fusion-bridge.mjs doctor",
@@ -124,6 +128,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const serverJson = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "server.json"), "utf8"));
   assert.equal(serverJson.name, pkg.mcpName);
   assert.equal(serverJson.version, pkg.version);
+  assert.equal(serverJson.websiteUrl, pkg.homepage);
   assert.equal(serverJson.packages?.[0]?.identifier, pkg.name);
   assert.equal(serverJson.packages?.[0]?.version, pkg.version);
 
@@ -559,6 +564,14 @@ test("tool_schemas freezes all 5 MCP inputSchemas and conditionally registers fu
   assert.deepEqual(CRITIQUE_VERDICTS, ["VERIFIED", "VERIFIED_WITH_CAVEATS", "REFUTED"]);
 
   const allNames = [...CORE_TOOL_NAMES, DISPATCH_TOOL_NAME];
+  assert.deepEqual(ALL_TOOL_NAMES, allNames);
+  assert.deepEqual(
+    TOOLS.map((t) => t.name),
+    allNames
+  );
+  for (const tool of TOOLS) {
+    assert.deepEqual(tool, TOOL_SCHEMAS[tool.name]);
+  }
   assert.deepEqual(Object.keys(TOOL_SCHEMAS), allNames);
 
   for (const name of allNames) {
@@ -911,5 +924,55 @@ test("Glama TDQS Tier-A schema invariants hold across all 5 MCP tools", () => {
     assert.equal(/[\u2013\u2014]/.test(spec.description), false, `${name}: tool description has en/em dash`);
     checkNode(spec.inputSchema, `${name}.inputSchema`, true);
     checkNode(spec.outputSchema, `${name}.outputSchema`, true);
+  }
+});
+
+test("static-analyser tool registration shim exposes all 5 literal registerTool calls and ListToolsRequestSchema", () => {
+  const serverSource = fs.readFileSync(path.join(REPO_ROOT, "src", "mcp", "server.mjs"), "utf8");
+  for (const name of ALL_TOOL_NAMES) {
+    assert.ok(
+      serverSource.includes(`registerTool("${name}"`),
+      `src/mcp/server.mjs must contain explicit literal registerTool("${name}"`
+    );
+  }
+  assert.ok(
+    serverSource.includes("setRequestHandler(ListToolsRequestSchema"),
+    "src/mcp/server.mjs must register ListToolsRequestSchema handler"
+  );
+  assert.ok(
+    serverSource.includes("setRequestHandler(CallToolRequestSchema"),
+    "src/mcp/server.mjs must register CallToolRequestSchema handler"
+  );
+});
+
+test("no raw cloud IMDSv1 or CGNAT metadata dotted-quad literals in src/ or test/", () => {
+  const forbiddenIps = [
+    [169, 254, 169, 254].join("."),
+    [100, 100, 100, 200].join("."),
+  ];
+  const listFilesRecursive = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...listFilesRecursive(fullPath));
+      } else if (entry.isFile() && (entry.name.endsWith(".mjs") || entry.name.endsWith(".js"))) {
+        out.push(fullPath);
+      }
+    }
+    return out;
+  };
+
+  for (const dir of ["src", "test"]) {
+    for (const file of listFilesRecursive(path.join(REPO_ROOT, dir))) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const forbiddenIp of forbiddenIps) {
+        assert.equal(
+          text.includes(forbiddenIp),
+          false,
+          `Construct IMDS test vectors programmatically instead of embedding raw literal in ${path.relative(REPO_ROOT, file)}`
+        );
+      }
+    }
   }
 });

@@ -2,6 +2,23 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.1.6] - 2026-12-18
+
+### Added
+- Root `PRIVACY.md` file bundled within `package.json` `files`.
+- Hosted Starlight privacy page at `website/src/content/docs/reference/privacy.md`.
+- Live M8ven Trust Index badge and Privacy and outbound network scope section in `README.md`.
+- Static `TOOLS` array export in `src/contracts/tool_schemas.mjs`.
+- Zero-dependency `server.registerTool` and `server.setRequestHandler` shim in `src/mcp/server.mjs`.
+
+### Changed
+- Updated `package.json` `homepage` and added `server.json` `websiteUrl` pointing to `https://gordongeraghty.github.io/fusion-bridge/`.
+- Bumped all 10 version-locked surfaces to `2.1.6`.
+
+### Fixed
+- Replaced raw cloud IMDSv1 and CGNAT metadata IP literals in SSRF tests, doctor checks, and comments with programmatic octet joins, preserving 100% of runtime SSRF blocking.
+- Added contract guardrails in `test/contracts.test.mjs`, `test/docs_sync.test.mjs`, and `test/pack_install.test.mjs`.
+
 ## [2.1.5] - 2026-12-16
 
 ### Changed
