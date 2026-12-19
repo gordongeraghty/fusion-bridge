@@ -87,7 +87,7 @@ jobs:
       - name: Install website dependencies
         run: npm --prefix website ci
       - name: Install Playwright Chromium
-        run: npx --yes --prefix website playwright install --with-deps chromium
+        run: npm --prefix website exec --no -- playwright install --with-deps chromium
       - name: Build Starlight docs
         run: npm --prefix website run build
       - name: Run Playwright WCAG 2.2 AA & reflow suite
