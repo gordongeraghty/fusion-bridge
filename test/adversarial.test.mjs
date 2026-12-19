@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { DEFAULT_CONFIG, STARTER_PRESETS } from "../src/contracts/config_schema.mjs";
+import { executeAdapter } from "../src/providers/adapter_client.mjs";
 import { callLlm, normalizeImageAttachments } from "../src/providers/llm_client.mjs";
 import { routeAndExecute } from "../src/router/capability_router.mjs";
 import { packContent, packRequestContext } from "../src/router/pack.mjs";
@@ -640,4 +641,71 @@ test("Plane-1 rejects spoofed base64 image magic bytes and falls back to local v
   );
   assert.equal(res.text, "Local vision handled it");
   assert.deepEqual(calledBackends, ["llama-server"]);
+});
+
+test("upstream HTTP 5xx error bodies are redacted without echoing arbitrary markers in llm_client and adapter_client", async () => {
+  const marker = "INJECTED_ERR_MARKER_991";
+
+  await assert.rejects(
+    () =>
+      callLlm(
+        {
+          provider: "openai",
+          baseUrl: "http://127.0.0.1:8080/v1",
+          model: "local-test",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+        },
+        {
+          safeFetch: async () =>
+            new Response(
+              JSON.stringify({ error: { message: `boom ${marker}` } }),
+              { status: 500, headers: { "Content-Type": "application/json" } }
+            ),
+        }
+      ),
+    (err) => {
+      assert.equal(err.status, 500);
+      assert.match(err.message, /HTTP 500/);
+      assert.match(err.message, /Internal Server Error/);
+      assert.equal(err.message.includes(marker), false);
+      assert.equal((err.rawErrorBody || "").includes(marker), false);
+      return true;
+    }
+  );
+
+  await assert.rejects(
+    () =>
+      executeAdapter(
+        {
+          adapter: {
+            id: "remote-http",
+            type: "http",
+            url: "https://compute.example.com/run",
+            enabled: true,
+            capabilities: {
+              modalities: ["compute"],
+              locality: "adapter",
+              cost_tier: "free",
+              tier: "compute",
+            },
+          },
+          operation: "probe",
+          payload: {},
+          confidentialityTier: "public",
+          config: { privacy_mode: "hybrid" },
+        },
+        {
+          safeFetch: async () =>
+            new Response(`upstream crash ${marker}`, { status: 503 }),
+        }
+      ),
+    (err) => {
+      assert.equal(err.status, 503);
+      assert.match(err.message, /status 503/);
+      assert.match(err.message, /Service Unavailable/);
+      assert.equal(err.message.includes(marker), false);
+      return true;
+    }
+  );
 });

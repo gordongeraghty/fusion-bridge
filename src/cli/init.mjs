@@ -11,6 +11,7 @@ import {
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "../safety/ssrf.mjs";
+import { writeFileAtomicWithBackup } from "./atomic_write.mjs";
 import { runHostInit } from "./hosts.mjs";
 
 const CLOUD_KEY_TO_PROVIDER = Object.freeze({
@@ -366,6 +367,8 @@ function applyDetectedCloudProviders(cloudProviders, cloudKeys, cloudSpendOptIn,
  *
  * @param {{
  *   nonInteractive?: boolean,
+ *   yes?: boolean,
+ *   dryRun?: boolean,
  *   preset?: string,
  *   configPath?: string,
  *   overwrite?: boolean,
@@ -403,7 +406,8 @@ export async function runInit(options = {}) {
     });
   }
   const deps = options.deps ?? {};
-  const nonInteractive = Boolean(options.nonInteractive);
+  const nonInteractive = Boolean(options.nonInteractive || options.yes);
+  const dryRun = Boolean(options.dryRun);
   const offline = Boolean(options.offline) || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
   const configPath =
     typeof options.configPath === "string" && options.configPath.trim().length > 0
@@ -423,6 +427,24 @@ export async function runInit(options = {}) {
       configPath,
       errors: [existing.error],
     };
+  }
+
+  if (!nonInteractive) {
+    const hasBufferedInjectedInput =
+      stdin !== process.stdin &&
+      typeof stdin?.readableLength === "number" &&
+      stdin.readableLength > 0;
+    if (!stdin?.isTTY && !hasBufferedInjectedInput) {
+      const msg =
+        "Non-interactive stdin detected (not a TTY). Re-run with --non-interactive (or --yes / -y) and optional --preset <name>.";
+      stderr.write(`Error: ${msg}\n`);
+      return {
+        ok: false,
+        exitCode: 1,
+        configPath,
+        errors: [msg],
+      };
+    }
   }
 
   const existingRaw = existing.raw;
@@ -629,14 +651,17 @@ export async function runInit(options = {}) {
     ...extraFields,
   };
 
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, `${JSON.stringify(finalConfig, null, 2)}\n`, "utf8");
+  if (!dryRun) {
+    writeFileAtomicWithBackup(configPath, `${JSON.stringify(finalConfig, null, 2)}\n`);
+  }
 
   if (options.json) {
     stdout.write(
       `${JSON.stringify(
         {
           ok: true,
+          dry_run: dryRun,
+          wrote: !dryRun,
           config_path: configPath,
           preserved_custom_fields: preserveExisting,
           config: finalConfig,
@@ -647,8 +672,9 @@ export async function runInit(options = {}) {
       )}\n`
     );
   } else {
+    const actionLabel = dryRun ? "Dry run (no files written). Would save" : "Saved";
     stdout.write(
-      `\nSaved Fusion Bridge config (schema_version: ${finalConfig.schema_version}) to ${configPath}\n` +
+      `\n${actionLabel} Fusion Bridge config (schema_version: ${finalConfig.schema_version}) to ${configPath}\n` +
         `Active preset: ${finalConfig.active_preset} | privacy_mode: ${finalConfig.privacy_mode} | cloud_spend_opt_in: ${finalConfig.cloud_spend_opt_in} | max_cost_usd: $${finalConfig.max_cost_usd}\n`
     );
   }
@@ -656,6 +682,8 @@ export async function runInit(options = {}) {
   return {
     ok: true,
     exitCode: 0,
+    dryRun,
+    wrote: !dryRun,
     configPath,
     preservedCustomFields: preserveExisting,
     config: finalConfig,

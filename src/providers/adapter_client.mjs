@@ -6,7 +6,7 @@ import {
   validateAdapterResponse,
 } from "../contracts/adapter_contract.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
-import { sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
+import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
@@ -195,8 +195,14 @@ async function runHttpAdapter(adapter, requestEnvelope, timeoutMs, signal, deps)
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      const clean = normalizeSanitizedText(sanitizeErrFn(errBody, 300));
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
+      const clean =
+        res.status >= 500
+          ? formatUpstreamServerError(res.status)
+          : normalizeSanitizedText(sanitizeErrFn(errBody, 300));
       const err = new Error(`HTTP adapter "${adapter.id}" failed with status ${res.status}: ${clean}`);
       err.status = res.status;
       throw err;
