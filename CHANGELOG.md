@@ -2,6 +2,16 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.2.0] - 2026-12-18
+
+### Added
+- Zero-dependency OpenCode v2.5.1 host init emitter (`fusion-bridge init --host opencode`) generating native `mcp.servers` entries with `"disabled": false`, legacy v1 fallback support, and `test/opencode_host.test.mjs` coverage.
+- Phase 2 OpenCode v2.5.1 operational adoption verification for airlocked local (`FUSION_OFFLINE=1`, `llamacpp/gemma4-26b`) and gated OSS lanes.
+
+### Changed
+- Bumped all 10 version-locked package, MCP Registry, plugin, dashboard, and Starlight website surfaces plus `src/contracts/version.mjs` fallback to `2.2.0` while preserving `"dependencies": {}`.
+- Synchronized local Antigravity plugin installation payload to `v2.2.0` parity.
+
 ## [2.1.6] - 2026-12-18
 
 ### Added

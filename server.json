@@ -3,7 +3,7 @@
   "name": "io.github.gordongeraghty/fusion-bridge",
   "title": "Fusion Bridge",
   "description": "Zero-dependency local-first MCP router, cross-family critique, and Layer-1 safety gate.",
-  "version": "2.1.6",
+  "version": "2.2.0",
   "websiteUrl": "https://gordongeraghty.github.io/fusion-bridge/",
   "repository": {
     "url": "https://github.com/gordongeraghty/fusion-bridge",
@@ -13,7 +13,7 @@
     {
       "registryType": "npm",
       "identifier": "fusion-bridge",
-      "version": "2.1.6",
+      "version": "2.2.0",
       "transport": {
         "type": "stdio"
       }
