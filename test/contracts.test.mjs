@@ -108,6 +108,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "assets/",
     "docs/",
     "plugin.json",
+    "server.json",
     ".claude-plugin/",
     "mcp_config.json",
     "AGENTS.md",
@@ -585,6 +586,7 @@ test("tool_schemas freezes all 5 MCP inputSchemas and conditionally registers fu
     assert.equal(typeof spec.annotations?.openWorldHint, "boolean");
     assert.equal(spec.inputSchema.type, "object");
     assert.equal(spec.inputSchema.additionalProperties, false);
+    assert.equal(spec.outputSchema?.type, "object");
   }
 
   assert.deepEqual(TOOL_SCHEMAS.fusion_delegate.inputSchema.required, ["task"]);

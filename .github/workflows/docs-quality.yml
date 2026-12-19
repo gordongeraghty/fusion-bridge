@@ -48,8 +48,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -61,7 +61,7 @@ jobs:
       - name: Validate HTML
         run: npm --prefix website run lint:html
       - name: Lint Markdown
-        uses: DavidAnson/markdownlint-cli2-action@v25
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25
         with:
           globs: |
             README.md
@@ -78,8 +78,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -87,13 +87,13 @@ jobs:
       - name: Install website dependencies
         run: npm --prefix website ci
       - name: Install Playwright Chromium
-        run: npx --prefix website playwright install --with-deps chromium
+        run: npx --yes --prefix website playwright install --with-deps chromium
       - name: Build Starlight docs
         run: npm --prefix website run build
       - name: Run Playwright WCAG 2.2 AA & reflow suite
         run: npm --prefix website run test:a11y
       - name: Run Vale prose & readability check
-        uses: errata-ai/vale-action@v3
+        uses: errata-ai/vale-action@c8d0903ea2284a85b26b152d5527817dab41f796 # v3
         with:
           files: '["README.md", "docs/README.md", "docs/quick-start.md", "docs/configuration.md", "docs/providers.md", "docs/cli-reference.md", "docs/troubleshooting.md", "docs/ARCHITECTURE.md", "docs/ROADMAP.md", "docs/SECURITY_AND_PORTABILITY.md", "website/src/content/docs/index.mdx", "website/src/content/docs/tutorials", "website/src/content/docs/guides", "website/src/content/docs/reference", "website/src/content/docs/explanation"]'
           min_alert_level: error
@@ -107,16 +107,16 @@ jobs:
       contents: read
       issues: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check external links
         id: lychee
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
         with:
           args: --no-progress --exclude '^(file://)?/fusion-bridge/' --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
           fail: false
       - name: Open issue on broken external links
         if: steps.lychee.outputs.exit_code != 0
-        uses: peter-evans/create-issue-from-file@v6
+        uses: peter-evans/create-issue-from-file@317443de07254248210a7c9e4ecd6633ed4822fa # v6
         with:
           title: "Nightly docs external link check found broken URLs"
           content-filepath: ./lychee/out.md
@@ -127,8 +127,8 @@ jobs:
     if: github.event_name == 'schedule' && github.event.schedule == '0 5 * * 1'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm

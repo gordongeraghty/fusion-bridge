@@ -47,6 +47,7 @@
     "assets/",
     "docs/",
     "plugin.json",
+    "server.json",
     ".claude-plugin/",
     "mcp_config.json",
     "AGENTS.md",

@@ -91,6 +91,10 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
     "Tarball must contain package/PRIVACY.md"
   );
   assert.ok(
+    entries.includes("package/server.json"),
+    "Tarball must contain package/server.json"
+  );
+  assert.ok(
     entries.includes("package/LICENSE"),
     "Tarball must contain package/LICENSE"
   );

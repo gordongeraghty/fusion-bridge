@@ -141,3 +141,20 @@ test("docs_sync: PRIVACY.md and Starlight privacy page are synced, accurate, and
     "website/astro.config.mjs must register reference/privacy in sidebar"
   );
 });
+
+test("docs_sync: Issue #10 robots sitemaps, README badge links, and lychee exclude remain fixed", () => {
+  for (const robotsPath of ["docs/robots.txt", "website/public/robots.txt"]) {
+    const robots = readRepoFile(robotsPath);
+    assert.ok(robots.includes("sitemap-index.xml"), `${robotsPath} must reference sitemap-index.xml`);
+    assert.equal(robots.includes("sitemap.xml"), false, `${robotsPath} must not reference sitemap.xml`);
+  }
+
+  const readme = readRepoFile("README.md");
+  assert.equal(readme.includes("/stargazers"), false, "README.md must not link to /stargazers");
+
+  const docsQuality = readRepoFile(".github/workflows/docs-quality.yml");
+  assert.ok(
+    docsQuality.includes("--exclude '^(file://)?/fusion-bridge/'"),
+    ".github/workflows/docs-quality.yml must preserve lychee --exclude '^(file://)?/fusion-bridge/'"
+  );
+});
