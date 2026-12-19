@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { describe, it } from "node:test";
 import vm from "node:vm";
 import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoints.mjs";
-import { createMcpServer } from "../src/mcp/server.mjs";
+import { createMcpServer, startMcpServer } from "../src/mcp/server.mjs";
 import { validateToolOutput } from "../src/contracts/tool_schemas.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
 import { callLlm } from "../src/providers/llm_client.mjs";
@@ -1705,6 +1706,66 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         assert.equal("continuation_id" in (item.provenance || {}), false);
       }
     } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("ignores malformed JSON and invalid UTF-8 lines over stdio without crashing and handles the next valid message", async () => {
+    const dir = makeTempDir("fusion-stdio-malformed-");
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const cfg = validateConfig({ active_preset: "local-only" }).config;
+    const handle = startMcpServer({
+      input,
+      output,
+      registerSignals: false,
+      config: cfg,
+      configDir: dir,
+    });
+
+    try {
+      const messages = [];
+      let rawOut = "";
+      const initSeen = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("Timed out waiting for initialize response")), 5000);
+        timer.unref?.();
+        output.on("data", (chunk) => {
+          rawOut += chunk.toString("utf8");
+          const parts = rawOut.split("\n");
+          rawOut = parts.pop() || "";
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line) continue;
+            const parsed = JSON.parse(line);
+            messages.push(parsed);
+            if (parsed.id === 42) {
+              clearTimeout(timer);
+              resolve();
+            }
+          }
+        });
+      });
+
+      input.write("{not-json\n");
+      input.write(Buffer.from([0xff, 0xfe, 0x0a]));
+      input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 42, method: "initialize", params: {} })}\n`);
+      await initSeen;
+      input.end();
+
+      for (const msg of messages) {
+        assert.equal(msg.jsonrpc, "2.0");
+        if (msg.error) {
+          assert.equal(msg.error.code, -32700);
+        }
+      }
+      const initMsg = messages.find((m) => m.id === 42);
+      assert.ok(initMsg, "Expected initialize response after malformed input lines");
+      assert.equal(initMsg.result.serverInfo.name, "fusion-bridge");
+      assert.equal(rawOut.trim(), "");
+    } finally {
+      handle.close();
+      input.destroy();
+      output.destroy();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

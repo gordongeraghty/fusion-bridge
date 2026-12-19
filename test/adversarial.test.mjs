@@ -709,3 +709,49 @@ test("upstream HTTP 5xx error bodies are redacted without echoing arbitrary mark
     }
   );
 });
+
+test("CLI adapter stdout cap truncates oversized output (> 10 MB) cleanly without hanging or crashing", async () => {
+  const childScript = [
+    "const chunk = Buffer.alloc(64 * 1024, 0x78);",
+    "const target = 10 * 1024 * 1024 + 1024;",
+    "process.stdout.write('{\"schema_version\":1,\"ok\":true,\"status\":\"ok\",\"result\":{\"pad\":\"');",
+    "let written = 0;",
+    "const writeMore = () => {",
+    "  while (written < target) {",
+    "    const len = Math.min(chunk.length, target - written);",
+    "    written += len;",
+    "    const ok = process.stdout.write(len === chunk.length ? chunk : chunk.subarray(0, len));",
+    "    if (!ok) { process.stdout.once('drain', writeMore); return; }",
+    "  }",
+    "  setTimeout(() => process.stdout.end('\"}}'), 25);",
+    "};",
+    "writeMore();",
+  ].join("\n");
+
+  const adapter = {
+    id: "oversized-stdout",
+    type: "cli",
+    command: process.execPath,
+    args: ["-e", childScript],
+    enabled: true,
+    timeout_ms: 10000,
+    capabilities: { modalities: ["compute"], locality: "local", cost_tier: "free", tier: "compute" },
+  };
+
+  await assert.rejects(
+    () =>
+      executeAdapter({
+        adapter,
+        operation: "probe",
+        payload: {},
+        config: { privacy_mode: "hybrid", allow_adapters: true },
+      }),
+    (err) => {
+      assert.notEqual(err.code, "ADAPTER_TIMEOUT");
+      assert.match(err.message, /oversized-stdout/);
+      assert.match(err.message, /returned invalid JSON/i);
+      assert.ok(err.message.length < 1024, `Expected bounded error message, got length ${err.message.length}`);
+      return true;
+    }
+  );
+});
