@@ -724,6 +724,21 @@ test("validateToolArguments enforces recursive strict schema validation across a
     false
   );
   assert.equal(
+    validateToolArguments("fusion_critique", {
+      content: "   \t\n",
+      lenses: ["correctness"],
+    }).ok,
+    false
+  );
+  assert.equal(
+    validateToolArguments("fusion_critique", {
+      content: "   ",
+      file_paths: ["src/app.mjs"],
+      lenses: ["correctness"],
+    }).ok,
+    true
+  );
+  assert.equal(
     validateToolArguments("fusion_fanout", {
       items: [],
     }).ok,

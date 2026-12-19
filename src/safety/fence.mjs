@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import http from "node:http";
 import { redactSensitiveContent } from "./redact.mjs";
 
 const ANSI_ESCAPE_RE =
@@ -118,4 +119,17 @@ export function sanitizeErrorBody(rawBody, maxLen = 300) {
     return sanitized.slice(0, maxLen);
   }
   return `${sanitized.slice(0, maxLen - 3)}...`;
+}
+
+/**
+ * Formats a concise safe summary for upstream HTTP 5xx responses without echoing raw bodies.
+ *
+ * @param {number} status
+ * @returns {string}
+ */
+export function formatUpstreamServerError(status) {
+  const statusText =
+    (Object.hasOwn(http.STATUS_CODES, status) && http.STATUS_CODES[status]) ||
+    "Upstream Server Error";
+  return `${statusText} (upstream error body redacted)`;
 }

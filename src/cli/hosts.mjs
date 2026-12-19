@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeFileAtomicWithBackup } from "./atomic_write.mjs";
 
 export const SUPPORTED_HOSTS = Object.freeze(["opencode"]);
 export const OPENCODE_SCHEMA_URL = "https://opencode.ai/config.json";
@@ -771,8 +772,7 @@ export async function runHostInit(options = {}) {
   }
 
   if (!dryRun) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, merged.content, "utf8");
+    writeFileAtomicWithBackup(targetPath, merged.content);
   }
 
   if (json) {

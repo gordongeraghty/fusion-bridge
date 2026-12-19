@@ -379,6 +379,8 @@ test("idempotency, --project resolution, and unknown host handling", async () =>
     assert.equal(first.ok, true);
     const afterFirst = fs.readFileSync(first.targetPath, "utf8");
 
+    assert.equal(fs.existsSync(`${first.targetPath}.bak`), false);
+
     const stdout2 = createCaptureStream();
     const stderr2 = createCaptureStream();
     const second = await runHostInit({
@@ -394,6 +396,8 @@ test("idempotency, --project resolution, and unknown host handling", async () =>
     assert.equal(second.exitCode, 0);
     const afterSecond = fs.readFileSync(second.targetPath, "utf8");
     assert.equal(afterSecond, afterFirst);
+    assert.equal(fs.existsSync(`${second.targetPath}.bak`), true);
+    assert.equal(fs.readFileSync(`${second.targetPath}.bak`, "utf8"), afterFirst);
     assert.equal(afterSecond.split('"fusion-bridge":').length - 1, 1);
 
     const badOut = createCaptureStream();
