@@ -112,7 +112,7 @@ jobs:
         id: lychee
         uses: lycheeverse/lychee-action@v2
         with:
-          args: --no-progress --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
+          args: --no-progress --exclude '^(file://)?/fusion-bridge/' --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
           fail: false
       - name: Open issue on broken external links
         if: steps.lychee.outputs.exit_code != 0

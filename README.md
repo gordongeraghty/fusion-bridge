@@ -27,7 +27,7 @@
   <p>
     <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/dm/fusion-bridge?color=1d5fa7&label=npm%20downloads" alt="npm downloads per month"></a>
     <a href="https://www.npmjs.com/package/fusion-bridge"><img src="https://img.shields.io/npm/dt/fusion-bridge?color=1d5fa7&label=total%20downloads" alt="npm total downloads"></a>
-    <a href="https://github.com/gordongeraghty/fusion-bridge/stargazers"><img src="https://img.shields.io/github/stars/gordongeraghty/fusion-bridge?style=flat&color=1d5fa7" alt="GitHub stars"></a>
+    <a href="https://github.com/gordongeraghty/fusion-bridge"><img src="https://img.shields.io/github/stars/gordongeraghty/fusion-bridge?style=flat&color=1d5fa7" alt="GitHub stars"></a>
     <a href="https://github.com/gordongeraghty/fusion-bridge/commits/main"><img src="https://img.shields.io/github/last-commit/gordongeraghty/fusion-bridge?color=1d5fa7" alt="Last commit"></a>
   </p>
   <p>
