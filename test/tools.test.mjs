@@ -1710,7 +1710,7 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     }
   });
 
-  it("ignores malformed JSON and invalid UTF-8 lines over stdio without crashing and handles the next valid message", async () => {
+  it("emits -32700 parse errors for malformed JSON and invalid UTF-8 lines over stdio and handles the next valid message", async () => {
     const dir = makeTempDir("fusion-stdio-malformed-");
     const input = new PassThrough();
     const output = new PassThrough();
@@ -1750,16 +1750,30 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       input.write(Buffer.from([0xff, 0xfe, 0x0a]));
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 42, method: "initialize", params: {} })}\n`);
       await initSeen;
+
+      const sendMalformedLine = async () => {
+        const lineSeen = new Promise((resolve) => handle.rl.once("line", resolve));
+        input.write("{not-json\n");
+        await lineSeen;
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      output.end();
+      await sendMalformedLine();
+      output.destroy();
+      await sendMalformedLine();
       input.end();
 
-      for (const msg of messages) {
-        assert.equal(msg.jsonrpc, "2.0");
-        if (msg.error) {
-          assert.equal(msg.error.code, -32700);
-        }
+      assert.equal(messages.length, 3, `Expected 2 parse errors plus initialize response, got ${messages.length}`);
+      for (const parseErr of messages.slice(0, 2)) {
+        assert.deepEqual(parseErr, {
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        });
       }
-      const initMsg = messages.find((m) => m.id === 42);
-      assert.ok(initMsg, "Expected initialize response after malformed input lines");
+      const initMsg = messages[2];
+      assert.equal(initMsg.jsonrpc, "2.0");
+      assert.equal(initMsg.id, 42);
       assert.equal(initMsg.result.serverInfo.name, "fusion-bridge");
       assert.equal(rawOut.trim(), "");
     } finally {

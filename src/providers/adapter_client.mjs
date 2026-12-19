@@ -64,7 +64,8 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
       stdio: ["pipe", "pipe", "pipe"],
     });
 
-    let stdout = "";
+    const stdoutChunks = [];
+    let stdoutBytes = 0;
     let stderr = "";
     let settled = false;
 
@@ -106,9 +107,12 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
 
     if (proc.stdout) {
       proc.stdout.on("data", (chunk) => {
-        if (stdout.length < MAX_ADAPTER_OUTPUT_BYTES) {
-          stdout += chunk.toString("utf8");
-        }
+        const remaining = MAX_ADAPTER_OUTPUT_BYTES - stdoutBytes;
+        if (remaining <= 0) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+        stdoutChunks.push(slice);
+        stdoutBytes += slice.length;
       });
     }
 
@@ -121,6 +125,7 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
     }
 
     proc.once("close", (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       const trimmed = stdout.trim();
       if (!trimmed) {
         const cleanErr = normalizeSanitizedText(sanitizeErrFn(stderr, 300));
