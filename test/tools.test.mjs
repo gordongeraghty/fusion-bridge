@@ -1348,6 +1348,174 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     }
   });
 
+  it("enforces strict CSP, zero remote/mutation surfaces, and postMessage source/shape guards in dashboard.html", () => {
+    const html = fs.readFileSync(new URL("../assets/dashboard.html", import.meta.url), "utf8");
+    const cspMatch = html.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"\s*\/?>/i);
+    assert.ok(cspMatch, "dashboard.html must declare a Content-Security-Policy meta tag");
+    const csp = cspMatch[1];
+    for (const directive of [
+      "default-src 'none'",
+      "script-src 'unsafe-inline'",
+      "style-src 'unsafe-inline'",
+      "img-src data:",
+      "connect-src 'none'",
+      "form-action 'none'",
+      "base-uri 'none'",
+    ]) {
+      assert.ok(csp.includes(directive), `CSP must include "${directive}"`);
+    }
+
+    assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false, "dashboard.html must have zero remote URLs");
+    assert.equal(
+      /\b(fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\s*\(/.test(html),
+      false,
+      "dashboard.html must not use outbound network APIs"
+    );
+    const toolCallMatches = [
+      ...html.matchAll(/sendRequest\(\s*["']tools\/call["']\s*,\s*\{([^}]*)\}/g),
+    ];
+    assert.equal(toolCallMatches.length, 1, "dashboard.html must contain exactly one tools/call request");
+    assert.match(
+      toolCallMatches[0][1],
+      /\bname\s*:\s*["']fusion_status["']/,
+      "dashboard.html tools/call must invoke only read-only fusion_status"
+    );
+    assert.equal(
+      /["']tools\/call["']/.test(html.replace(toolCallMatches[0][0], "")),
+      false,
+      "dashboard.html must not construct any other tools/call request"
+    );
+    assert.equal(
+      /["'](fusion_delegate|fusion_critique|fusion_fanout|fusion_dispatch)["']/.test(
+        html.slice(html.indexOf("async function refreshStatus"))
+      ),
+      false,
+      "dashboard.html RPC handlers must not reference mutating or offload tools"
+    );
+
+    const scriptOpen = "<script>";
+    const scriptStart = html.indexOf(scriptOpen);
+    const scriptEnd = html.indexOf("</script>", scriptStart + scriptOpen.length);
+    assert.ok(scriptStart !== -1 && scriptEnd !== -1);
+    const scriptBody = html.slice(scriptStart + scriptOpen.length, scriptEnd);
+
+    const makeMockNode = (tagName = "div") => {
+      const node = {
+        tagName: tagName.toUpperCase(),
+        className: "",
+        textContent: "",
+        value: "",
+        type: "",
+        disabled: false,
+        dataset: {},
+        style: { setProperty() {} },
+        children: [],
+        setAttribute() {},
+        addEventListener() {},
+        append(...items) {
+          for (const item of items) {
+            if (typeof item === "string") node.children.push({ textContent: item });
+            else if (item) node.children.push(item);
+          }
+        },
+        replaceChildren(...items) {
+          node.children = [];
+          node.append(...items);
+        },
+      };
+      return node;
+    };
+    const byId = new Map([
+      ["scope-select", Object.assign(makeMockNode("select"), { value: "session" })],
+      ["rate-select", Object.assign(makeMockNode("select"), { value: "3,15" })],
+    ]);
+    const mockDocument = {
+      documentElement: makeMockNode("html"),
+      body: makeMockNode("body"),
+      createElement: (tag) => makeMockNode(tag),
+      getElementById: (id) => {
+        if (!byId.has(id)) byId.set(id, makeMockNode("div"));
+        return byId.get(id);
+      },
+    };
+    const posted = [];
+    const mockParent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+    const listeners = new Map();
+    const mockWindow = {
+      parent: mockParent,
+      addEventListener: (ev, fn) => listeners.set(ev, fn),
+    };
+    vm.runInNewContext(scriptBody, {
+      document: mockDocument,
+      window: mockWindow,
+      setTimeout: () => 0,
+      clearTimeout: () => {},
+      navigator: {},
+    });
+    const onMessage = listeners.get("message");
+    assert.equal(typeof onMessage, "function");
+    posted.length = 0;
+
+    // Reject spoofed/missing sources and malformed JSON-RPC envelopes
+    const validPing = { jsonrpc: "2.0", id: "ping-1", method: "ping" };
+    onMessage({ source: null, data: validPing });
+    onMessage({ source: undefined, data: validPing });
+    onMessage({ source: mockWindow, data: validPing });
+    onMessage({ source: {}, data: validPing });
+    onMessage({ source: mockParent, data: null });
+    onMessage({ source: mockParent, data: [] });
+    onMessage({ source: mockParent, data: { jsonrpc: "1.0", id: "ping-2", method: "ping" } });
+    onMessage({ source: mockParent, data: { jsonrpc: "2.0", id: null, method: "ping" } });
+    onMessage({ source: mockParent, data: { jsonrpc: "2.0", id: 123, method: 99 } });
+    onMessage({
+      source: mockParent,
+      data: {
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-result",
+        params: ["not-an-object"],
+      },
+    });
+    onMessage({
+      source: mockParent,
+      data: {
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-result",
+        params: { structuredContent: null },
+      },
+    });
+    assert.equal(posted.length, 0, "Invalid source or envelope must not trigger postMessage");
+    assert.equal(
+      byId.get("session-badge")?.textContent ?? "",
+      "",
+      "Invalid tool-result must not update DOM"
+    );
+
+    // Accept valid ping and tool-result strictly from window.parent
+    onMessage({ source: mockParent, data: validPing });
+    assert.equal(posted.length, 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(posted[0].msg)), {
+      jsonrpc: "2.0",
+      id: "ping-1",
+      result: {},
+    });
+
+    onMessage({
+      source: mockParent,
+      data: {
+        jsonrpc: "2.0",
+        method: "ui/notifications/tool-result",
+        params: {
+          structuredContent: {
+            active_preset: "local-only",
+            privacy_mode: "local-only",
+            session_id: "sess_parent_ok",
+          },
+        },
+      },
+    });
+    assert.equal(byId.get("session-badge").textContent, "session: sess_parent_ok");
+  });
+
   it("filters placeholder none · none rows from by_model and estimates tokens from offloaded_file_bytes when usage is zero", () => {
     const dir = makeTempDir("fusion-ledger-filter-");
     try {

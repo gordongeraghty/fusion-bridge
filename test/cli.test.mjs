@@ -1230,3 +1230,86 @@ test("writeFileAtomicWithBackup rejects symlink target and symlink .bak without 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("init --json emits structured { ok: false, error } envelopes on early failures", async () => {
+  const tmpDir = makeTempDir("fusion-init-json-errors-");
+  try {
+    const configPath = path.join(tmpDir, "config.json");
+
+    // 1. Non-TTY stdin without --yes / --non-interactive
+    const nonTtyIn = new PassThrough();
+    nonTtyIn.isTTY = false;
+    const nonTtyOut = createCaptureStream();
+    const nonTtyErr = createCaptureStream();
+    const nonTtyCode = await runCli(["init", "--json", "--config", configPath], {
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdin: nonTtyIn,
+      stdout: nonTtyOut.stream,
+      stderr: nonTtyErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(nonTtyCode, 1);
+    assert.equal(nonTtyErr.getText(), "");
+    const nonTtyPayload = JSON.parse(nonTtyOut.getText());
+    assert.equal(nonTtyPayload.ok, false);
+    assert.match(nonTtyPayload.error, /--non-interactive|--yes/);
+
+    // 2. Unknown flag with --json
+    const badFlagOut = createCaptureStream();
+    const badFlagErr = createCaptureStream();
+    const badFlagCode = await runCli(["init", "--not-a-flag", "--json"], {
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badFlagOut.stream,
+      stderr: badFlagErr.stream,
+    });
+    assert.equal(badFlagCode, 1);
+    assert.equal(badFlagErr.getText(), "");
+    const badFlagPayload = JSON.parse(badFlagOut.getText());
+    assert.equal(badFlagPayload.ok, false);
+    assert.match(badFlagPayload.error, /Unknown option/);
+
+    // 3. Unknown preset with --json
+    const badPresetOut = createCaptureStream();
+    const badPresetErr = createCaptureStream();
+    const badPresetRes = await runInit({
+      nonInteractive: true,
+      preset: "no-such-preset",
+      json: true,
+      offline: true,
+      configPath,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badPresetOut.stream,
+      stderr: badPresetErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(badPresetRes.ok, false);
+    assert.equal(badPresetRes.exitCode, 1);
+    assert.equal(badPresetErr.getText(), "");
+    const badPresetPayload = JSON.parse(badPresetOut.getText());
+    assert.equal(badPresetPayload.ok, false);
+    assert.match(badPresetPayload.error, /Unknown preset/);
+
+    // 4. Invalid existing config without --overwrite with --json
+    fs.writeFileSync(configPath, "{broken json", "utf8");
+    const badCfgOut = createCaptureStream();
+    const badCfgErr = createCaptureStream();
+    const badCfgRes = await runInit({
+      nonInteractive: true,
+      json: true,
+      offline: true,
+      configPath,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badCfgOut.stream,
+      stderr: badCfgErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(badCfgRes.ok, false);
+    assert.equal(badCfgRes.exitCode, 1);
+    assert.equal(badCfgErr.getText(), "");
+    const badCfgPayload = JSON.parse(badCfgOut.getText());
+    assert.equal(badCfgPayload.ok, false);
+    assert.match(badCfgPayload.error, /Failed to parse existing config/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';" />
   <title>Fusion Bridge Telemetry</title>
   <style>
     :root {
@@ -877,32 +878,50 @@
       });
 
       window.addEventListener("message", (event) => {
-        if (window.parent && window.parent !== window && event.source && event.source !== window.parent) return;
+        if (!event || !window.parent || event.source !== window.parent) return;
         const msg = event.data;
-        if (!msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+        if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0") return;
 
-        if (msg.id !== undefined && pending.has(msg.id)) {
+        const hasValidId =
+          typeof msg.id === "string" || (typeof msg.id === "number" && Number.isFinite(msg.id));
+        if (hasValidId && pending.has(msg.id)) {
+          const hasResult = Object.prototype.hasOwnProperty.call(msg, "result");
+          const hasError = Object.prototype.hasOwnProperty.call(msg, "error");
+          if (!hasResult && !hasError) return;
           const p = pending.get(msg.id);
           pending.delete(msg.id);
-          if (msg.error) p.reject(msg.error);
+          if (hasError && msg.error !== undefined && msg.error !== null) p.reject(msg.error);
           else p.resolve(msg.result);
           return;
         }
 
-        if (msg.method === "ping" && msg.id !== undefined) {
+        if (typeof msg.method !== "string") return;
+
+        if (msg.method === "ping" && hasValidId) {
           postRpc({ jsonrpc: "2.0", id: msg.id, result: {} });
           return;
         }
 
-        if (msg.method === "ui/notifications/tool-result" && msg.params) {
-          const sc = msg.params.structuredContent || msg.params;
-          if (sc && typeof sc === "object") {
+        if (
+          msg.method === "ui/notifications/tool-result" &&
+          msg.params &&
+          typeof msg.params === "object" &&
+          !Array.isArray(msg.params)
+        ) {
+          const sc =
+            msg.params.structuredContent !== undefined ? msg.params.structuredContent : msg.params;
+          if (sc && typeof sc === "object" && !Array.isArray(sc)) {
             applyStatusPayload(sc);
           }
           return;
         }
 
-        if (msg.method === "ui/notifications/host-context-changed" && msg.params) {
+        if (
+          msg.method === "ui/notifications/host-context-changed" &&
+          msg.params &&
+          typeof msg.params === "object" &&
+          !Array.isArray(msg.params)
+        ) {
           applyHostContext(msg.params);
         }
       });

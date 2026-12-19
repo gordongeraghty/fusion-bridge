@@ -754,7 +754,11 @@ export async function runHostInit(options = {}) {
 
   if (!SUPPORTED_HOSTS.includes(host)) {
     const msg = `Unknown host "${options.host}". Supported hosts: ${SUPPORTED_HOSTS.join(", ")}.`;
-    stderr.write(`Error: ${msg}\n`);
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: false, error: msg, errors: [msg] }, null, 2)}\n`);
+    } else {
+      stderr.write(`Error: ${msg}\n`);
+    }
     return { ok: false, exitCode: 1, errors: [msg] };
   }
 
@@ -767,7 +771,17 @@ export async function runHostInit(options = {}) {
   });
 
   if (!merged.ok) {
-    stderr.write(`Error: ${merged.error}\n`);
+    if (json) {
+      stdout.write(
+        `${JSON.stringify(
+          { ok: false, error: merged.error, errors: [merged.error], target_path: targetPath },
+          null,
+          2
+        )}\n`
+      );
+    } else {
+      stderr.write(`Error: ${merged.error}\n`);
+    }
     return { ok: false, exitCode: 1, targetPath, errors: [merged.error] };
   }
 

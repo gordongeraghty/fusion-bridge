@@ -385,6 +385,26 @@ function applyDetectedCloudProviders(cloudProviders, cloudKeys, cloudSpendOptIn,
  *   }
  * }} [options]
  */
+function writeInitError({ json, stdout, stderr, error, errors, stderrText, configPath, discovery }) {
+  if (json) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          ok: false,
+          error,
+          errors,
+          ...(configPath ? { config_path: configPath } : {}),
+          ...(discovery ? { discovery } : {}),
+        },
+        null,
+        2
+      )}\n`
+    );
+  } else {
+    stderr.write(stderrText ?? `Error: ${error}\n`);
+  }
+}
+
 export async function runInit(options = {}) {
   const env = options.env ?? process.env;
   const stdin = options.stdin ?? process.stdin;
@@ -420,7 +440,15 @@ export async function runInit(options = {}) {
 
   const existing = readExistingConfigFile(configPath);
   if (existing.error && !options.overwrite) {
-    stderr.write(`Error: ${existing.error}\nPass --overwrite to replace the invalid file.\n`);
+    writeInitError({
+      json: options.json,
+      stdout,
+      stderr,
+      error: existing.error,
+      errors: [existing.error],
+      stderrText: `Error: ${existing.error}\nPass --overwrite to replace the invalid file.\n`,
+      configPath,
+    });
     return {
       ok: false,
       exitCode: 1,
@@ -437,7 +465,14 @@ export async function runInit(options = {}) {
     if (!stdin?.isTTY && !hasBufferedInjectedInput) {
       const msg =
         "Non-interactive stdin detected (not a TTY). Re-run with --non-interactive (or --yes / -y) and optional --preset <name>.";
-      stderr.write(`Error: ${msg}\n`);
+      writeInitError({
+        json: options.json,
+        stdout,
+        stderr,
+        error: msg,
+        errors: [msg],
+        configPath,
+      });
       return {
         ok: false,
         exitCode: 1,
@@ -490,7 +525,15 @@ export async function runInit(options = {}) {
   if (nonInteractive) {
     if (!Object.hasOwn(availablePresets, selectedPreset)) {
       const msg = `Unknown preset "${selectedPreset}". Available presets: ${presetNames.join(", ")}.`;
-      stderr.write(`Error: ${msg}\n`);
+      writeInitError({
+        json: options.json,
+        stdout,
+        stderr,
+        error: msg,
+        errors: [msg],
+        configPath,
+        discovery,
+      });
       return { ok: false, exitCode: 1, configPath, discovery, errors: [msg] };
     }
     const presetDef = availablePresets[selectedPreset];
@@ -520,7 +563,15 @@ export async function runInit(options = {}) {
           selectedPreset = presetAnswer;
         } else {
           const msg = `Unknown preset "${presetAnswer}". Available presets: ${presetNames.join(", ")}.`;
-          stderr.write(`Error: ${msg}\n`);
+          writeInitError({
+            json: options.json,
+            stdout,
+            stderr,
+            error: msg,
+            errors: [msg],
+            configPath,
+            discovery,
+          });
           return { ok: false, exitCode: 1, configPath, discovery, errors: [msg] };
         }
       }
@@ -634,7 +685,16 @@ export async function runInit(options = {}) {
 
   const validation = validateConfig(mergedRaw);
   if (!validation.ok) {
-    stderr.write(`Error: Generated config failed validation: ${validation.errors.join(" ")}\n`);
+    const msg = `Generated config failed validation: ${validation.errors.join(" ")}`;
+    writeInitError({
+      json: options.json,
+      stdout,
+      stderr,
+      error: msg,
+      errors: validation.errors,
+      configPath,
+      discovery,
+    });
     return {
       ok: false,
       exitCode: 1,
