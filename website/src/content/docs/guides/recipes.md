@@ -3,7 +3,7 @@ title: Community Recipes
 description: Copy-pasteable workflow recipes for local-only dev, budget-hybrid escalation, multi-cloud critique, and compute adapters.
 ---
 
-Four tested workflows built around `fusion-bridge` presets and MCP tools.
+Five tested workflows built around `fusion-bridge` presets and MCP tools.
 
 ## Recipe 1: $0.00 local-first daily dev loop (`local-only`)
 
@@ -28,3 +28,9 @@ Four tested workflows built around `fusion-bridge` presets and MCP tools.
 
 1. Configure a CLI or HTTP adapter in `config.json` using the [Compute Adapters guide](/fusion-bridge/guides/compute-adapters/).
 2. Run `fusion_dispatch` with `dry_run: true` first to validate routing and spend against `max_cost_usd`, then submit `dry_run: false`.
+
+## Recipe 5: Airlocked non-TTY OpenCode runner (`init --host opencode --project --offline`)
+
+1. Preview and write a project-scoped `opencode.jsonc` with `FUSION_OFFLINE=1`: `npx -y fusion-bridge@latest init --host opencode --project --offline --dry-run` (drop `--dry-run` to write).
+2. Pin `model` and `agents.title.model` to the same `llamacpp/*` model ID when running `llama-server --models-max 1`.
+3. Run non-TTY single-shot commands with `CI=1 FORCE_COLOR=0 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_LSP_DOWNLOAD=1 opencode run --standalone "..."`, then verify with `fusion-bridge doctor --offline`.

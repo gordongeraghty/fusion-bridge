@@ -81,6 +81,29 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 
 ---
 
+## Recipe 5: Airlocked Non-TTY OpenCode Runner (`init --host opencode --project --offline`)
+
+**Goal:** Wire a repository-scoped OpenCode v2 `opencode.jsonc` to local `fusion-bridge` in offline mode and run non-interactive single-shot commands safely from CI or agent shells.
+
+- **Preset:** `local-only` with `FUSION_OFFLINE=1`
+- **Setup:**
+  ```bash
+  # Preview project-scoped OpenCode v2 config with FUSION_OFFLINE=1
+  npx -y fusion-bridge@latest init --host opencode --project --offline --dry-run
+
+  # Write ./opencode.jsonc atomically (preserves existing JSONC comments)
+  npx -y fusion-bridge@latest init --host opencode --project --offline
+  ```
+- **Workflow:**
+  1. Pin `model` and `agents.title.model` (or `small_model`) to the same `llamacpp/*` model ID when running `llama-server --models-max 1` to avoid VRAM swap thrashing.
+  2. Run a non-TTY single-shot command with network fetches disabled:
+     ```bash
+     CI=1 FORCE_COLOR=0 OPENCODE_DISABLE_MODELS_FETCH=1 OPENCODE_DISABLE_LSP_DOWNLOAD=1 opencode run --standalone "Run fusion_status and summarize local headroom."
+     ```
+- **Verification:** Run `npx -y fusion-bridge@latest doctor --offline` and confirm the `OpenCode Host MCP Config` check passes with zero syntax or pinning issues.
+
+---
+
 ## Contributing a New Recipe
 
 Want to share a workflow recipe? See [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md) and include:

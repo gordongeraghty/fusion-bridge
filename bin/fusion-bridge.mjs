@@ -40,7 +40,7 @@ export function formatHelpText() {
     "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
     "  --non-interactive    Run init without interactive prompts (alias: -y, --yes)",
     "  --overwrite          Allow init to overwrite existing custom config fields",
-    "  --offline            Skip network/endpoint/update probes during doctor/status/init",
+    "  --offline            Skip network probes during doctor/status/init; set FUSION_OFFLINE=1 for host init",
     "  --refresh            Force live endpoint/adapter probe during status",
     "  --session            Filter stats to the most recent MCP session",
     "  --all                Show all-time stats across all recorded sessions",

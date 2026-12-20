@@ -15,6 +15,7 @@ import { evaluateAirlock } from "../safety/airlock.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 import { parseCritiqueVerdict } from "../tools/critique.mjs";
+import { detectHostConfigs } from "./hosts.mjs";
 
 const tok = (...parts) => parts.join("");
 
@@ -414,6 +415,68 @@ function runCritiqueParserCheck(parseCritiqueFn) {
   };
 }
 
+function runOpenCodeHostCheck({ cwd, homeDir, env, deps }) {
+  const detectFn = deps.detectHostConfigs ?? detectHostConfigs;
+  const resolvedHome =
+    homeDir ??
+    (process.platform === "win32"
+      ? env?.USERPROFILE ?? env?.HOME
+      : env?.HOME ?? env?.USERPROFILE);
+  const detected = detectFn({ cwd, homeDir: resolvedHome, env });
+  const configs = detected?.opencode?.configs || [];
+
+  if (!detected?.opencode?.detected || configs.length === 0) {
+    return {
+      id: "opencode-host-config",
+      name: "OpenCode Host MCP Config",
+      status: "skipped",
+      ok: true,
+      details:
+        "No OpenCode config detected (run 'fusion-bridge init --host opencode' to generate one).",
+      remediation: null,
+    };
+  }
+
+  const issues = [];
+  const warnings = [];
+  let wiredCount = 0;
+  for (const cfg of configs) {
+    const label = cfg.scope ? `${cfg.scope}:${cfg.path}` : cfg.path;
+    if (cfg.has_fusion_bridge) {
+      wiredCount += 1;
+    }
+    for (const issue of cfg.issues || []) {
+      issues.push(`${label}: ${issue}`);
+    }
+    for (const warn of cfg.warnings || []) {
+      warnings.push(`${label}: ${warn}`);
+    }
+  }
+
+  const ok = issues.length === 0;
+  const wireNote =
+    wiredCount === 0
+      ? " (no fusion-bridge entry yet; run 'fusion-bridge init --host opencode')"
+      : ` (${wiredCount}/${configs.length} wired to fusion-bridge)`;
+  const warnNote = warnings.length > 0 ? ` Warnings: ${warnings.join(" | ")}` : "";
+
+  return {
+    id: "opencode-host-config",
+    name: "OpenCode Host MCP Config",
+    status: ok ? "pass" : "fail",
+    ok,
+    details: ok
+      ? `Validated ${configs.length} OpenCode config(s)${wireNote}.${warnNote}`
+      : `OpenCode config check failed: ${issues.join("; ")}`,
+    remediation: ok
+      ? null
+      : 'Fix the reported OpenCode JSON/JSONC issues or run "fusion-bridge init --host opencode --dry-run" to inspect the expected v2 mcp.servers block.',
+    data: {
+      configs,
+    },
+  };
+}
+
 async function runLiveEndpointsAndAdaptersCheck({ config, env, offline, deps }) {
   if (offline) {
     return {
@@ -694,6 +757,16 @@ export async function runDoctor(options = {}) {
 
   // (d) Structured JSON critique parser verification
   checks.push(runCritiqueParserCheck(deps.parseCritiqueVerdict ?? parseCritiqueVerdict));
+
+  // (d2) Optional OpenCode host MCP config check (read-only, skipped when absent)
+  checks.push(
+    runOpenCodeHostCheck({
+      cwd: options.cwd,
+      homeDir: options.homeDir,
+      env,
+      deps,
+    })
+  );
 
   // (e) Local endpoint/model + configured adapter probe
   checks.push(
