@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor } from "../src/cli/doctor.mjs";
 import { runInit } from "../src/cli/init.mjs";
+import { runServices } from "../src/cli/services.mjs";
 import { runStats } from "../src/cli/stats.mjs";
 import { loadConfig } from "../src/contracts/config_schema.mjs";
 import { getRegisteredTools } from "../src/contracts/tool_schemas.mjs";
@@ -13,7 +14,7 @@ import { checkForUpdates } from "../src/observability/update_check.mjs";
 import { isOfflineMode } from "../src/safety/offline.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
-const SUPPORTED_COMMANDS = new Set(["serve", "init", "doctor", "status", "stats"]);
+const SUPPORTED_COMMANDS = new Set(["serve", "init", "services", "doctor", "status", "stats"]);
 
 export const CLI_VERSION = readPackageVersion();
 
@@ -27,6 +28,7 @@ export function formatHelpText() {
     "Commands:",
     "  serve            Start local stdio MCP server (default)",
     "  init             Run optional interactive machine scan and config setup",
+    "  services         List, enable, or disable composable service bricks",
     "  doctor           Run Layer-1 safety, schema, parser, and reachability self-tests",
     "  status           Print active preset, policy state, hardware, tools, and update notice",
     "  stats            Show cost savings, context avoided, and per-model usage from ledger",
@@ -35,7 +37,10 @@ export function formatHelpText() {
     "  --config <path>      Override path to config.json",
     "  --host <name>        Generate MCP config for a host client (opencode)",
     "  --llama-url <url>    Override FUSION_LLAMA_URL for generated host config",
-    "  --dry-run            Print host config output without writing files",
+    "  --dry-run            Print host/services config output without writing files",
+    "  --allow-cloud        Allow services enable to switch privacy_mode from local-only to hybrid",
+    "  --opt-in-spend       Allow services enable on paid cloud bricks to set cloud_spend_opt_in=true",
+    "  --max-cost-usd <n>   Optional spend cap override when enabling paid cloud bricks",
     "  --project            Write host config to current working directory",
     "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
     "  --non-interactive    Run init without interactive prompts (alias: -y, --yes)",
@@ -74,6 +79,9 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     llamaUrl: null,
     dryRun: false,
     project: false,
+    allowCloud: false,
+    optInSpend: false,
+    maxCostUsd: undefined,
   };
   const positionals = [];
   const unknownFlags = [];
@@ -97,6 +105,25 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
       flags.dryRun = true;
     } else if (arg === "--project") {
       flags.project = true;
+    } else if (arg === "--allow-cloud") {
+      flags.allowCloud = true;
+    } else if (arg === "--opt-in-spend") {
+      flags.optInSpend = true;
+    } else if (arg === "--max-cost-usd") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        missingValueFlags.push("--max-cost-usd");
+      } else {
+        flags.maxCostUsd = Number(next);
+        i += 1;
+      }
+    } else if (arg.startsWith("--max-cost-usd=")) {
+      const val = arg.slice("--max-cost-usd=".length);
+      if (!val) {
+        missingValueFlags.push("--max-cost-usd");
+      } else {
+        flags.maxCostUsd = Number(val);
+      }
     } else if (arg === "--host") {
       const next = argv[i + 1];
       if (!next || next.startsWith("-")) {
@@ -232,7 +259,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const env = io.env ?? process.env;
   const deps = io.deps ?? {};
 
-  const { command, flags, unknownFlags, missingValueFlags } = parseCliArgs(argv);
+  const { command, flags, positionals, unknownFlags, missingValueFlags } = parseCliArgs(argv);
 
   if (flags.help) {
     stdout.write(formatHelpText());
@@ -301,6 +328,25 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       json: flags.json,
       env,
       stdin,
+      stdout,
+      stderr,
+      deps,
+    });
+    return result.exitCode;
+  }
+
+  if (command === "services") {
+    const result = await runServices({
+      action: positionals[1] || "list",
+      targets: positionals.slice(2),
+      configPath,
+      dryRun: flags.dryRun,
+      allowCloud: flags.allowCloud,
+      optInSpend: flags.optInSpend,
+      maxCostUsd: flags.maxCostUsd,
+      offline: flags.offline,
+      json: flags.json,
+      env,
       stdout,
       stderr,
       deps,

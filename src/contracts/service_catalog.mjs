@@ -1,0 +1,439 @@
+import { DEFAULT_CONFIG, validateConfig } from "./config_schema.mjs";
+
+function deepFreeze(obj) {
+  if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
+    return obj;
+  }
+  Object.freeze(obj);
+  for (const value of Object.values(obj)) {
+    deepFreeze(value);
+  }
+  return obj;
+}
+
+export const ROUTING_ROLES = Object.freeze(["fast", "deep", "critique", "fallback"]);
+
+/**
+ * Composable, zero-dependency Service Bricks registry.
+ * Stores metadata and api_key_env references only (zero plaintext secrets).
+ */
+export const SERVICE_BRICKS = deepFreeze([
+  {
+    id: "llama-server",
+    label: "llama.cpp Router (local)",
+    kind: "local",
+    locality: "local",
+    backend: "llama-server",
+    base_url: "http://127.0.0.1:8080/v1",
+    cost_tier: "free",
+    public_only: false,
+    billing_isolation: "airgapped",
+    num_ctx: 65536,
+    default_models: { fast: "gemma4-26b", deep: "qwen3.8-27b" },
+  },
+  {
+    id: "ollama",
+    label: "Ollama (local)",
+    kind: "local",
+    locality: "local",
+    backend: "ollama",
+    base_url: "http://127.0.0.1:11434/v1",
+    cost_tier: "free",
+    public_only: false,
+    billing_isolation: "airgapped",
+    num_ctx: 32768,
+    default_models: { fast: "", deep: "" },
+  },
+  {
+    id: "lm-studio",
+    label: "LM Studio (local)",
+    kind: "local",
+    locality: "local",
+    backend: "lm-studio",
+    base_url: "http://127.0.0.1:1234/v1",
+    cost_tier: "free",
+    public_only: false,
+    billing_isolation: "airgapped",
+    num_ctx: 32768,
+    default_models: { fast: "", deep: "" },
+  },
+  {
+    id: "vllm",
+    label: "vLLM (local)",
+    kind: "local",
+    locality: "local",
+    backend: "vllm",
+    base_url: "http://127.0.0.1:8000/v1",
+    cost_tier: "free",
+    public_only: false,
+    billing_isolation: "airgapped",
+    num_ctx: 32768,
+    default_models: { fast: "", deep: "" },
+  },
+  {
+    id: "openrouter-free",
+    provider_key: "openrouter",
+    label: "OpenRouter Free (public only)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://openrouter.ai/api/v1",
+    api_key_env: "OPENROUTER_API_KEY",
+    model: "openrouter/free",
+    frontier_model: "",
+    cost_tier: "free",
+    frontier_cost_tier: "free",
+    public_only: true,
+    billing_isolation: "free_logged",
+  },
+  {
+    id: "groq-free",
+    provider_key: "groq",
+    label: "Groq Free (public only)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://api.groq.com/openai/v1",
+    api_key_env: "GROQ_API_KEY",
+    model: "llama-3.3-70b-versatile",
+    frontier_model: "",
+    cost_tier: "free",
+    frontier_cost_tier: "free",
+    public_only: true,
+    billing_isolation: "free_logged",
+  },
+  {
+    id: "nvidia-nim",
+    provider_key: "nvidia",
+    label: "NVIDIA NIM Free (public only)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://integrate.nvidia.com/v1",
+    api_key_env: "NVIDIA_API_KEY",
+    model: "meta/llama-3.3-70b-instruct",
+    frontier_model: "",
+    cost_tier: "free",
+    frontier_cost_tier: "free",
+    public_only: true,
+    billing_isolation: "free_logged",
+  },
+  {
+    id: "openai",
+    provider_key: "openai",
+    label: "OpenAI API (paid commercial)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://api.openai.com/v1",
+    api_key_env: "OPENAI_API_KEY",
+    model: "gpt-4.1-mini",
+    frontier_model: "gpt-4.1",
+    cost_tier: "low",
+    frontier_cost_tier: "frontier",
+    public_only: false,
+    billing_isolation: "commercial_zdr",
+  },
+  {
+    id: "anthropic",
+    provider_key: "anthropic",
+    label: "Anthropic API (paid commercial)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://api.anthropic.com/v1",
+    api_key_env: "ANTHROPIC_API_KEY",
+    model: "claude-3-5-haiku-latest",
+    frontier_model: "claude-sonnet-4-20250514",
+    cost_tier: "low",
+    frontier_cost_tier: "frontier",
+    public_only: false,
+    billing_isolation: "commercial_zdr",
+  },
+  {
+    id: "gemini",
+    provider_key: "gemini",
+    label: "Gemini API (paid commercial)",
+    kind: "cloud",
+    locality: "cloud",
+    base_url: "https://generativelanguage.googleapis.com/v1beta",
+    api_key_env: "GEMINI_API_KEY",
+    model: "gemini-2.5-flash",
+    frontier_model: "gemini-2.5-pro",
+    cost_tier: "low",
+    frontier_cost_tier: "frontier",
+    public_only: false,
+    billing_isolation: "commercial_zdr",
+  },
+]);
+
+const BRICK_BY_ID = new Map(SERVICE_BRICKS.map((b) => [b.id, b]));
+
+export function listServiceBricks() {
+  return SERVICE_BRICKS;
+}
+
+export function getServiceBrick(id) {
+  if (typeof id !== "string") return null;
+  return BRICK_BY_ID.get(id.trim().toLowerCase()) || null;
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasEnvKey(env, envKey) {
+  if (!envKey || !env) return false;
+  const val = env[envKey];
+  return typeof val === "string" && val.trim().length > 0;
+}
+
+/**
+ * Pure read-only status projection of all Service Bricks against config, probed endpoints, and env presence.
+ * Never returns secret values.
+ */
+export function resolveEnabledServices(
+  config = DEFAULT_CONFIG,
+  { endpoints = [], env = process.env } = {}
+) {
+  const localBackends = Array.isArray(config?.local_backends) ? config.local_backends : [];
+  const cloudProviders = isPlainObject(config?.cloud_providers) ? config.cloud_providers : {};
+  const epById = new Map();
+  for (const ep of Array.isArray(endpoints) ? endpoints : []) {
+    if (ep?.id) epById.set(ep.id, ep);
+  }
+
+  return SERVICE_BRICKS.map((brick) => {
+    if (brick.kind === "local") {
+      const cfgEntry = localBackends.find((b) => b && b.id === brick.id) || null;
+      const probed = epById.get(brick.id) || null;
+      const enabled = cfgEntry ? cfgEntry.enabled !== false : false;
+      const reachable = Boolean(probed?.reachable);
+      const models = Array.isArray(probed?.model_ids)
+        ? probed.model_ids
+        : [cfgEntry?.fast_model, cfgEntry?.deep_model].filter(Boolean);
+      return {
+        id: brick.id,
+        label: brick.label,
+        kind: brick.kind,
+        locality: brick.locality,
+        cost_tier: brick.cost_tier,
+        public_only: brick.public_only,
+        billing_isolation: brick.billing_isolation,
+        enabled,
+        key_present: true,
+        reachable,
+        ready: enabled && reachable,
+        base_url: cfgEntry?.base_url || brick.base_url,
+        api_key_env: null,
+        models,
+      };
+    }
+
+    const providerKey = brick.provider_key || brick.id;
+    const cfgEntry = cloudProviders[providerKey] || null;
+    const enabled = Boolean(cfgEntry?.enabled);
+    const keyPresent = hasEnvKey(env, cfgEntry?.api_key_env || brick.api_key_env);
+    const models = [cfgEntry?.model || brick.model, cfgEntry?.frontier_model || brick.frontier_model].filter(
+      Boolean
+    );
+    const effectiveCostTier = cfgEntry?.cost_tier || brick.cost_tier;
+    const effectivePublicOnly =
+      brick.cost_tier === "free"
+        ? true
+        : cfgEntry?.public_only !== undefined
+          ? Boolean(cfgEntry.public_only)
+          : brick.public_only;
+
+    return {
+      id: brick.id,
+      label: brick.label,
+      kind: brick.kind,
+      locality: brick.locality,
+      cost_tier: effectiveCostTier,
+      public_only: effectivePublicOnly,
+      billing_isolation: brick.billing_isolation,
+      enabled,
+      key_present: keyPresent,
+      reachable: enabled && keyPresent,
+      ready: enabled && keyPresent && config?.privacy_mode !== "local-only",
+      base_url: cfgEntry?.base_url || brick.base_url,
+      api_key_env: cfgEntry?.api_key_env || brick.api_key_env,
+      models,
+    };
+  });
+}
+
+function hasEnabledPaidCloudProvider(cloudProviders) {
+  if (!isPlainObject(cloudProviders)) return false;
+  for (const entry of Object.values(cloudProviders)) {
+    if (!entry || entry.enabled !== true) continue;
+    const tier = typeof entry.cost_tier === "string" ? entry.cost_tier.toLowerCase() : "low";
+    if (tier !== "free") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Deterministically enables or disables one or more Service Bricks while enforcing
+ * billing-tier isolation, public_only free-tier airlocks, and $0.00 default spend locks.
+ */
+export function applyServiceBrickToggle(
+  rawConfig = DEFAULT_CONFIG,
+  serviceIds = [],
+  { enable = true, allowCloud = false, optInSpend = false, maxCostUsd } = {}
+) {
+  const ids = Array.isArray(serviceIds)
+    ? serviceIds.map((s) => String(s ?? "").trim().toLowerCase()).filter(Boolean)
+    : [];
+
+  if (ids.length === 0) {
+    return {
+      ok: false,
+      errors: ["At least one service brick id is required."],
+      warnings: [],
+      changed: [],
+      config: null,
+    };
+  }
+
+  const unknown = ids.filter((id) => !BRICK_BY_ID.has(id));
+  if (unknown.length > 0) {
+    return {
+      ok: false,
+      errors: [
+        `Unknown service brick(s): ${unknown.join(", ")}. Available: ${SERVICE_BRICKS.map((b) => b.id).join(", ")}.`,
+      ],
+      warnings: [],
+      changed: [],
+      config: null,
+    };
+  }
+
+  const next = structuredClone(isPlainObject(rawConfig) ? rawConfig : DEFAULT_CONFIG);
+  if (!Array.isArray(next.local_backends)) {
+    next.local_backends = structuredClone(DEFAULT_CONFIG.local_backends);
+  }
+  if (!isPlainObject(next.cloud_providers)) {
+    next.cloud_providers = structuredClone(DEFAULT_CONFIG.cloud_providers);
+  }
+
+  const warnings = [];
+  const changed = [];
+  let enabledAnyCloud = false;
+  let enabledAnyPaidCloud = false;
+
+  for (const id of new Set(ids)) {
+    const brick = BRICK_BY_ID.get(id);
+    if (brick.kind === "local") {
+      const idx = next.local_backends.findIndex((b) => b && b.id === brick.id);
+      if (idx !== -1) {
+        next.local_backends[idx] = {
+          ...next.local_backends[idx],
+          enabled: Boolean(enable),
+        };
+      } else {
+        next.local_backends.push({
+          id: brick.id,
+          backend: brick.backend,
+          base_url: brick.base_url,
+          enabled: Boolean(enable),
+          auto_manage: false,
+          idle_stop_ms: 900000,
+          num_ctx: brick.num_ctx,
+          ...(brick.backend === "llama-server"
+            ? { llama_server_exe: "llama-server", llama_models_preset: "", llama_models_max: 1 }
+            : {}),
+          fast_model: brick.default_models.fast,
+          deep_model: brick.default_models.deep,
+        });
+      }
+      changed.push({ id: brick.id, enabled: Boolean(enable), kind: "local" });
+      continue;
+    }
+
+    const providerKey = brick.provider_key || brick.id;
+    const prev = isPlainObject(next.cloud_providers[providerKey])
+      ? next.cloud_providers[providerKey]
+      : {};
+    const isFree = brick.cost_tier === "free";
+
+    next.cloud_providers[providerKey] = {
+      enabled: Boolean(enable),
+      base_url: prev.base_url || brick.base_url,
+      model: prev.model || brick.model,
+      frontier_model: prev.frontier_model !== undefined ? prev.frontier_model : brick.frontier_model,
+      api_key_env: prev.api_key_env || brick.api_key_env,
+      cost_tier: isFree ? "free" : prev.cost_tier || brick.cost_tier,
+      frontier_cost_tier: isFree
+        ? "free"
+        : prev.frontier_cost_tier || brick.frontier_cost_tier,
+      // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
+      public_only: isFree
+        ? true
+        : prev.public_only !== undefined
+          ? Boolean(prev.public_only)
+          : brick.public_only,
+      ...(prev.context_window !== undefined ? { context_window: prev.context_window } : {}),
+      ...(prev.frontier_context_window !== undefined
+        ? { frontier_context_window: prev.frontier_context_window }
+        : {}),
+    };
+
+    if (enable) {
+      enabledAnyCloud = true;
+      if (!isFree) {
+        enabledAnyPaidCloud = true;
+      }
+    }
+    changed.push({ id: brick.id, enabled: Boolean(enable), kind: "cloud" });
+  }
+
+  // Enforce airlock & spend-cap invariants
+  if (enabledAnyCloud && (next.privacy_mode || "local-only") === "local-only") {
+    if (allowCloud) {
+      next.privacy_mode = "hybrid";
+    } else {
+      warnings.push(
+        'privacy_mode remains "local-only"; pass --allow-cloud (or set privacy_mode: "hybrid") before cloud bricks can egress.'
+      );
+    }
+  }
+
+  const paidEnabled = hasEnabledPaidCloudProvider(next.cloud_providers);
+  if (enable && enabledAnyPaidCloud) {
+    if (optInSpend) {
+      next.cloud_spend_opt_in = true;
+      next.max_cost_usd =
+        typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd) && maxCostUsd >= 0
+          ? maxCostUsd
+          : typeof next.max_cost_usd === "number" && Number.isFinite(next.max_cost_usd) && next.max_cost_usd > 0
+            ? next.max_cost_usd
+            : 0.5;
+    } else if (!next.cloud_spend_opt_in) {
+      warnings.push(
+        "Paid cloud brick enabled without --opt-in-spend; cloud_spend_opt_in remains false and max_cost_usd remains $0.00."
+      );
+    }
+  } else if (!paidEnabled && !optInSpend) {
+    // Only local or free-tier bricks are enabled: deterministically lock spend cap to $0.00.
+    next.cloud_spend_opt_in = false;
+    next.max_cost_usd = 0.0;
+  }
+
+  const validation = validateConfig(next);
+  if (!validation.ok) {
+    return {
+      ok: false,
+      errors: validation.errors,
+      warnings,
+      changed,
+      config: null,
+    };
+  }
+
+  return {
+    ok: true,
+    errors: [],
+    warnings,
+    changed,
+    config: validation.config,
+  };
+}

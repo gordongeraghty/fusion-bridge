@@ -98,6 +98,12 @@ Setting any key other than `parallel` or `cpu_only` also adds the KV cache and c
 
 - Cloud backend `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`) and `enforce_zdr` (`boolean`): free providers default fail-closed to `public_only: true` until you declare `"no_training"` or `"zdr"`. `data_retention: "trains_or_logs"` cannot set `public_only: false`. On OpenRouter (`openrouter.ai`), `data_retention: "zdr"` auto-enables `enforce_zdr: true` and sends `provider: { zdr: true, data_collection: "deny" }` on the wire; `data_retention: "no_training"` sends `provider: { data_collection: "deny" }`. `confidential`, `local_only`, detected secrets, and uninspected images stay blocked on all cloud backends.
 
+## Service bricks and optional `roles` (`schema_version: 1`)
+
+- Manage bricks via `fusion-bridge services list|enable|disable` with billing isolation (`airgapped`, `free_logged`, `commercial_zdr`).
+- Free cloud bricks (`openrouter-free`, `groq-free`, `nvidia-nim`) are locked to `public_only: true` and keep `max_cost_usd: 0.0` when no paid provider is active.
+- Optional `roles` (`fast`, `deep`, `critique`, `fallback`) promote eligible candidates only after Layer-1 airlock, budget, secret, and VRAM gates pass.
+
 ## Environment overrides
 
 | Variable | Purpose |

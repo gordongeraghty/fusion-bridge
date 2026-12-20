@@ -59,6 +59,9 @@ function hasCustomConfigFields(existingRaw) {
   if (Array.isArray(existingRaw.adapters) && existingRaw.adapters.length > 0) {
     return true;
   }
+  if (isPlainObject(existingRaw.roles) && Object.keys(existingRaw.roles).length > 0) {
+    return true;
+  }
   const knownSchemaKeys = new Set([
     ...Object.keys(DEFAULT_CONFIG),
     "allow_adapters",
@@ -673,6 +676,9 @@ export async function runInit(options = {}) {
       preserveExisting && Array.isArray(existingRaw.adapters)
         ? deepClone(existingRaw.adapters)
         : [],
+    ...(preserveExisting && isPlainObject(existingRaw.roles)
+      ? { roles: deepClone(existingRaw.roles) }
+      : {}),
   };
 
   if (customAddition) {

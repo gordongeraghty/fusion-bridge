@@ -23,6 +23,12 @@ fusion-bridge doctor --offline
 fusion-bridge status
 fusion-bridge status --json
 
+# Manage composable service bricks and billing-tier isolation
+fusion-bridge services list --offline
+fusion-bridge services enable ollama
+fusion-bridge services enable openrouter-free --allow-cloud --dry-run
+fusion-bridge services disable openrouter-free
+
 # Print cost savings, context avoided, and per-model usage from ledger.jsonl
 fusion-bridge stats --session
 fusion-bridge stats --days 7

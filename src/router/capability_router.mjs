@@ -574,10 +574,50 @@ export function applyContextFloorGuard({
   };
 }
 
+function matchesRoleBinding(candidate, binding) {
+  if (!candidate || !binding || typeof binding !== "object") return false;
+  if (binding.backend_id && candidate.backend_id !== binding.backend_id) {
+    return false;
+  }
+  if (binding.model && candidate.model !== binding.model) {
+    return false;
+  }
+  return Boolean(binding.backend_id || binding.model);
+}
+
+/**
+ * Resolves the optional role binding for a routed request (applied only after Layer-1 gates).
+ */
+export function resolveRolePreference({ toolName = "fusion_delegate", effectiveTier = "fast", roles = null } = {}) {
+  if (!roles || typeof roles !== "object") {
+    return { roleName: null, roleBinding: null, fallbackBinding: null };
+  }
+  const fallbackBinding =
+    roles.fallback && typeof roles.fallback === "object" ? roles.fallback : null;
+
+  if (toolName === "fusion_critique" && roles.critique && typeof roles.critique === "object") {
+    return { roleName: "critique", roleBinding: roles.critique, fallbackBinding };
+  }
+  if (roles[effectiveTier] && typeof roles[effectiveTier] === "object") {
+    return { roleName: effectiveTier, roleBinding: roles[effectiveTier], fallbackBinding };
+  }
+  return { roleName: null, roleBinding: null, fallbackBinding };
+}
+
 /**
  * Orders eligible candidates cheap-first starting from effectiveTier for escalation ladder dispatch.
  */
-export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalate = false, maxEscalations = 2, preferCloud = false } = {}) {
+export function buildEscalationPlan(
+  eligibleCandidates,
+  effectiveTier,
+  {
+    escalate = false,
+    maxEscalations = 2,
+    preferCloud = false,
+    roleBinding = null,
+    fallbackBinding = null,
+  } = {}
+) {
   const minRank = TIER_ORDER[effectiveTier] ?? 0;
 
   // Prefer candidates at or above effectiveTier; fallback to any eligible if none >= effectiveTier
@@ -587,6 +627,12 @@ export function buildEscalationPlan(eligibleCandidates, effectiveTier, { escalat
   }
 
   pool.sort((a, b) => {
+    const aRole = matchesRoleBinding(a, roleBinding) ? 0 : 1;
+    const bRole = matchesRoleBinding(b, roleBinding) ? 0 : 1;
+    if (aRole !== bRole) return aRole - bRole;
+    const aFb = matchesRoleBinding(a, fallbackBinding) ? 0 : 1;
+    const bFb = matchesRoleBinding(b, fallbackBinding) ? 0 : 1;
+    if (aFb !== bFb && aRole === 1 && bRole === 1) return aFb - bFb;
     const tierDiff = (TIER_ORDER[a.tier] ?? 0) - (TIER_ORDER[b.tier] ?? 0);
     if (tierDiff !== 0) return tierDiff;
     if (preferCloud && a.locality !== b.locality) {
@@ -805,10 +851,20 @@ export async function routeAndExecute(request, runtime = {}) {
   const allowEscalation = Boolean(escalate);
   const preferCloudOnBattery =
     hardware?.power_source === "battery" && config?.on_battery_policy === "prefer_cloud";
+  const hasExplicitPin = Boolean(backendId || modelOverride);
+  const { roleName, roleBinding, fallbackBinding } = hasExplicitPin
+    ? { roleName: null, roleBinding: null, fallbackBinding: null }
+    : resolveRolePreference({
+        toolName,
+        effectiveTier: floorDecision.effectiveTier,
+        roles: config.roles,
+      });
   const plan = buildEscalationPlan(eligible, floorDecision.effectiveTier, {
     escalate: allowEscalation,
     maxEscalations: effectiveMaxEscalations,
     preferCloud: preferCloudOnBattery,
+    roleBinding,
+    fallbackBinding,
   });
 
   // When modelOverride names an eligible candidate, promote it to the front so its configured tier label is preserved
@@ -832,12 +888,18 @@ export async function routeAndExecute(request, runtime = {}) {
 
   // Safe transient transport failover peers (same locality, non-increasing cost_tier) when escalate=false
   const primaryCandidate = plan[0];
+  const routingReasonWithRole =
+    roleName && matchesRoleBinding(primaryCandidate, roleBinding)
+      ? `${routingReason}+role:${roleName}`
+      : routingReason;
   const transportFailoverPeers =
     !allowEscalation && primaryCandidate && effectiveMaxEscalations > 0
       ? buildEscalationPlan(eligible, floorDecision.effectiveTier, {
           escalate: true,
           maxEscalations: effectiveMaxEscalations,
           preferCloud: preferCloudOnBattery,
+          roleBinding,
+          fallbackBinding,
         })
           .slice(1)
           .filter(
@@ -982,7 +1044,7 @@ export async function routeAndExecute(request, runtime = {}) {
             model: activeModel,
             locality: candidate.locality,
             tier: candidate.tier,
-            routing_reason: routingReason,
+            routing_reason: routingReasonWithRole,
             offloaded_file_bytes: offloadedFileBytes,
             task_label: taskLabel,
             ok: false,
@@ -1112,7 +1174,7 @@ export async function routeAndExecute(request, runtime = {}) {
             model: res.model || activeModel,
             locality: candidate.locality,
             tier: candidate.tier,
-            routing_reason: routingReason,
+            routing_reason: routingReasonWithRole,
             offloaded_file_bytes: offloadedFileBytes,
             task_label: taskLabel,
             ok: true,
@@ -1147,7 +1209,7 @@ export async function routeAndExecute(request, runtime = {}) {
           model: res.model || activeModel,
           locality: candidate.locality,
           tier: candidate.tier,
-          routing_reason: routingReason,
+          routing_reason: routingReasonWithRole,
           offloaded_file_bytes: offloadedFileBytes,
           task_label: taskLabel,
           ok: true,
@@ -1175,7 +1237,7 @@ export async function routeAndExecute(request, runtime = {}) {
         escalation_chain: escalationChain,
         context_floor_bumped: floorDecision.contextFloorBumped,
         context_floor_reason: floorDecision.bumpReason,
-        routing_reason: routingReason,
+        routing_reason: routingReasonWithRole,
         packed: lastPackedMeta.packed,
         dropped_files: lastPackedMeta.droppedFiles,
         redactions_applied: redactionsApplied,
@@ -1223,7 +1285,7 @@ export async function routeAndExecute(request, runtime = {}) {
           model: activeModel,
           locality: candidate.locality,
           tier: candidate.tier,
-          routing_reason: routingReason,
+          routing_reason: routingReasonWithRole,
           offloaded_file_bytes: offloadedFileBytes,
           task_label: taskLabel,
           ok: false,
@@ -1268,7 +1330,7 @@ export async function routeAndExecute(request, runtime = {}) {
       escalation_chain: escalationChain,
       context_floor_bumped: floorDecision.contextFloorBumped,
       context_floor_reason: floorDecision.bumpReason,
-      routing_reason: routingReason,
+      routing_reason: routingReasonWithRole,
       packed: lastPackedMeta.packed,
       dropped_files: lastPackedMeta.droppedFiles,
       redactions_applied: redactionsApplied,

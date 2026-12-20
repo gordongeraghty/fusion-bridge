@@ -16,6 +16,9 @@ fusion-bridge init --host opencode --project --offline --dry-run # Preview offli
 fusion-bridge doctor           # Layer-1 safety + live endpoint probe
 fusion-bridge doctor --offline # Air-gapped Layer-1 safety self-test
 fusion-bridge status --json    # Hardware, endpoints, and telemetry JSON
+fusion-bridge services list --offline # List composable service bricks and billing isolation
+fusion-bridge services enable ollama   # Enable a local or cloud brick (--allow-cloud/--opt-in-spend)
+fusion-bridge services disable ollama  # Disable a brick (locks $0.00 when no paid cloud remains)
 fusion-bridge stats --session  # Latest session savings and model breakdown
 fusion-bridge stats --days 7   # 7-day savings window
 fusion-bridge stats --all      # All-time ledger summary
