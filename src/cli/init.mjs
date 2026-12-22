@@ -11,6 +11,7 @@ import {
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "../safety/ssrf.mjs";
+import { writeFileAtomicWithBackup } from "./atomic_write.mjs";
 import { runHostInit } from "./hosts.mjs";
 
 const CLOUD_KEY_TO_PROVIDER = Object.freeze({
@@ -366,6 +367,8 @@ function applyDetectedCloudProviders(cloudProviders, cloudKeys, cloudSpendOptIn,
  *
  * @param {{
  *   nonInteractive?: boolean,
+ *   yes?: boolean,
+ *   dryRun?: boolean,
  *   preset?: string,
  *   configPath?: string,
  *   overwrite?: boolean,
@@ -382,6 +385,26 @@ function applyDetectedCloudProviders(cloudProviders, cloudKeys, cloudSpendOptIn,
  *   }
  * }} [options]
  */
+function writeInitError({ json, stdout, stderr, error, errors, stderrText, configPath, discovery }) {
+  if (json) {
+    stdout.write(
+      `${JSON.stringify(
+        {
+          ok: false,
+          error,
+          errors,
+          ...(configPath ? { config_path: configPath } : {}),
+          ...(discovery ? { discovery } : {}),
+        },
+        null,
+        2
+      )}\n`
+    );
+  } else {
+    stderr.write(stderrText ?? `Error: ${error}\n`);
+  }
+}
+
 export async function runInit(options = {}) {
   const env = options.env ?? process.env;
   const stdin = options.stdin ?? process.stdin;
@@ -403,7 +426,8 @@ export async function runInit(options = {}) {
     });
   }
   const deps = options.deps ?? {};
-  const nonInteractive = Boolean(options.nonInteractive);
+  const nonInteractive = Boolean(options.nonInteractive || options.yes);
+  const dryRun = Boolean(options.dryRun);
   const offline = Boolean(options.offline) || String(env?.FUSION_OFFLINE ?? "").trim() === "1";
   const configPath =
     typeof options.configPath === "string" && options.configPath.trim().length > 0
@@ -416,13 +440,46 @@ export async function runInit(options = {}) {
 
   const existing = readExistingConfigFile(configPath);
   if (existing.error && !options.overwrite) {
-    stderr.write(`Error: ${existing.error}\nPass --overwrite to replace the invalid file.\n`);
+    writeInitError({
+      json: options.json,
+      stdout,
+      stderr,
+      error: existing.error,
+      errors: [existing.error],
+      stderrText: `Error: ${existing.error}\nPass --overwrite to replace the invalid file.\n`,
+      configPath,
+    });
     return {
       ok: false,
       exitCode: 1,
       configPath,
       errors: [existing.error],
     };
+  }
+
+  if (!nonInteractive) {
+    const hasBufferedInjectedInput =
+      stdin !== process.stdin &&
+      typeof stdin?.readableLength === "number" &&
+      stdin.readableLength > 0;
+    if (!stdin?.isTTY && !hasBufferedInjectedInput) {
+      const msg =
+        "Non-interactive stdin detected (not a TTY). Re-run with --non-interactive (or --yes / -y) and optional --preset <name>.";
+      writeInitError({
+        json: options.json,
+        stdout,
+        stderr,
+        error: msg,
+        errors: [msg],
+        configPath,
+      });
+      return {
+        ok: false,
+        exitCode: 1,
+        configPath,
+        errors: [msg],
+      };
+    }
   }
 
   const existingRaw = existing.raw;
@@ -468,7 +525,15 @@ export async function runInit(options = {}) {
   if (nonInteractive) {
     if (!Object.hasOwn(availablePresets, selectedPreset)) {
       const msg = `Unknown preset "${selectedPreset}". Available presets: ${presetNames.join(", ")}.`;
-      stderr.write(`Error: ${msg}\n`);
+      writeInitError({
+        json: options.json,
+        stdout,
+        stderr,
+        error: msg,
+        errors: [msg],
+        configPath,
+        discovery,
+      });
       return { ok: false, exitCode: 1, configPath, discovery, errors: [msg] };
     }
     const presetDef = availablePresets[selectedPreset];
@@ -498,7 +563,15 @@ export async function runInit(options = {}) {
           selectedPreset = presetAnswer;
         } else {
           const msg = `Unknown preset "${presetAnswer}". Available presets: ${presetNames.join(", ")}.`;
-          stderr.write(`Error: ${msg}\n`);
+          writeInitError({
+            json: options.json,
+            stdout,
+            stderr,
+            error: msg,
+            errors: [msg],
+            configPath,
+            discovery,
+          });
           return { ok: false, exitCode: 1, configPath, discovery, errors: [msg] };
         }
       }
@@ -612,7 +685,16 @@ export async function runInit(options = {}) {
 
   const validation = validateConfig(mergedRaw);
   if (!validation.ok) {
-    stderr.write(`Error: Generated config failed validation: ${validation.errors.join(" ")}\n`);
+    const msg = `Generated config failed validation: ${validation.errors.join(" ")}`;
+    writeInitError({
+      json: options.json,
+      stdout,
+      stderr,
+      error: msg,
+      errors: validation.errors,
+      configPath,
+      discovery,
+    });
     return {
       ok: false,
       exitCode: 1,
@@ -629,14 +711,17 @@ export async function runInit(options = {}) {
     ...extraFields,
   };
 
-  fs.mkdirSync(path.dirname(configPath), { recursive: true });
-  fs.writeFileSync(configPath, `${JSON.stringify(finalConfig, null, 2)}\n`, "utf8");
+  if (!dryRun) {
+    writeFileAtomicWithBackup(configPath, `${JSON.stringify(finalConfig, null, 2)}\n`);
+  }
 
   if (options.json) {
     stdout.write(
       `${JSON.stringify(
         {
           ok: true,
+          dry_run: dryRun,
+          wrote: !dryRun,
           config_path: configPath,
           preserved_custom_fields: preserveExisting,
           config: finalConfig,
@@ -647,8 +732,9 @@ export async function runInit(options = {}) {
       )}\n`
     );
   } else {
+    const actionLabel = dryRun ? "Dry run (no files written). Would save" : "Saved";
     stdout.write(
-      `\nSaved Fusion Bridge config (schema_version: ${finalConfig.schema_version}) to ${configPath}\n` +
+      `\n${actionLabel} Fusion Bridge config (schema_version: ${finalConfig.schema_version}) to ${configPath}\n` +
         `Active preset: ${finalConfig.active_preset} | privacy_mode: ${finalConfig.privacy_mode} | cloud_spend_opt_in: ${finalConfig.cloud_spend_opt_in} | max_cost_usd: $${finalConfig.max_cost_usd}\n`
     );
   }
@@ -656,6 +742,8 @@ export async function runInit(options = {}) {
   return {
     ok: true,
     exitCode: 0,
+    dryRun,
+    wrote: !dryRun,
     configPath,
     preservedCustomFields: preserveExisting,
     config: finalConfig,

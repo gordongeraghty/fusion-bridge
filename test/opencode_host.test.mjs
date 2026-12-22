@@ -379,6 +379,8 @@ test("idempotency, --project resolution, and unknown host handling", async () =>
     assert.equal(first.ok, true);
     const afterFirst = fs.readFileSync(first.targetPath, "utf8");
 
+    assert.equal(fs.existsSync(`${first.targetPath}.bak`), false);
+
     const stdout2 = createCaptureStream();
     const stderr2 = createCaptureStream();
     const second = await runHostInit({
@@ -394,6 +396,8 @@ test("idempotency, --project resolution, and unknown host handling", async () =>
     assert.equal(second.exitCode, 0);
     const afterSecond = fs.readFileSync(second.targetPath, "utf8");
     assert.equal(afterSecond, afterFirst);
+    assert.equal(fs.existsSync(`${second.targetPath}.bak`), true);
+    assert.equal(fs.readFileSync(`${second.targetPath}.bak`, "utf8"), afterFirst);
     assert.equal(afterSecond.split('"fusion-bridge":').length - 1, 1);
 
     const badOut = createCaptureStream();
@@ -575,6 +579,96 @@ test("runHostInit supports json:true and refuses to overwrite malformed opencode
     assert.equal(failRes.exitCode, 1);
     assert.match(errStream.getText(), /Error:/);
     assert.equal(fs.readFileSync(badPath, "utf8"), badContent);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("--llama-url wiring and --json error envelopes for init --host", async () => {
+  const parsed = parseCliArgs(["init", "--host", "opencode", "--llama-url", "http://127.0.0.1:8080", "--dry-run", "--json"]);
+  assert.equal(parsed.flags.llamaUrl, "http://127.0.0.1:8080");
+  assert.deepEqual(parsed.missingValueFlags, []);
+
+  const parsedEq = parseCliArgs(["init", "--host", "opencode", "--llama-url=http://127.0.0.1:8081"]);
+  assert.equal(parsedEq.flags.llamaUrl, "http://127.0.0.1:8081");
+
+  const parsedMissing = parseCliArgs(["init", "--host", "opencode", "--llama-url", "--json"]);
+  assert.deepEqual(parsedMissing.missingValueFlags, ["--llama-url"]);
+  assert.equal(parsedMissing.flags.json, true);
+
+  const parsedEmptyEq = parseCliArgs(["init", "--host", "opencode", "--llama-url=", "--json"]);
+  assert.deepEqual(parsedEmptyEq.missingValueFlags, ["--llama-url"]);
+  assert.equal(parsedEmptyEq.flags.json, true);
+
+  const tmpDir = makeTempDir();
+  try {
+    const okOut = createCaptureStream();
+    const okErr = createCaptureStream();
+    const okCode = await runCli(
+      ["init", "--host", "opencode", "--llama-url", "http://127.0.0.1:8080", "--dry-run", "--json"],
+      {
+        env: { HOME: tmpDir, USERPROFILE: tmpDir },
+        stdout: okOut.stream,
+        stderr: okErr.stream,
+      }
+    );
+    assert.equal(okCode, 0);
+    assert.equal(okErr.getText(), "");
+    const okPayload = JSON.parse(okOut.getText());
+    assert.equal(okPayload.ok, true);
+    assert.equal(okPayload.dry_run, true);
+    assert.equal(okPayload.wrote, false);
+    assert.equal(
+      okPayload.config.mcp.servers["fusion-bridge"].environment.FUSION_LLAMA_URL,
+      "http://127.0.0.1:8080"
+    );
+
+    const missOut = createCaptureStream();
+    const missErr = createCaptureStream();
+    const missCode = await runCli(["init", "--host", "opencode", "--llama-url", "--json"], {
+      env: { HOME: tmpDir, USERPROFILE: tmpDir },
+      stdout: missOut.stream,
+      stderr: missErr.stream,
+    });
+    assert.equal(missCode, 1);
+    assert.equal(missErr.getText(), "");
+    const missPayload = JSON.parse(missOut.getText());
+    assert.equal(missPayload.ok, false);
+    assert.match(missPayload.error, /--llama-url/);
+
+    const badHostOut = createCaptureStream();
+    const badHostErr = createCaptureStream();
+    const badHostCode = await runCli(["init", "--host", "invalid-host", "--json"], {
+      env: { HOME: tmpDir, USERPROFILE: tmpDir },
+      stdout: badHostOut.stream,
+      stderr: badHostErr.stream,
+    });
+    assert.equal(badHostCode, 1);
+    assert.equal(badHostErr.getText(), "");
+    const badHostPayload = JSON.parse(badHostOut.getText());
+    assert.equal(badHostPayload.ok, false);
+    assert.match(badHostPayload.error, /Unknown host/);
+
+    const configDir = path.join(tmpDir, ".config", "opencode");
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.writeFileSync(path.join(configDir, "opencode.jsonc"), '{ "mcp": { // unclosed ', "utf8");
+    const badJsoncOut = createCaptureStream();
+    const badJsoncErr = createCaptureStream();
+    const badJsoncRes = await runHostInit({
+      host: "opencode",
+      homeDir: tmpDir,
+      json: true,
+      env: {},
+      stdout: badJsoncOut.stream,
+      stderr: badJsoncErr.stream,
+    });
+    assert.equal(badJsoncRes.ok, false);
+    assert.equal(badJsoncRes.exitCode, 1);
+    assert.equal(badJsoncErr.getText(), "");
+    const badJsoncPayload = JSON.parse(badJsoncOut.getText());
+    assert.equal(badJsoncPayload.ok, false);
+    assert.equal(typeof badJsoncPayload.error, "string");
+    assert.ok(badJsoncPayload.error.length > 0);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
