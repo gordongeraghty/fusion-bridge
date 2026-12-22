@@ -356,6 +356,40 @@ export function verifyFindingAnchors(findings = [], content = "") {
   });
 }
 
+/**
+ * Enforces the <= 150 LOC unified-diff hunk ceiling for critique review fidelity (FB-04).
+ */
+export function enforceCritiqueHunkCeiling(content = "", { maxChangedLines = 150 } = {}) {
+  const raw = String(content ?? "");
+  if (!raw || !raw.includes("diff --git ")) {
+    return { text: raw, changedLines: 0, exceeded: false, maxChangedLines };
+  }
+  const lines = raw.split(/\r?\n/);
+  const kept = [];
+  let changedLines = 0;
+  let truncatedLines = 0;
+  for (const line of lines) {
+    const isDelta = /^[+-](?![+-]{2})/.test(line);
+    if (isDelta) {
+      changedLines += 1;
+      if (changedLines > maxChangedLines) {
+        truncatedLines += 1;
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+  if (truncatedLines > 0) {
+    kept.push(`[HUNK_CEILING_${maxChangedLines}_LOC_EXCEEDED: truncated_changed_lines=${truncatedLines}]`);
+  }
+  return {
+    text: kept.join("\n"),
+    changedLines,
+    exceeded: truncatedLines > 0,
+    maxChangedLines,
+  };
+}
+
 function applyAnchorGatingToParsed(parsed, content = "") {
   const hasContent = typeof content === "string" && content.trim().length > 0;
   const rawFindings = Array.isArray(parsed?.findings) ? parsed.findings : [];
@@ -367,16 +401,18 @@ function applyAnchorGatingToParsed(parsed, content = "") {
       }));
 
   const gatedFindings = anchoredFindings.map((f) => {
-    if (f.severity === "P0" && f.anchored === false) {
+    if (f.anchored === false) {
       return {
         ...f,
-        severity: "P1",
+        severity: f.severity === "P0" ? "P1" : f.severity,
         anchored: false,
+        quarantine_tag: "UNVERIFIED_ANCHOR",
       };
     }
     return f;
   });
 
+  const verificationNeeded = gatedFindings.some((f) => f.anchored === false);
   let effectiveVerdict = parsed?.verdict || "VERIFIED_WITH_CAVEATS";
   if (
     effectiveVerdict === "REFUTED" &&
@@ -390,7 +426,102 @@ function applyAnchorGatingToParsed(parsed, content = "") {
     ...parsed,
     verdict: effectiveVerdict,
     findings: gatedFindings,
+    verification_needed: verificationNeeded,
   };
+}
+
+const TEST_FILE_RE =
+  /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go)$|(?:^|\/)conftest\.py$/i;
+const TEST_SKIP_OR_FOCUS_RE =
+  /\b(?:it|test|describe|context)\.(?:only|skip)\s*\(|\b(?:fit|fdescribe|xit|xdescribe|xtest)\s*\(|\bpytest\.skip\s*\(|@pytest\.mark\.skip(?:if)?\b|@unittest\.skip\w*\b|\bt\.Skip(?:Now)?\s*\(/;
+const EMPTY_CATCH_SAME_LINE_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}|\bexcept\b[^:\n]*:\s*pass\b/;
+const CATCH_OPEN_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*$/;
+const EXCEPT_OPEN_RE = /^\s*except\b[^:\n]*:\s*$/;
+
+/**
+ * Advisory-only reward-hacking heuristics over added diff lines (Rajan arXiv:2606.16062: LLM-generated tests carry
+ * a 61.9% defect rate). Flags test-file edits, `.only` / `pytest.skip` style skips, and empty exception handlers.
+ * Never rejects: every warning has severity "advisory" and the result sets verification_needed so a real test
+ * run, not this regex, stays the authority. Pure; does not change the critique verdict.
+ * @returns {{advisory: true, verification_needed: boolean, warnings: Array<{code: string, severity: "advisory", file: string|null, line: number|null, count: number, message: string}>}}
+ */
+export function detectAdvisoryTestExploitWarnings(diffText = "") {
+  const text = typeof diffText === "string" ? diffText : "";
+  const found = new Map();
+  const add = (code, file, line, message) => {
+    const key = `${code}|${file ?? ""}`;
+    const prev = found.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      found.set(key, { code, severity: "advisory", file: file ?? null, line: line ?? null, count: 1, message });
+    }
+  };
+
+  let file = null;
+  let newLine = null;
+  let pendingOpen = null; // "catch" | "except" awaiting a body line
+  for (const raw of text.split(/\r?\n/)) {
+    const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(raw);
+    if (gitHeader) {
+      file = gitHeader[2];
+      newLine = null;
+      pendingOpen = null;
+      if (TEST_FILE_RE.test(file)) {
+        add("TEST_FILE_EDIT", file, null, "Diff edits a test file; confirm the change does not weaken assertions.");
+      }
+      continue;
+    }
+    if (raw.startsWith("+++ ")) {
+      const target = raw.slice(4);
+      const clean = target.startsWith("b/") ? target.slice(2) : target;
+      if (clean && clean !== "/dev/null") {
+        file = clean;
+        if (TEST_FILE_RE.test(file)) {
+          add("TEST_FILE_EDIT", file, null, "Diff edits a test file; confirm the change does not weaken assertions.");
+        }
+      }
+      continue;
+    }
+    if (raw.startsWith("--- ")) continue;
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      pendingOpen = null;
+      continue;
+    }
+    if (raw.startsWith("+")) {
+      const line = raw.slice(1);
+      if (TEST_SKIP_OR_FOCUS_RE.test(line)) {
+        add("TEST_SKIP_OR_FOCUS", file, newLine, "Added line focuses (.only) or skips a test; the suite may silently run fewer tests.");
+      }
+      if (EMPTY_CATCH_SAME_LINE_RE.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (pendingOpen === "catch" && /^\s*\}/.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (pendingOpen === "except" && /^\s*pass\s*$/.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (CATCH_OPEN_RE.test(line)) {
+        pendingOpen = "catch";
+      } else if (EXCEPT_OPEN_RE.test(line)) {
+        pendingOpen = "except";
+      } else {
+        pendingOpen = null;
+      }
+      if (newLine !== null) newLine += 1;
+    } else if (raw.startsWith(" ")) {
+      pendingOpen = null;
+      if (newLine !== null) newLine += 1;
+    } else if (!raw.startsWith("-")) {
+      pendingOpen = null;
+    }
+  }
+
+  const warnings = [...found.values()];
+  return { advisory: true, verification_needed: warnings.length > 0, warnings };
 }
 
 /**
@@ -456,9 +587,14 @@ export function arbitrateCritiques(critics = [], options = {}) {
     .map((c) => c.parsed.summary)
     .filter(Boolean);
 
+  const verificationNeeded =
+    allFindings.some((f) => f.anchored === false || f.quarantine_tag === "UNVERIFIED_ANCHOR") ||
+    gatedCritics.some((c) => Boolean(c.parsed.verification_needed));
+
   return {
     verdict: overallVerdict,
     agreement,
+    verification_needed: verificationNeeded,
     summary:
       summaryParts[0] ||
       `Arbitrated verdict ${overallVerdict} across ${gatedCritics.length} critic(s) with ${allFindings.length} finding(s).`,
@@ -478,6 +614,7 @@ async function runSinglePoolCritique({
   offloadedFileBytes = 0,
   taskLabel = null,
   forceSecretDetected = false,
+  geminiCacheControlMode = null,
   runtime,
 }) {
   const systemPrompt = buildCritiqueSystemPrompt(lenses);
@@ -496,6 +633,7 @@ async function runSinglePoolCritique({
       escalate: Boolean(escalate),
       targetLocality,
       responseFormat: "json",
+      ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
       filePathsCount,
       offloadedFileBytes,
       taskLabel,
@@ -567,6 +705,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     tier = "deep",
     confidentiality = "internal",
     escalate = false,
+    geminiCacheControlMode = null,
   } = args;
 
   const continuationStore = runtime.continuationStore || null;
@@ -609,6 +748,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
         offloadedFileBytes: offloaded.totalBytes,
         taskLabel,
         forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
+        geminiCacheControlMode: geminiCacheControlMode ?? runtime.geminiCacheControlMode ?? null,
         runtime,
       }).catch((err) => ({
         ok: false,
@@ -666,6 +806,13 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     routing_reason: primary.routing_reason,
     continuation_id: activeContinuationId,
   });
+  const exploitCheck = detectAdvisoryTestExploitWarnings(effectiveContent);
+  if (arbitrated.verification_needed || exploitCheck.verification_needed) {
+    provenance.verification_needed = true;
+  }
+  if (exploitCheck.warnings.length > 0) {
+    provenance.advisory_warnings = exploitCheck.warnings;
+  }
 
   return {
     ok: true,

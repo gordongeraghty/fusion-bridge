@@ -99,3 +99,161 @@ export function gradeRequestDifficulty({
     routingReason: reasons.length > 0 ? `auto_fast:${reasons.join("+")}` : "auto_fast_default",
   };
 }
+
+const TS_EXT_RE = /\.(?:ts|tsx|mts|cts)$/i;
+const JS_EXT_RE = /\.(?:js|jsx|mjs|cjs)$/i;
+
+function readCheckJs(options) {
+  if (options.checkJs === true || options.tsCheck === true) return true;
+  let tsconfig = options.tsconfig;
+  if (typeof tsconfig === "string") {
+    try {
+      tsconfig = JSON.parse(tsconfig);
+    } catch {
+      tsconfig = null;
+    }
+  }
+  return Boolean(tsconfig && typeof tsconfig === "object" && tsconfig.compilerOptions?.checkJs === true);
+}
+
+/**
+ * Detects the static-typing regime of an edit from the EDITED file paths, not from repo-level language labels
+ * (Evil Martians Multi-SWE-bench audit: 57.35% of 823 JS/TS tasks edit the opposite typing regime).
+ * `.ts/.tsx/.mts/.cts` files are typed. `.js/.jsx/.mjs/.cjs` files are typed only when `options.checkJs`,
+ * `options.tsCheck`, or `options.tsconfig.compilerOptions.checkJs` is true (a `// @ts-check` signal).
+ * Other extensions are ignored. Pure and deterministic; never reads file bodies.
+ * @returns {{staticTyped: boolean, regime: "typed"|"untyped"|"mixed"|"unknown", typedFileCount: number,
+ *   untypedFileCount: number, signals: string[]}}
+ */
+export function detectStaticTypingFromPaths(filePaths = [], options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const checkJs = readCheckJs(opts);
+  const paths = Array.isArray(filePaths) ? filePaths : [];
+  let tsFiles = 0;
+  let jsFiles = 0;
+  for (const p of paths) {
+    if (typeof p !== "string") continue;
+    const clean = p.trim().split(/[?#]/)[0];
+    if (TS_EXT_RE.test(clean)) tsFiles += 1;
+    else if (JS_EXT_RE.test(clean)) jsFiles += 1;
+  }
+  const typedFileCount = tsFiles + (checkJs ? jsFiles : 0);
+  const untypedFileCount = checkJs ? 0 : jsFiles;
+  const signals = [];
+  if (tsFiles > 0) signals.push("ts_extension");
+  if (checkJs && jsFiles > 0) signals.push("checkjs_js_files");
+  if (untypedFileCount > 0) signals.push("untyped_js_extension");
+  let regime = "unknown";
+  if (typedFileCount > 0 && untypedFileCount > 0) regime = "mixed";
+  else if (typedFileCount > 0) regime = "typed";
+  else if (untypedFileCount > 0) regime = "untyped";
+  return { staticTyped: typedFileCount > 0, regime, typedFileCount, untypedFileCount, signals };
+}
+
+/**
+ * Trust-zone-separated additive log-odds escalation scorer (FB-02).
+ * Clamps Zone U (untrusted prompt cues) to [0.0, 0.45] so prompt stuffing cannot force escalation.
+ */
+export function scoreZoneTUEscalation({
+  dirHunkScatter = 0,
+  nestingBranchDelta = 0,
+  trustedBoundaryTokens = 0,
+  stackTraceDepth = 0,
+  trajectoryShift = 0,
+  untrustedPromptCues = 0,
+  beta0 = -2.35,
+  thresholdLogOdds = 0.0,
+} = {}) {
+  const zoneT =
+    1.55 * Math.log1p(Math.max(0, Number(dirHunkScatter) || 0)) +
+    1.30 * Math.log1p(Math.max(0, Number(nestingBranchDelta) || 0)) +
+    1.40 * Math.log1p(Math.max(0, Number(trustedBoundaryTokens) || 0)) +
+    1.20 * Math.log1p(Math.max(0, Number(stackTraceDepth) || 0)) +
+    1.65 * Math.log1p(Math.max(0, Number(trajectoryShift) || 0));
+  const zoneUClamped = Math.min(
+    0.45,
+    Math.max(0, 0.65 * Math.log1p(Math.max(0, Number(untrustedPromptCues) || 0)))
+  );
+  const logOdds = beta0 + zoneT + zoneUClamped;
+  const probability = 1 / (1 + Math.exp(-logOdds));
+  return {
+    logOdds,
+    probability,
+    escalate: logOdds >= thresholdLogOdds,
+    zoneT,
+    zoneUClamped,
+  };
+}
+
+/**
+ * Non-latching Decayed Beta-UCB per-repo difficulty estimator (FB-02).
+ * Eliminates Apple-Tasting censoring via idle decay and periodic probe-backs.
+ */
+export function createRepoDifficultyEstimator({
+  alpha0 = 1.0,
+  beta0 = 3.0,
+  gammaObs = 0.90,
+  gammaIdle = 0.988,
+  windowCap = 16.0,
+  probeBase = 5,
+  probeMaxMult = 3,
+  probeMaxRisk = 0.70,
+  ucbZ = 1.28,
+  escalateThreshold = 0.45,
+} = {}) {
+  const repos = new Map();
+
+  function getEntry(repoKey) {
+    let entry = repos.get(repoKey);
+    if (!entry) {
+      entry = { alpha: alpha0, beta: beta0, consecutiveSkips: 0, observations: 0 };
+      repos.set(repoKey, entry);
+    }
+    return entry;
+  }
+
+  function stats(entry) {
+    const total = entry.alpha + entry.beta;
+    const mean = entry.alpha / total;
+    const variance = (entry.alpha * entry.beta) / (total * total * (total + 1));
+    const ucb = Math.min(1, mean + ucbZ * Math.sqrt(Math.max(0, variance)));
+    return { mean, ucb };
+  }
+
+  return {
+    shouldRouteDirect(repoKey) {
+      const entry = getEntry(repoKey);
+      const { mean, ucb } = stats(entry);
+      if (ucb < escalateThreshold) {
+        return { direct: false, probe: false, mean, ucb };
+      }
+      entry.consecutiveSkips += 1;
+      entry.alpha = alpha0 + (entry.alpha - alpha0) * gammaIdle;
+      entry.beta = beta0 + (entry.beta - beta0) * gammaIdle;
+      const probeInterval = probeBase * Math.min(probeMaxMult, 1 + Math.floor((entry.consecutiveSkips - 1) / probeBase));
+      const updated = stats(entry);
+      if (updated.mean <= probeMaxRisk && entry.consecutiveSkips % probeInterval === 0) {
+        return { direct: false, probe: true, mean: updated.mean, ucb: updated.ucb };
+      }
+      return { direct: true, probe: false, mean: updated.mean, ucb: updated.ucb };
+    },
+    recordObservation(repoKey, failed) {
+      const entry = getEntry(repoKey);
+      entry.alpha = entry.alpha * gammaObs + (failed ? 1 : 0);
+      entry.beta = entry.beta * gammaObs + (failed ? 0 : 1);
+      const total = entry.alpha + entry.beta;
+      if (total > windowCap) {
+        const scale = windowCap / total;
+        entry.alpha *= scale;
+        entry.beta *= scale;
+      }
+      entry.consecutiveSkips = 0;
+      entry.observations += 1;
+      return stats(entry);
+    },
+    getState(repoKey) {
+      const entry = getEntry(repoKey);
+      return { ...entry, ...stats(entry) };
+    },
+  };
+}

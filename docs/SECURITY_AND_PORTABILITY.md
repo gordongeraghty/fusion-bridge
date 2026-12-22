@@ -48,3 +48,13 @@ This document summarizes the empirical findings and static security, architectur
 - **`G4` — Smart Context Packing**: Prioritize source and security-relevant hunks over lockfiles/generated assets instead of naive prefix slicing at `40,000` chars.
 - **`G5` & `G10` — Token Budget & Reasoning Fallback**: Handle reasoning-token exhaustion (`num_predict` / `4096`) and reasoning-model `400` parameter errors gracefully without silent quota waste.
 - **`G9` & `G11` — Protocol Resilience & Streaming**: Fix negative-cache poisoning on `AbortError`, bound concurrent/queued requests, validate `inputSchema` types strictly, and stream MCP progress notifications.
+
+## Future Loopback HTTP Transport Guard (MCP `2026-07-28`)
+
+While the server runs over `stdio` today, `src/safety/loopback_http.mjs` implements five stateless MCP `2026-07-28` controls for any future local HTTP listener:
+
+1. **Loopback bind only:** `assertLoopbackBindHost` permits only `127.0.0.1` or `::1` (rejects `0.0.0.0`, `::`, or empty hosts).
+2. **`Host` allowlist (DNS rebinding):** normalizes port and case per RFC 9110 §4.2.3 and returns HTTP `403` outside `127.0.0.1`, `localhost`, and `[::1]`.
+3. **`Origin` validation:** rejects `null`, non-loopback origins, and origins carrying userinfo, query strings, fragments, or non-root paths with HTTP `403`; allows absent `Origin` for CLI hosts.
+4. **Conditional `Sec-Fetch-Site` blocklist:** blocks only `cross-site` and `same-site` with HTTP `403` (does not require `same-origin`).
+5. **Stateless auth and parity:** requires `Authorization: Bearer` (SHA-256 + `crypto.timingSafeEqual`), `POST` with `Content-Type: application/json`, no CORS headers, and `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` parity (`400` + JSON-RPC `-32020 HeaderMismatch`).

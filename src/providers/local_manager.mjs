@@ -84,6 +84,91 @@ export function buildLocalInferenceGuardParams({
   };
 }
 
+/**
+ * Resolves llama-server slot routing params avoiding empty-slot cache-ram bypass (FB-03).
+ */
+export function resolveLlamaSlotParams({ parallel = 1, cacheRamMib = 0 } = {}) {
+  return {
+    cache_prompt: true,
+    id_slot: parallel === 1 && cacheRamMib === 0 ? 0 : -1,
+  };
+}
+
+/**
+ * Builds llama-server spawn args with symmetric q8_0 KV quant and hybrid checkpoint guards (FB-03).
+ */
+export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", sleepSec = 900 } = {}) {
+  const args = [
+    "--models-preset",
+    backendCfg.llama_models_preset || "",
+    "--models-max",
+    String(backendCfg.llama_models_max || 1),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(port),
+    "--sleep-idle-seconds",
+    String(sleepSec),
+  ];
+
+  const hasHybridOpts = Boolean(
+    backendCfg.hybrid_checkpoints === true ||
+      backendCfg.ctx_checkpoints !== undefined ||
+      backendCfg.checkpoint_min_step !== undefined ||
+      backendCfg.kv_unified !== undefined ||
+      backendCfg.cache_ram_mib !== undefined ||
+      backendCfg.slot_prompt_similarity !== undefined ||
+      backendCfg.no_kv_unified === true ||
+      backendCfg.kv_quant_k !== undefined ||
+      backendCfg.kv_quant_v !== undefined
+  );
+  if (!hasHybridOpts) {
+    return args;
+  }
+
+  const kvK = String(backendCfg.kv_quant_k || "q8_0");
+  const kvV = String(backendCfg.kv_quant_v || "q8_0");
+  if (kvK !== kvV && backendCfg.cpu_only !== true) {
+    throw new Error(
+      `Asymmetric llama-server KV quantization (-ctk ${kvK} -ctv ${kvV}) is disallowed on GPU profiles; use symmetric q8_0/q8_0 or set cpu_only: true.`
+    );
+  }
+  if (backendCfg.cpu_only === true) {
+    args.push("-ngl", "0", "-ctk", kvK, "-ctv", kvV);
+  } else {
+    args.push("-ctk", kvK, "-ctv", kvV, "-fa", "on");
+  }
+
+  const ctxCheckpoints = Number.isInteger(backendCfg.ctx_checkpoints) ? backendCfg.ctx_checkpoints : 16;
+  const minStep = Number.isInteger(backendCfg.checkpoint_min_step) ? backendCfg.checkpoint_min_step : 1024;
+  args.push("--ctx-checkpoints", String(ctxCheckpoints), "--checkpoint-min-step", String(minStep));
+
+  const parallel = Number.isInteger(backendCfg.parallel) ? backendCfg.parallel : 1;
+  const cacheRamMib = Number(backendCfg.cache_ram_mib) || 0;
+  if (parallel >= 2 && cacheRamMib > 0) {
+    args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib), "--kv-unified", "--cache-idle-slots");
+  } else if (backendCfg.kv_unified === true && backendCfg.no_kv_unified !== true) {
+    args.push("--kv-unified");
+  }
+  // Gemma 4 evals: Ollama #18442 causes ~50% EOS loops under -np 4 with a unified KV buffer, so no_kv_unified
+  // forces separate per-slot KV buffers (-np 1 --no-kv-unified). It wins over any kv_unified hint.
+  if (backendCfg.no_kv_unified === true) {
+    for (let i = args.length - 1; i >= 0; i -= 1) {
+      if (args[i] === "--kv-unified") args.splice(i, 1);
+    }
+    args.push("--no-kv-unified");
+  }
+  // llama.cpp default --slot-prompt-similarity 0.10 misses 38K-token diffs (f_sim ~ 0.009); allow a lower override.
+  if (backendCfg.slot_prompt_similarity !== undefined && backendCfg.slot_prompt_similarity !== null) {
+    const sim = Number(backendCfg.slot_prompt_similarity);
+    if (!Number.isFinite(sim) || sim < 0 || sim > 1) {
+      throw new Error("slot_prompt_similarity must be a number between 0 and 1.");
+    }
+    args.push("--slot-prompt-similarity", String(sim));
+  }
+  return args;
+}
+
 function assertValidUrl(rawUrl, validateFn) {
   const res = validateFn(rawUrl);
   if (res && typeof res === "object" && "ok" in res && !res.ok) {
@@ -476,18 +561,7 @@ export function createLocalManager(deps = {}) {
         const idleMs = Number(backendCfg.idle_stop_ms) || 900000;
         const sleepSec = Math.max(60, Math.ceil(idleMs / 1000));
         exe = backendCfg.llama_server_exe || "llama-server";
-        spawnArgs = [
-          "--models-preset",
-          presetPath,
-          "--models-max",
-          String(backendCfg.llama_models_max || 1),
-          "--host",
-          "127.0.0.1",
-          "--port",
-          port,
-          "--sleep-idle-seconds",
-          String(sleepSec),
-        ];
+        spawnArgs = buildLlamaServerSpawnArgs(backendCfg, { port, sleepSec });
       } else {
         exe = resolveOllamaExecutable(env, fsImpl, platform);
         spawnArgs = ["serve"];
