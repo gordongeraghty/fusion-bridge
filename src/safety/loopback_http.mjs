@@ -110,6 +110,8 @@ function isLoopbackOrigin(origin) {
     return false;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username || url.password || url.search || url.hash) return false;
+  if (url.pathname !== "" && url.pathname !== "/") return false;
   return LOOPBACK_HOST_ALLOWLIST.includes(url.hostname.toLowerCase());
 }
 

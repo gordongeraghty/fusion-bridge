@@ -40,6 +40,8 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 - `allow_cloud_images` (`false` by default): blocks sending images to non-public cloud backends unless you enable it or set `confidentiality: "public"`.
 - Cloud backend `cost_tier` (`"free" | "low" | "frontier"`) and `public_only` (`boolean`): free cloud routes with `estimated_cost_usd === 0` work without paid spend opt-in unless `public_only` requires `confidentiality: "public"`.
 - Automatic `HTTP 429` and `Retry-After` cooldowns: applies a 1-hit `(backend_id, model)` cooldown with safe same-locality, non-increasing `cost_tier` failover even when `escalate` is `false`.
+- Cache-aware routing policy (`config/routing_policy.v1.json`): defines model deprecation redirects (`gemini-4-argon` to `gemini-4-neon`, `gpt-4o`/`gpt-4.1` families to `gpt-6-luna`, `claude-opus-4-5` to `claude-opus-5-5`) and disqualifies `claude-haiku-5-5` above `100,000` input tokens.
+- `llama-server` slot controls: `buildLlamaServerSpawnArgs` accepts `slot_prompt_similarity` (`0` to `1`) for large-diff prefix reuse and `no_kv_unified` to emit `--no-kv-unified` alongside symmetric `q8_0` KV cache flags.
 - Secret redaction removes private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, and `gsk_*`.
 
 ## Laptop and VRAM guards

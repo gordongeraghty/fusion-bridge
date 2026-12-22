@@ -472,11 +472,12 @@ export function detectAdvisoryTestExploitWarnings(diffText = "") {
       }
       continue;
     }
-    const plusHeader = /^\+\+\+ (?:b\/)?(.+)$/.exec(raw);
-    if (plusHeader) {
-      if (plusHeader[1] !== "/dev/null") {
-        file = plusHeader[1];
-        if (!gitHeader && TEST_FILE_RE.test(file)) {
+    if (raw.startsWith("+++ ")) {
+      const target = raw.slice(4);
+      const clean = target.startsWith("b/") ? target.slice(2) : target;
+      if (clean && clean !== "/dev/null") {
+        file = clean;
+        if (TEST_FILE_RE.test(file)) {
           add("TEST_FILE_EDIT", file, null, "Diff edits a test file; confirm the change does not weaken assertions.");
         }
       }
@@ -805,8 +806,12 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     routing_reason: primary.routing_reason,
     continuation_id: activeContinuationId,
   });
-  if (arbitrated.verification_needed || detectAdvisoryTestExploitWarnings(effectiveContent).verification_needed) {
+  const exploitCheck = detectAdvisoryTestExploitWarnings(effectiveContent);
+  if (arbitrated.verification_needed || exploitCheck.verification_needed) {
     provenance.verification_needed = true;
+  }
+  if (exploitCheck.warnings.length > 0) {
+    provenance.advisory_warnings = exploitCheck.warnings;
   }
 
   return {

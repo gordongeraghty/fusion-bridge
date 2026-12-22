@@ -397,6 +397,8 @@ test("Q1-06: POST requires Content-Type application/json (415), non-POST is 405,
   }
   // Origin/Host rejection precedes auth, so a rebinding page learns nothing about the token.
   assert.equal(check({ host: "evil.com", authorization: "Bearer nope" }).status, 403);
+  assert.equal(check({ origin: "http://localhost/evil" }).status, 403);
+  assert.equal(check({ origin: "http://user@localhost" }).status, 403);
 });
 
 test("Q1-07: MCP header-to-body parity returns 400 with JSON-RPC -32020 HeaderMismatch", () => {
@@ -592,6 +594,12 @@ test("Q1-11: detectAdvisoryTestExploitWarnings is advisory-only and flags test e
     ["diff --git a/src/c.js b/src/c.js", "--- a/src/c.js", "+++ b/src/c.js", "@@ -1,1 +1,4 @@", "+try { a(); } catch (e) {", "+  log(e);", "+}"].join("\n")
   );
   assert.equal(ok.verification_needed, false);
+  // Added line starting with "++ " must not be mistaken for a "+++ " file header.
+  const plusPrefix = detectAdvisoryTestExploitWarnings(
+    ["diff --git a/src/d.js b/src/d.js", "--- a/src/d.js", "+++ b/src/d.js", "@@ -1,1 +1,2 @@", "+++ count;"].join("\n")
+  );
+  assert.equal(plusPrefix.verification_needed, false);
+  assert.equal(plusPrefix.warnings.length, 0);
 });
 
 test("Q1-12: fusion_critique raises Claude Code inline cap via _meta and other schemas stay intact", () => {
