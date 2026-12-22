@@ -112,7 +112,7 @@ jobs:
         id: lychee
         uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2
         with:
-          args: --no-progress --exclude '^(file://)?/fusion-bridge/' --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
+          args: --no-progress --root-dir ${{ github.workspace }} --scheme https --scheme http --exclude '^(file://)?/fusion-bridge/' --exclude 'github\.com/.+/stargazers$' --accept 200,206,301,302,403,429 README.md docs website/src/content/docs
           fail: false
       - name: Open issue on broken external links
         if: steps.lychee.outputs.exit_code != 0
