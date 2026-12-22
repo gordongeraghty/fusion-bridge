@@ -751,7 +751,7 @@ export function validateToolArguments(toolName, args = {}) {
   const errors = [];
   validateSchemaNode(schema, args, "$", errors);
   if (toolName === "fusion_critique" && isPlainObject(args)) {
-    const hasContent = typeof args.content === "string" && args.content.length > 0;
+    const hasContent = typeof args.content === "string" && args.content.trim().length > 0;
     const hasFiles = Array.isArray(args.file_paths) && args.file_paths.length > 0;
     if (!hasContent && !hasFiles) {
       errors.push("$.content: either non-empty content or non-empty file_paths is required.");

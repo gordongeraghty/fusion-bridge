@@ -498,13 +498,21 @@ export function startMcpServer(options = {}) {
   const output = options.output || process.stdout;
   const registerSignals = options.registerSignals !== false;
 
+  const send =
+    typeof options.send === "function"
+      ? options.send
+      : (msg) => {
+          if (output.destroyed || output.writableEnded || output.writable === false) return;
+          try {
+            output.write(`${JSON.stringify(msg)}\n`);
+          } catch {
+            /* ignore closed-stream write errors at EOF */
+          }
+        };
+
   const server = createMcpServer({
     ...options,
-    send:
-      options.send ||
-      ((msg) => {
-        output.write(`${JSON.stringify(msg)}\n`);
-      }),
+    send,
   });
 
   const rl = readline.createInterface({ input, terminal: false });
@@ -516,6 +524,15 @@ export function startMcpServer(options = {}) {
     try {
       parsed = JSON.parse(trimmed);
     } catch {
+      try {
+        send({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        });
+      } catch {
+        /* ignore closed-stream write errors at EOF */
+      }
       return;
     }
     void server.handleMessage(parsed, { emit: true });

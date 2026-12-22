@@ -34,6 +34,7 @@ export function formatHelpText() {
     "Options:",
     "  --config <path>      Override path to config.json",
     "  --host <name>        Generate MCP config for a host client (opencode)",
+    "  --llama-url <url>    Override FUSION_LLAMA_URL for generated host config",
     "  --dry-run            Print host config output without writing files",
     "  --project            Write host config to current working directory",
     "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
@@ -70,6 +71,7 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
     preset: null,
     configPath: null,
     host: null,
+    llamaUrl: null,
     dryRun: false,
     project: false,
   };
@@ -109,6 +111,21 @@ export function parseCliArgs(argv = process.argv.slice(2)) {
         missingValueFlags.push("--host");
       } else {
         flags.host = val;
+      }
+    } else if (arg === "--llama-url") {
+      const next = argv[i + 1];
+      if (!next || !next.trim() || next.startsWith("-")) {
+        missingValueFlags.push("--llama-url");
+      } else {
+        flags.llamaUrl = next.trim();
+        i += 1;
+      }
+    } else if (arg.startsWith("--llama-url=")) {
+      const val = arg.slice("--llama-url=".length).trim();
+      if (!val) {
+        missingValueFlags.push("--llama-url");
+      } else {
+        flags.llamaUrl = val;
       }
     } else if (arg === "--refresh") {
       flags.refresh = true;
@@ -227,22 +244,30 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
     return 0;
   }
 
+  const writeCliError = (msg) => {
+    if (flags.json) {
+      stdout.write(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+    } else {
+      stderr.write(`${msg}\n`);
+    }
+  };
+
   if (missingValueFlags.length > 0) {
-    stderr.write(
-      `Missing value for option(s): ${missingValueFlags.join(", ")}. Run "fusion-bridge --help" for usage.\n`
+    writeCliError(
+      `Missing value for option(s): ${missingValueFlags.join(", ")}. Run "fusion-bridge --help" for usage.`
     );
     return 1;
   }
 
   if (unknownFlags.length > 0) {
-    stderr.write(
-      `Unknown option(s): ${unknownFlags.join(", ")}. Run "fusion-bridge --help" for usage.\n`
+    writeCliError(
+      `Unknown option(s): ${unknownFlags.join(", ")}. Run "fusion-bridge --help" for usage.`
     );
     return 1;
   }
 
   if (!SUPPORTED_COMMANDS.has(command)) {
-    stderr.write(`Unknown command: "${command}". Run "fusion-bridge --help" for usage.\n`);
+    writeCliError(`Unknown command: "${command}". Run "fusion-bridge --help" for usage.`);
     return 1;
   }
 
@@ -268,6 +293,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
       preset: flags.preset ?? undefined,
       configPath,
       host: flags.host ?? undefined,
+      llamaUrl: flags.llamaUrl ?? undefined,
       dryRun: flags.dryRun,
       project: flags.project,
       overwrite: flags.overwrite,

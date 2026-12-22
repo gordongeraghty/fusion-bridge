@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeFileAtomicWithBackup } from "./atomic_write.mjs";
 
 export const SUPPORTED_HOSTS = Object.freeze(["opencode"]);
 export const OPENCODE_SCHEMA_URL = "https://opencode.ai/config.json";
@@ -753,7 +754,11 @@ export async function runHostInit(options = {}) {
 
   if (!SUPPORTED_HOSTS.includes(host)) {
     const msg = `Unknown host "${options.host}". Supported hosts: ${SUPPORTED_HOSTS.join(", ")}.`;
-    stderr.write(`Error: ${msg}\n`);
+    if (json) {
+      stdout.write(`${JSON.stringify({ ok: false, error: msg, errors: [msg] }, null, 2)}\n`);
+    } else {
+      stderr.write(`Error: ${msg}\n`);
+    }
     return { ok: false, exitCode: 1, errors: [msg] };
   }
 
@@ -766,13 +771,22 @@ export async function runHostInit(options = {}) {
   });
 
   if (!merged.ok) {
-    stderr.write(`Error: ${merged.error}\n`);
+    if (json) {
+      stdout.write(
+        `${JSON.stringify(
+          { ok: false, error: merged.error, errors: [merged.error], target_path: targetPath },
+          null,
+          2
+        )}\n`
+      );
+    } else {
+      stderr.write(`Error: ${merged.error}\n`);
+    }
     return { ok: false, exitCode: 1, targetPath, errors: [merged.error] };
   }
 
   if (!dryRun) {
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, merged.content, "utf8");
+    writeFileAtomicWithBackup(targetPath, merged.content);
   }
 
   if (json) {

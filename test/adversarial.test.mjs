@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { DEFAULT_CONFIG, STARTER_PRESETS } from "../src/contracts/config_schema.mjs";
+import { executeAdapter } from "../src/providers/adapter_client.mjs";
 import { callLlm, normalizeImageAttachments } from "../src/providers/llm_client.mjs";
 import { routeAndExecute } from "../src/router/capability_router.mjs";
 import { packContent, packRequestContext } from "../src/router/pack.mjs";
@@ -640,4 +641,193 @@ test("Plane-1 rejects spoofed base64 image magic bytes and falls back to local v
   );
   assert.equal(res.text, "Local vision handled it");
   assert.deepEqual(calledBackends, ["llama-server"]);
+});
+
+test("upstream HTTP 5xx error bodies are redacted without echoing arbitrary markers in llm_client and adapter_client", async () => {
+  const marker = "INJECTED_ERR_MARKER_991";
+
+  await assert.rejects(
+    () =>
+      callLlm(
+        {
+          provider: "openai",
+          baseUrl: "http://127.0.0.1:8080/v1",
+          model: "local-test",
+          systemPrompt: "sys",
+          userPrompt: "usr",
+        },
+        {
+          safeFetch: async () =>
+            new Response(
+              JSON.stringify({ error: { message: `boom ${marker}` } }),
+              { status: 500, headers: { "Content-Type": "application/json" } }
+            ),
+        }
+      ),
+    (err) => {
+      assert.equal(err.status, 500);
+      assert.match(err.message, /HTTP 500/);
+      assert.match(err.message, /Internal Server Error/);
+      assert.equal(err.message.includes(marker), false);
+      assert.equal((err.rawErrorBody || "").includes(marker), false);
+      return true;
+    }
+  );
+
+  await assert.rejects(
+    () =>
+      executeAdapter(
+        {
+          adapter: {
+            id: "remote-http",
+            type: "http",
+            url: "https://compute.example.com/run",
+            enabled: true,
+            capabilities: {
+              modalities: ["compute"],
+              locality: "adapter",
+              cost_tier: "free",
+              tier: "compute",
+            },
+          },
+          operation: "probe",
+          payload: {},
+          confidentialityTier: "public",
+          config: { privacy_mode: "hybrid" },
+        },
+        {
+          safeFetch: async () =>
+            new Response(`upstream crash ${marker}`, { status: 503 }),
+        }
+      ),
+    (err) => {
+      assert.equal(err.status, 503);
+      assert.match(err.message, /status 503/);
+      assert.match(err.message, /Service Unavailable/);
+      assert.equal(err.message.includes(marker), false);
+      return true;
+    }
+  );
+});
+
+test("CLI adapter stdout cap truncates oversized output (> 10 MB) cleanly without hanging or crashing", async () => {
+  const childScript = [
+    "const chunk = Buffer.alloc(64 * 1024, 0x78);",
+    "const target = 10 * 1024 * 1024 + 1024;",
+    "process.stdout.write('{\"schema_version\":1,\"ok\":true,\"status\":\"ok\",\"result\":{\"pad\":\"');",
+    "let written = 0;",
+    "const writeMore = () => {",
+    "  while (written < target) {",
+    "    const len = Math.min(chunk.length, target - written);",
+    "    written += len;",
+    "    const ok = process.stdout.write(len === chunk.length ? chunk : chunk.subarray(0, len));",
+    "    if (!ok) { process.stdout.once('drain', writeMore); return; }",
+    "  }",
+    "  setTimeout(() => process.stdout.end('\"}}'), 25);",
+    "};",
+    "writeMore();",
+  ].join("\n");
+
+  const adapter = {
+    id: "oversized-stdout",
+    type: "cli",
+    command: process.execPath,
+    args: ["-e", childScript],
+    enabled: true,
+    timeout_ms: 10000,
+    capabilities: { modalities: ["compute"], locality: "local", cost_tier: "free", tier: "compute" },
+  };
+
+  await assert.rejects(
+    () =>
+      executeAdapter({
+        adapter,
+        operation: "probe",
+        payload: {},
+        config: { privacy_mode: "hybrid", allow_adapters: true },
+      }),
+    (err) => {
+      assert.notEqual(err.code, "ADAPTER_TIMEOUT");
+      assert.match(err.message, /oversized-stdout/);
+      assert.match(err.message, /returned invalid JSON/i);
+      assert.ok(err.message.length < 1024, `Expected bounded error message, got length ${err.message.length}`);
+      return true;
+    }
+  );
+});
+
+test("CLI adapter stdout cap enforces exact 10 MB UTF-8 byte limit on straddling multibyte characters", async () => {
+  const MAX_BYTES = 10 * 1024 * 1024;
+  // Use 3-byte EUR signs so UTF-16 length (~3.5M) stays far below MAX_BYTES while UTF-8 exceeds it,
+  // and end with a 4-byte emoji positioned so 3 bytes fit inside MAX_BYTES and 1 byte spills over.
+  const childScript = [
+    "const MAX = 10 * 1024 * 1024;",
+    "const prefix = Buffer.from('{\"schema_version\":1,\"ok\":true,\"status\":\"ok\",\"result\":{\"pad\":\"', 'utf8');",
+    "const euro = Buffer.from('\\u20AC', 'utf8');",
+    "const rocket = Buffer.from('\\u{1F680}', 'utf8');",
+    "const suffix = Buffer.from('\"}}', 'utf8');",
+    "const euroRepeats = Math.floor((MAX - 3 - prefix.length) / euro.length);",
+    "const fillerBytes = MAX - 3 - prefix.length - euroRepeats * euro.length;",
+    "const chunk = Buffer.from('\\u20AC'.repeat(21845), 'utf8');", // 65535 bytes
+    "const writeAll = async () => {",
+    "  const send = (buf) => new Promise((res) => { if (process.stdout.write(buf)) res(); else process.stdout.once('drain', res); });",
+    "  await send(prefix);",
+    "  await send(euro.subarray(0, 1));",
+    "  await send(euro.subarray(1, 3));",
+    "  let left = euroRepeats - 1;",
+    "  while (left > 0) {",
+    "    const n = Math.min(left, 21845);",
+    "    left -= n;",
+    "    await send(n === 21845 ? chunk : Buffer.from('\\u20AC'.repeat(n), 'utf8'));",
+    "  }",
+    "  if (fillerBytes > 0) await send(Buffer.alloc(fillerBytes, 0x78));",
+    "  await send(rocket.subarray(0, 2));",
+    "  await send(rocket.subarray(2, 4));",
+    "  await send(suffix);",
+    "  process.stdout.end();",
+    "};",
+    "void writeAll();",
+  ].join("\n");
+
+  const adapter = {
+    id: "multibyte-stdout",
+    type: "cli",
+    command: process.execPath,
+    args: ["-e", childScript],
+    enabled: true,
+    timeout_ms: 10000,
+    capabilities: { modalities: ["compute"], locality: "local", cost_tier: "free", tier: "compute" },
+  };
+
+  let capturedTrimmed = null;
+  await assert.rejects(
+    () =>
+      executeAdapter(
+        {
+          adapter,
+          operation: "probe",
+          payload: {},
+          config: { privacy_mode: "hybrid", allow_adapters: true },
+        },
+        {
+          sanitizeErrorBody: (raw, maxLen) => {
+            capturedTrimmed = raw;
+            return sanitizeErrorBody(raw, maxLen);
+          },
+        }
+      ),
+    (err) => {
+      assert.notEqual(err.code, "ADAPTER_TIMEOUT");
+      assert.match(err.message, /multibyte-stdout/);
+      assert.match(err.message, /returned invalid JSON/i);
+      assert.ok(err.message.length < 1024, `Expected bounded error message, got length ${err.message.length}`);
+      return true;
+    }
+  );
+
+  assert.equal(typeof capturedTrimmed, "string");
+  assert.ok(capturedTrimmed.length < MAX_BYTES, `Expected UTF-16 length < MAX_BYTES, got ${capturedTrimmed.length}`);
+  assert.equal(capturedTrimmed.slice(0, -1).includes("\uFFFD"), false, "Interior multibyte characters must not corrupt");
+  assert.equal(capturedTrimmed.endsWith("\uFFFD"), true, "Trailing straddling emoji prefix decodes to single replacement char");
+  assert.equal(Buffer.byteLength(capturedTrimmed, "utf8"), MAX_BYTES);
 });

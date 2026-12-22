@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
+import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
 import { readVerifiedFile, validateLocalFilePath } from "../safety/path_guard.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 import { buildLocalInferenceGuardParams, getRootUrl } from "./local_manager.mjs";
@@ -326,7 +326,10 @@ export function parseRetryAfterMs(headers, now = Date.now()) {
 }
 
 function createHttpError(status, endpoint, model, rawBody, sanitizeErrFn, headers = null) {
-  const cleanBody = normalizeSanitizedText(sanitizeErrFn(rawBody, 300));
+  const cleanBody =
+    status >= 500
+      ? formatUpstreamServerError(status)
+      : normalizeSanitizedText(sanitizeErrFn(rawBody, 300));
   const err = new Error(`HTTP ${status} from ${endpoint} (${model}): ${cleanBody}`);
   err.status = status;
   err.rawErrorBody = cleanBody;
@@ -436,7 +439,10 @@ async function callOpenAICompatible({
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
       throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
@@ -510,7 +516,10 @@ async function callAnthropic({
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
       throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
@@ -599,7 +608,10 @@ async function callGemini({
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
       throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 
@@ -690,7 +702,10 @@ async function callOllamaNative({
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
       throw createHttpError(res.status, endpoint, model, errBody, sanitizeErrFn, res.headers);
     }
 

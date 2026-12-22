@@ -6,7 +6,7 @@ import {
   validateAdapterResponse,
 } from "../contracts/adapter_contract.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
-import { sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
+import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
@@ -64,7 +64,8 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
       stdio: ["pipe", "pipe", "pipe"],
     });
 
-    let stdout = "";
+    const stdoutChunks = [];
+    let stdoutBytes = 0;
     let stderr = "";
     let settled = false;
 
@@ -106,9 +107,12 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
 
     if (proc.stdout) {
       proc.stdout.on("data", (chunk) => {
-        if (stdout.length < MAX_ADAPTER_OUTPUT_BYTES) {
-          stdout += chunk.toString("utf8");
-        }
+        const remaining = MAX_ADAPTER_OUTPUT_BYTES - stdoutBytes;
+        if (remaining <= 0) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+        stdoutChunks.push(slice);
+        stdoutBytes += slice.length;
       });
     }
 
@@ -121,6 +125,7 @@ async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) 
     }
 
     proc.once("close", (code) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       const trimmed = stdout.trim();
       if (!trimmed) {
         const cleanErr = normalizeSanitizedText(sanitizeErrFn(stderr, 300));
@@ -195,8 +200,14 @@ async function runHttpAdapter(adapter, requestEnvelope, timeoutMs, signal, deps)
     });
 
     if (!res.ok) {
-      const errBody = await res.text().catch(() => "");
-      const clean = normalizeSanitizedText(sanitizeErrFn(errBody, 300));
+      const errBody = res.status >= 500 ? "" : await res.text().catch(() => "");
+      if (res.status >= 500) {
+        await res.body?.cancel?.().catch(() => {});
+      }
+      const clean =
+        res.status >= 500
+          ? formatUpstreamServerError(res.status)
+          : normalizeSanitizedText(sanitizeErrFn(errBody, 300));
       const err = new Error(`HTTP adapter "${adapter.id}" failed with status ${res.status}: ${clean}`);
       err.status = res.status;
       throw err;

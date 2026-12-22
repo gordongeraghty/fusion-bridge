@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { CLI_VERSION, parseCliArgs, runCli } from "../bin/fusion-bridge.mjs";
 import { runDoctor } from "../src/cli/doctor.mjs";
+import { writeFileAtomicWithBackup } from "../src/cli/atomic_write.mjs";
 import { runInit } from "../src/cli/init.mjs";
 import { loadConfig, validateConfig } from "../src/contracts/config_schema.mjs";
 import {
@@ -905,6 +906,409 @@ test("fusion-bridge status --offline --refresh skips both HTTP and CLI adapter p
       assert.equal(adapter.probed?.skipped, true);
     }
     assert.equal(fs.existsSync(sentinelPath), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("init honors dryRun without --host, creates .bak only on overwrite via atomic write, and guards non-TTY stdin", async () => {
+  const tmpDir = makeTempDir("fusion-cli-atomic-dryrun-");
+  try {
+    // (a) dryRun without --host writes no file, no parent directory, and no .bak
+    const dryConfigPath = path.join(tmpDir, "uncreated", "config.json");
+    const dryOut = createCaptureStream();
+    const dryRes = await runInit({
+      nonInteractive: true,
+      dryRun: true,
+      preset: "budget-hybrid",
+      json: true,
+      configPath: dryConfigPath,
+      offline: true,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: dryOut.stream,
+      stderr: createCaptureStream().stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(dryRes.ok, true);
+    assert.equal(dryRes.dryRun, true);
+    assert.equal(dryRes.wrote, false);
+    assert.equal(fs.existsSync(dryConfigPath), false);
+    assert.equal(fs.existsSync(path.dirname(dryConfigPath)), false);
+    assert.equal(fs.existsSync(`${dryConfigPath}.bak`), false);
+    const dryJson = JSON.parse(dryOut.getText());
+    assert.equal(dryJson.dry_run, true);
+    assert.equal(dryJson.wrote, false);
+    assert.equal(dryJson.config.active_preset, "budget-hybrid");
+
+    // (b) writeFileAtomicWithBackup creates .bak only when target already exists and cleans temp files on failure
+    const atomicPath = path.join(tmpDir, "atomic.json");
+    const firstWrite = writeFileAtomicWithBackup(atomicPath, '{"v":1}\n');
+    assert.equal(firstWrite.backupPath, null);
+    assert.equal(fs.readFileSync(atomicPath, "utf8"), '{"v":1}\n');
+    assert.equal(fs.existsSync(`${atomicPath}.bak`), false);
+
+    if (process.platform !== "win32") {
+      fs.chmodSync(atomicPath, 0o600);
+    }
+    const secondWrite = writeFileAtomicWithBackup(atomicPath, '{"v":2}\n');
+    assert.equal(secondWrite.backupPath, `${atomicPath}.bak`);
+    assert.equal(fs.readFileSync(atomicPath, "utf8"), '{"v":2}\n');
+    assert.equal(fs.readFileSync(`${atomicPath}.bak`, "utf8"), '{"v":1}\n');
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(atomicPath).mode & 0o777, 0o600);
+      assert.equal(fs.statSync(`${atomicPath}.bak`).mode & 0o777, 0o600);
+    }
+
+    const failingFs = {
+      mkdirSync: fs.mkdirSync.bind(fs),
+      lstatSync: fs.lstatSync.bind(fs),
+      readFileSync: fs.readFileSync.bind(fs),
+      writeFileSync: fs.writeFileSync.bind(fs),
+      chmodSync: fs.chmodSync.bind(fs),
+      unlinkSync: fs.unlinkSync.bind(fs),
+      renameSync: () => {
+        throw new Error("simulated rename failure");
+      },
+    };
+    assert.throws(
+      () => writeFileAtomicWithBackup(atomicPath, '{"v":3}\n', { fsImpl: failingFs }),
+      /simulated rename failure/
+    );
+    assert.equal(fs.readFileSync(atomicPath, "utf8"), '{"v":2}\n');
+    assert.equal(fs.readFileSync(`${atomicPath}.bak`, "utf8"), '{"v":1}\n');
+    const leftovers = fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp"));
+    assert.deepEqual(leftovers, []);
+
+    // runInit creates .bak on update, not on fresh create, and does not create .bak on dryRun update
+    const initCfgPath = path.join(tmpDir, "init-cfg.json");
+    const initFirst = await runInit({
+      yes: true,
+      preset: "local-only",
+      configPath: initCfgPath,
+      offline: true,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(initFirst.ok, true);
+    assert.equal(fs.existsSync(`${initCfgPath}.bak`), false);
+    const firstCfgText = fs.readFileSync(initCfgPath, "utf8");
+
+    const initDryUpdate = await runInit({
+      yes: true,
+      dryRun: true,
+      preset: "budget-hybrid",
+      configPath: initCfgPath,
+      offline: true,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(initDryUpdate.ok, true);
+    assert.equal(fs.readFileSync(initCfgPath, "utf8"), firstCfgText);
+    assert.equal(fs.existsSync(`${initCfgPath}.bak`), false);
+
+    const initSecond = await runInit({
+      yes: true,
+      preset: "budget-hybrid",
+      configPath: initCfgPath,
+      offline: true,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: createCaptureStream().stream,
+      stderr: createCaptureStream().stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(initSecond.ok, true);
+    assert.equal(fs.existsSync(`${initCfgPath}.bak`), true);
+    assert.equal(fs.readFileSync(`${initCfgPath}.bak`, "utf8"), firstCfgText);
+
+    // (c) Non-TTY guard fails fast without blocking when neither nonInteractive nor yes is set
+    const openNonTty = new PassThrough();
+    const nonTtyErr = createCaptureStream();
+    const guardRes = await runInit({
+      nonInteractive: false,
+      configPath: path.join(tmpDir, "never-created.json"),
+      offline: true,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdin: openNonTty,
+      stdout: createCaptureStream().stream,
+      stderr: nonTtyErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(guardRes.ok, false);
+    assert.equal(guardRes.exitCode, 1);
+    assert.match(nonTtyErr.getText(), /--non-interactive|--yes/);
+    assert.equal(fs.existsSync(path.join(tmpDir, "never-created.json")), false);
+
+    const cliNonTty = spawnSync(
+      process.execPath,
+      [CLI_BIN, "init", "--offline", "--config", path.join(tmpDir, "cli-non-tty.json")],
+      {
+        encoding: "utf8",
+        input: "",
+        timeout: 5000,
+        env: { ...process.env, FUSION_CONFIG_DIR: tmpDir, FUSION_OFFLINE: "1" },
+      }
+    );
+    assert.equal(cliNonTty.status, 1);
+    assert.match(cliNonTty.stderr, /--non-interactive|--yes/);
+    assert.equal(fs.existsSync(path.join(tmpDir, "cli-non-tty.json")), false);
+
+    const cliDryRun = spawnSync(
+      process.execPath,
+      [
+        CLI_BIN,
+        "init",
+        "--non-interactive",
+        "--dry-run",
+        "--preset",
+        "budget-hybrid",
+        "--offline",
+        "--config",
+        path.join(tmpDir, "cli-dry-run.json"),
+      ],
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        env: { ...process.env, FUSION_CONFIG_DIR: tmpDir, FUSION_OFFLINE: "1" },
+      }
+    );
+    assert.equal(cliDryRun.status, 0, cliDryRun.stderr);
+    assert.match(cliDryRun.stdout, /Dry run/);
+    assert.equal(fs.existsSync(path.join(tmpDir, "cli-dry-run.json")), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeFileAtomicWithBackup rolls back backup state and leaves zero .tmp files on failed target rename", () => {
+  const tmpDir = makeTempDir("fusion-cli-atomic-rollback-");
+  try {
+    const makeTargetFailFs = () => ({
+      mkdirSync: fs.mkdirSync.bind(fs),
+      lstatSync: fs.lstatSync.bind(fs),
+      readFileSync: fs.readFileSync.bind(fs),
+      writeFileSync: fs.writeFileSync.bind(fs),
+      chmodSync: fs.chmodSync.bind(fs),
+      unlinkSync: fs.unlinkSync.bind(fs),
+      renameSync: (src, dst) => {
+        if (path.resolve(dst) === targetPath) {
+          throw new Error("simulated target rename failure");
+        }
+        return fs.renameSync(src, dst);
+      },
+    });
+
+    // Case 1: no prior .bak existed -> newly created .bak is removed on target rename failure
+    const targetPath = path.join(tmpDir, "target.json");
+    const backupPath = `${targetPath}.bak`;
+    fs.writeFileSync(targetPath, '{"v":1}\n', "utf8");
+    assert.equal(fs.existsSync(backupPath), false);
+
+    assert.throws(
+      () => writeFileAtomicWithBackup(targetPath, '{"v":2}\n', { fsImpl: makeTargetFailFs() }),
+      /simulated target rename failure/
+    );
+    assert.equal(fs.readFileSync(targetPath, "utf8"), '{"v":1}\n');
+    assert.equal(fs.existsSync(backupPath), false);
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+
+    // Case 2: prior .bak existed -> prior .bak content (and mode on POSIX) is restored on target rename failure
+    fs.writeFileSync(backupPath, '{"v":0}\n', "utf8");
+    if (process.platform !== "win32") {
+      fs.chmodSync(targetPath, 0o640);
+      fs.chmodSync(backupPath, 0o600);
+    }
+
+    assert.throws(
+      () => writeFileAtomicWithBackup(targetPath, '{"v":3}\n', { fsImpl: makeTargetFailFs() }),
+      /simulated target rename failure/
+    );
+    assert.equal(fs.readFileSync(targetPath, "utf8"), '{"v":1}\n');
+    assert.equal(fs.readFileSync(backupPath, "utf8"), '{"v":0}\n');
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(backupPath).mode & 0o777, 0o600);
+    }
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+
+    // Case 3: write failure after creating temp file cleans up temp files without altering target or .bak
+    let writeCalls = 0;
+    const writeFailFs = {
+      mkdirSync: fs.mkdirSync.bind(fs),
+      lstatSync: fs.lstatSync.bind(fs),
+      readFileSync: fs.readFileSync.bind(fs),
+      chmodSync: fs.chmodSync.bind(fs),
+      unlinkSync: fs.unlinkSync.bind(fs),
+      renameSync: fs.renameSync.bind(fs),
+      writeFileSync: (filePath, data, opts) => {
+        writeCalls += 1;
+        fs.writeFileSync(filePath, data, opts);
+        if (writeCalls === 2) {
+          throw new Error("simulated backup temp write failure");
+        }
+      },
+    };
+    assert.throws(
+      () => writeFileAtomicWithBackup(targetPath, '{"v":4}\n', { fsImpl: writeFailFs }),
+      /simulated backup temp write failure/
+    );
+    assert.equal(fs.readFileSync(targetPath, "utf8"), '{"v":1}\n');
+    assert.equal(fs.readFileSync(backupPath, "utf8"), '{"v":0}\n');
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeFileAtomicWithBackup rejects symlink target and symlink .bak without following links", (t) => {
+  const tmpDir = makeTempDir("fusion-cli-atomic-symlink-");
+  try {
+    const sentinel = path.join(tmpDir, "sentinel.json");
+    const linkTarget = path.join(tmpDir, "link-target.json");
+    fs.writeFileSync(sentinel, '{"secret":true}\n', "utf8");
+
+    try {
+      fs.symlinkSync(sentinel, linkTarget, "file");
+    } catch (err) {
+      if (err && (err.code === "EPERM" || err.code === "EACCES")) {
+        t.skip(`symlink creation not permitted on this host (${err.code})`);
+        return;
+      }
+      throw err;
+    }
+
+    assert.throws(
+      () => writeFileAtomicWithBackup(linkTarget, '{"overwrite":true}\n'),
+      /symbolic link/i
+    );
+    assert.equal(fs.readFileSync(sentinel, "utf8"), '{"secret":true}\n');
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+
+    const missingTarget = path.join(tmpDir, "missing-dest.json");
+    const danglingLink = path.join(tmpDir, "dangling-link.json");
+    fs.symlinkSync(missingTarget, danglingLink, "file");
+    assert.throws(
+      () => writeFileAtomicWithBackup(danglingLink, '{"overwrite":true}\n'),
+      /symbolic link/i
+    );
+    assert.equal(fs.existsSync(missingTarget), false);
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+
+    const realTarget = path.join(tmpDir, "real-config.json");
+    const symlinkBackup = `${realTarget}.bak`;
+    fs.writeFileSync(realTarget, '{"v":1}\n', "utf8");
+    fs.symlinkSync(sentinel, symlinkBackup, "file");
+
+    assert.throws(
+      () => writeFileAtomicWithBackup(realTarget, '{"v":2}\n'),
+      /symbolic link/i
+    );
+    assert.equal(fs.readFileSync(realTarget, "utf8"), '{"v":1}\n');
+    assert.equal(fs.readFileSync(sentinel, "utf8"), '{"secret":true}\n');
+    assert.deepEqual(
+      fs.readdirSync(tmpDir).filter((name) => name.endsWith(".tmp")),
+      []
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("init --json emits structured { ok: false, error } envelopes on early failures", async () => {
+  const tmpDir = makeTempDir("fusion-init-json-errors-");
+  try {
+    const configPath = path.join(tmpDir, "config.json");
+
+    // 1. Non-TTY stdin without --yes / --non-interactive
+    const nonTtyIn = new PassThrough();
+    nonTtyIn.isTTY = false;
+    const nonTtyOut = createCaptureStream();
+    const nonTtyErr = createCaptureStream();
+    const nonTtyCode = await runCli(["init", "--json", "--config", configPath], {
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdin: nonTtyIn,
+      stdout: nonTtyOut.stream,
+      stderr: nonTtyErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(nonTtyCode, 1);
+    assert.equal(nonTtyErr.getText(), "");
+    const nonTtyPayload = JSON.parse(nonTtyOut.getText());
+    assert.equal(nonTtyPayload.ok, false);
+    assert.match(nonTtyPayload.error, /--non-interactive|--yes/);
+
+    // 2. Unknown flag with --json
+    const badFlagOut = createCaptureStream();
+    const badFlagErr = createCaptureStream();
+    const badFlagCode = await runCli(["init", "--not-a-flag", "--json"], {
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badFlagOut.stream,
+      stderr: badFlagErr.stream,
+    });
+    assert.equal(badFlagCode, 1);
+    assert.equal(badFlagErr.getText(), "");
+    const badFlagPayload = JSON.parse(badFlagOut.getText());
+    assert.equal(badFlagPayload.ok, false);
+    assert.match(badFlagPayload.error, /Unknown option/);
+
+    // 3. Unknown preset with --json
+    const badPresetOut = createCaptureStream();
+    const badPresetErr = createCaptureStream();
+    const badPresetRes = await runInit({
+      nonInteractive: true,
+      preset: "no-such-preset",
+      json: true,
+      offline: true,
+      configPath,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badPresetOut.stream,
+      stderr: badPresetErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(badPresetRes.ok, false);
+    assert.equal(badPresetRes.exitCode, 1);
+    assert.equal(badPresetErr.getText(), "");
+    const badPresetPayload = JSON.parse(badPresetOut.getText());
+    assert.equal(badPresetPayload.ok, false);
+    assert.match(badPresetPayload.error, /Unknown preset/);
+
+    // 4. Invalid existing config without --overwrite with --json
+    fs.writeFileSync(configPath, "{broken json", "utf8");
+    const badCfgOut = createCaptureStream();
+    const badCfgErr = createCaptureStream();
+    const badCfgRes = await runInit({
+      nonInteractive: true,
+      json: true,
+      offline: true,
+      configPath,
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: badCfgOut.stream,
+      stderr: badCfgErr.stream,
+      deps: mockDiscoveryDeps(),
+    });
+    assert.equal(badCfgRes.ok, false);
+    assert.equal(badCfgRes.exitCode, 1);
+    assert.equal(badCfgErr.getText(), "");
+    const badCfgPayload = JSON.parse(badCfgOut.getText());
+    assert.equal(badCfgPayload.ok, false);
+    assert.match(badCfgPayload.error, /Failed to parse existing config/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
