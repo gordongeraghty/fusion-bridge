@@ -2,7 +2,7 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
-## [Unreleased]
+## [2.3.0] - 2026-12-23
 
 ### Added
 - Cache-aware routing policy (`config/routing_policy.v1.json`, `src/router/routing_policy.mjs`) with Q1 2027 deprecation redirects (`gemini-4-argon` -> `gemini-4-neon`, `gpt-4o`/`gpt-4o-mini`/`gpt-4.1`/`gpt-4.1-mini` -> `gpt-6-luna`, `claude-opus-4-5`/`claude-opus-4-5-20251101` -> `claude-opus-5-5`) and the `claude-haiku-5-5` 100K-token cliff guard.

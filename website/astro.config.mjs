@@ -59,7 +59,7 @@ export default defineConfig({
             name: "Fusion Bridge",
             applicationCategory: "DeveloperApplication",
             operatingSystem: "Windows, macOS, Linux",
-            softwareVersion: "2.2.0",
+            softwareVersion: "2.3.0",
             license: "https://opensource.org/licenses/MIT",
             url: "https://gordongeraghty.github.io/fusion-bridge/",
             codeRepository: "https://github.com/gordongeraghty/fusion-bridge",
