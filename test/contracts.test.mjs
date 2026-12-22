@@ -60,7 +60,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.2.0");
+  assert.equal(pkg.version, "2.3.0");
   assert.equal(pkg.mcpName, "io.github.gordongeraghty/fusion-bridge");
   assert.equal(
     pkg.description,
@@ -98,6 +98,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   assert.equal("devDependencies" in pkg, false);
   assert.deepEqual(pkg.files, [
     "bin/",
+    "config/",
     "src/",
     "scripts/",
     "skills/",

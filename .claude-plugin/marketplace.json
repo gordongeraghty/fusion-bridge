@@ -9,7 +9,7 @@
       "name": "fusion-bridge",
       "source": ".",
       "description": "Zero-dependency local-first MCP router, cross-family critique, and Layer-1 safety gates for Claude Code and other MCP hosts.",
-      "version": "2.2.0"
+      "version": "2.3.0"
     }
   ]
 }

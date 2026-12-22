@@ -1,6 +1,6 @@
 {
   "name": "fusion-bridge",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "mcpName": "io.github.gordongeraghty/fusion-bridge",
   "description": "Zero-dependency cross-OS task, critique, and compute routing MCP bridge",
   "type": "module",
@@ -37,6 +37,7 @@
   },
   "files": [
     "bin/",
+    "config/",
     "src/",
     "scripts/",
     "skills/",
