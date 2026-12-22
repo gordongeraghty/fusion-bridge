@@ -51,51 +51,91 @@ export async function runFanoutTool(args = {}, runtime = {}) {
     onProgress: null,
   };
 
-  const results = await runBoundedFanout(
-    items,
-    async (item, index) => {
-      const itemId = item.id || `item-${index + 1}`;
-      if (mode === "critique") {
-        const res = await runCritiqueTool(
-          {
-            content: item.content || item.task || "",
-            context,
-            lenses: item.lens ? [item.lens] : ["correctness"],
-            tier: item.tier || "deep",
-            confidentiality,
-          },
-          itemRuntime
-        );
-        return { id: itemId, ...res };
-      }
-
-      const res = await runDelegateTool(
+  const runSingleItem = async (item, index, extraOpts = {}) => {
+    const itemId = item.id || `item-${index + 1}`;
+    if (mode === "critique") {
+      const res = await runCritiqueTool(
         {
-          task: item.task || "Process the provided content.",
-          content: item.content || "",
+          content: item.content || item.task || "",
           context,
-          tier: item.tier || "auto",
+          lenses: item.lens ? [item.lens] : ["correctness"],
+          tier: item.tier || "deep",
           confidentiality,
+          ...extraOpts,
         },
         itemRuntime
       );
       return { id: itemId, ...res };
-    },
-    {
-      concurrency: effectiveConcurrency,
-      maxQueueSize: Math.max(64, items.length),
-      signal,
-      onItemProgress: (completed, total) => {
-        if (typeof onProgress === "function") {
-          onProgress({
-            progress: completed,
-            total,
-            message: `Completed ${completed}/${total} fanout ${mode} item(s) (concurrency=${effectiveConcurrency})`,
-          });
-        }
-      },
     }
-  );
+
+    const res = await runDelegateTool(
+      {
+        task: item.task || "Process the provided content.",
+        content: item.content || "",
+        context,
+        tier: item.tier || "auto",
+        confidentiality,
+      },
+      itemRuntime
+    );
+    return { id: itemId, ...res };
+  };
+
+  let results;
+  if (mode === "critique" && effectiveLocality === "cloud" && items.length > 1) {
+    let firstEntry;
+    try {
+      const value = await runSingleItem(items[0], 0);
+      firstEntry = { ok: true, value };
+    } catch (err) {
+      firstEntry = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (typeof onProgress === "function") {
+      onProgress({
+        progress: 1,
+        total: items.length,
+        message: `Completed 1/${items.length} fanout critique item(s) (cache warmed on Lens 1)`,
+      });
+    }
+    const restResults = await runBoundedFanout(
+      items.slice(1),
+      (item, idx) => runSingleItem(item, idx + 1, { geminiCacheControlMode: "OFF" }),
+      {
+        concurrency: effectiveConcurrency,
+        maxQueueSize: Math.max(64, items.length),
+        signal,
+        onItemProgress: (completed, total) => {
+          if (typeof onProgress === "function") {
+            onProgress({
+              progress: completed + 1,
+              total: total + 1,
+              message: `Completed ${completed + 1}/${total + 1} fanout ${mode} item(s) (concurrency=${effectiveConcurrency})`,
+            });
+          }
+        },
+      }
+    );
+    results = [firstEntry, ...restResults];
+  } else {
+    results = await runBoundedFanout(
+      items,
+      (item, index) => runSingleItem(item, index),
+      {
+        concurrency: effectiveConcurrency,
+        maxQueueSize: Math.max(64, items.length),
+        signal,
+        onItemProgress: (completed, total) => {
+          if (typeof onProgress === "function") {
+            onProgress({
+              progress: completed,
+              total,
+              message: `Completed ${completed}/${total} fanout ${mode} item(s) (concurrency=${effectiveConcurrency})`,
+            });
+          }
+        },
+      }
+    );
+  }
 
   const normalizedItems = results.map((entry, idx) => {
     const id = items[idx]?.id || `item-${idx + 1}`;

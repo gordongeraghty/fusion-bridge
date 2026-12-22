@@ -356,6 +356,40 @@ export function verifyFindingAnchors(findings = [], content = "") {
   });
 }
 
+/**
+ * Enforces the <= 150 LOC unified-diff hunk ceiling for critique review fidelity (FB-04).
+ */
+export function enforceCritiqueHunkCeiling(content = "", { maxChangedLines = 150 } = {}) {
+  const raw = String(content ?? "");
+  if (!raw || !raw.includes("diff --git ")) {
+    return { text: raw, changedLines: 0, exceeded: false, maxChangedLines };
+  }
+  const lines = raw.split(/\r?\n/);
+  const kept = [];
+  let changedLines = 0;
+  let truncatedLines = 0;
+  for (const line of lines) {
+    const isDelta = /^[+-](?![+-]{2})/.test(line);
+    if (isDelta) {
+      changedLines += 1;
+      if (changedLines > maxChangedLines) {
+        truncatedLines += 1;
+        continue;
+      }
+    }
+    kept.push(line);
+  }
+  if (truncatedLines > 0) {
+    kept.push(`[HUNK_CEILING_${maxChangedLines}_LOC_EXCEEDED: truncated_changed_lines=${truncatedLines}]`);
+  }
+  return {
+    text: kept.join("\n"),
+    changedLines,
+    exceeded: truncatedLines > 0,
+    maxChangedLines,
+  };
+}
+
 function applyAnchorGatingToParsed(parsed, content = "") {
   const hasContent = typeof content === "string" && content.trim().length > 0;
   const rawFindings = Array.isArray(parsed?.findings) ? parsed.findings : [];
@@ -367,16 +401,18 @@ function applyAnchorGatingToParsed(parsed, content = "") {
       }));
 
   const gatedFindings = anchoredFindings.map((f) => {
-    if (f.severity === "P0" && f.anchored === false) {
+    if (f.anchored === false) {
       return {
         ...f,
-        severity: "P1",
+        severity: f.severity === "P0" ? "P1" : f.severity,
         anchored: false,
+        quarantine_tag: "UNVERIFIED_ANCHOR",
       };
     }
     return f;
   });
 
+  const verificationNeeded = gatedFindings.some((f) => f.anchored === false);
   let effectiveVerdict = parsed?.verdict || "VERIFIED_WITH_CAVEATS";
   if (
     effectiveVerdict === "REFUTED" &&
@@ -390,6 +426,7 @@ function applyAnchorGatingToParsed(parsed, content = "") {
     ...parsed,
     verdict: effectiveVerdict,
     findings: gatedFindings,
+    verification_needed: verificationNeeded,
   };
 }
 
@@ -456,9 +493,14 @@ export function arbitrateCritiques(critics = [], options = {}) {
     .map((c) => c.parsed.summary)
     .filter(Boolean);
 
+  const verificationNeeded =
+    allFindings.some((f) => f.anchored === false || f.quarantine_tag === "UNVERIFIED_ANCHOR") ||
+    gatedCritics.some((c) => Boolean(c.parsed.verification_needed));
+
   return {
     verdict: overallVerdict,
     agreement,
+    verification_needed: verificationNeeded,
     summary:
       summaryParts[0] ||
       `Arbitrated verdict ${overallVerdict} across ${gatedCritics.length} critic(s) with ${allFindings.length} finding(s).`,
@@ -478,6 +520,7 @@ async function runSinglePoolCritique({
   offloadedFileBytes = 0,
   taskLabel = null,
   forceSecretDetected = false,
+  geminiCacheControlMode = null,
   runtime,
 }) {
   const systemPrompt = buildCritiqueSystemPrompt(lenses);
@@ -496,6 +539,7 @@ async function runSinglePoolCritique({
       escalate: Boolean(escalate),
       targetLocality,
       responseFormat: "json",
+      ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
       filePathsCount,
       offloadedFileBytes,
       taskLabel,
@@ -567,6 +611,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     tier = "deep",
     confidentiality = "internal",
     escalate = false,
+    geminiCacheControlMode = null,
   } = args;
 
   const continuationStore = runtime.continuationStore || null;
@@ -609,6 +654,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
         offloadedFileBytes: offloaded.totalBytes,
         taskLabel,
         forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
+        geminiCacheControlMode: geminiCacheControlMode ?? runtime.geminiCacheControlMode ?? null,
         runtime,
       }).catch((err) => ({
         ok: false,
@@ -666,6 +712,9 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     routing_reason: primary.routing_reason,
     continuation_id: activeContinuationId,
   });
+  if (arbitrated.verification_needed) {
+    provenance.verification_needed = true;
+  }
 
   return {
     ok: true,

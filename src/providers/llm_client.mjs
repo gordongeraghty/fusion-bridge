@@ -551,6 +551,9 @@ async function callGemini({
   timeoutMs,
   maxTokens,
   temperature,
+  geminiCacheControlMode = null,
+  thinkingLevel = null,
+  clampHydrogenThinking = true,
   parentSignal,
   safeFetchImpl,
   sanitizeErrFn,
@@ -567,14 +570,25 @@ async function callGemini({
       })),
     ];
 
+    const generationConfig = {
+      temperature,
+      maxOutputTokens: maxTokens,
+    };
+    if (/gemini-4-hydrogen/i.test(String(model || "")) && clampHydrogenThinking !== false) {
+      const clamped = String(thinkingLevel || "").toUpperCase() === "LOW" ? "LOW" : "MEDIUM";
+      generationConfig.thinkingConfig = { thinkingLevel: clamped };
+    } else if (thinkingLevel) {
+      generationConfig.thinkingConfig = { thinkingLevel: String(thinkingLevel).toUpperCase() };
+    }
+
     const payload = {
       system_instruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: "user", parts }],
-      generationConfig: {
-        temperature,
-        maxOutputTokens: maxTokens,
-      },
+      generationConfig,
     };
+    if (geminiCacheControlMode) {
+      payload.cacheControl = { mode: String(geminiCacheControlMode).toUpperCase() };
+    }
 
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model)}:generateContent`;
     const res = await safeFetchImpl(endpoint, {
@@ -732,6 +746,9 @@ export async function callLlm(request, deps = {}) {
     numCtx = 32768,
     keepAlive = "5m",
     disableThinking = false,
+    geminiCacheControlMode = null,
+    thinkingLevel = null,
+    clampHydrogenThinking = true,
     responseFormat = null,
     maxCostUsd = null,
     spentCostUsd = 0,
@@ -826,6 +843,9 @@ export async function callLlm(request, deps = {}) {
         timeoutMs,
         maxTokens: activeMaxTokens,
         temperature,
+        geminiCacheControlMode,
+        thinkingLevel,
+        clampHydrogenThinking,
         parentSignal: signal,
         safeFetchImpl,
         sanitizeErrFn: sanitizeErrImpl,

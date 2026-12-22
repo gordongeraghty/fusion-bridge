@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "deprecated_model_redirects": {
+    "gemini-4-argon": "gemini-4-neon"
+  },
+  "model_token_ceilings": {
+    "claude-haiku-5-5": 100000
+  },
+  "max_concurrency_single_gpu": 1,
+  "preserve_warm_frontier_cache": true,
+  "gemini4_secondary_lens_cache_control": "OFF",
+  "gemini4_hydrogen_max_thinking_level": "MEDIUM"
+}

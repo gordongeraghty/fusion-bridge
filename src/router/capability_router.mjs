@@ -8,6 +8,7 @@ import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
 import { gradeRequestDifficulty } from "./difficulty.mjs";
 import { estimatePayloadTokens, packRequestContext } from "./pack.mjs";
+import { applyModelPolicyRedirects, isModelDisqualifiedByPolicy } from "./routing_policy.mjs";
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
 const COST_ORDER = { free: 0, low: 1, frontier: 2 };
@@ -199,9 +200,13 @@ export function buildCandidateDescriptors({
       def.public_only !== undefined ? Boolean(def.public_only) : providerCostTier === "free";
 
     if (def.model) {
+      const redirectedDeep = applyModelPolicyRedirects(def.model, config.routing_policy).model;
+      const redirectedFrontier = def.frontier_model
+        ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model
+        : "";
       const canFallbackToFrontier =
-        def.frontier_model &&
-        def.frontier_model !== def.model &&
+        redirectedFrontier &&
+        redirectedFrontier !== redirectedDeep &&
         costRank(frontierCostTier) <= costRank(providerCostTier);
       candidates.push({
         candidate_id: `${providerName}:deep`,
@@ -210,10 +215,10 @@ export function buildCandidateDescriptors({
         provider: providerName,
         base_url: baseUrl,
         api_key: apiKey,
-        model: def.model,
-        fallback_model: canFallbackToFrontier ? def.frontier_model : "",
+        model: redirectedDeep,
+        fallback_model: canFallbackToFrontier ? redirectedFrontier : "",
         fallback_cost_tier: canFallbackToFrontier ? frontierCostTier : "",
-        modalities: inferModalities(def.model),
+        modalities: inferModalities(redirectedDeep),
         locality: "cloud",
         cost_tier: providerCostTier,
         public_only: publicOnly,
@@ -224,9 +229,13 @@ export function buildCandidateDescriptors({
     }
 
     if (def.frontier_model) {
+      const redirectedDeep = def.model
+        ? applyModelPolicyRedirects(def.model, config.routing_policy).model
+        : "";
+      const redirectedFrontier = applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model;
       const canFallbackToDeep =
-        def.model &&
-        def.model !== def.frontier_model &&
+        redirectedDeep &&
+        redirectedDeep !== redirectedFrontier &&
         costRank(providerCostTier) <= costRank(frontierCostTier);
       candidates.push({
         candidate_id: `${providerName}:frontier`,
@@ -235,10 +244,10 @@ export function buildCandidateDescriptors({
         provider: providerName,
         base_url: baseUrl,
         api_key: apiKey,
-        model: def.frontier_model,
-        fallback_model: canFallbackToDeep ? def.model : "",
+        model: redirectedFrontier,
+        fallback_model: canFallbackToDeep ? redirectedDeep : "",
         fallback_cost_tier: canFallbackToDeep ? providerCostTier : "",
-        modalities: inferModalities(def.frontier_model),
+        modalities: inferModalities(redirectedFrontier),
         locality: "cloud",
         cost_tier: frontierCostTier,
         public_only: publicOnly,
@@ -308,6 +317,13 @@ export function filterEligibleCandidates({
     }
     if (targetLocality === "cloud" && candidate.locality !== "cloud") {
       rejected.push({ candidate_id: candidate.candidate_id, reason: 'Target locality restricted to "cloud".', code: "LOCALITY_FILTER" });
+      continue;
+    }
+
+    const estPayloadTokens = Math.ceil(Math.max(0, Number(estimatedInputChars) || 0) / 4);
+    const policyDisq = isModelDisqualifiedByPolicy(candidate.model, estPayloadTokens, config.routing_policy);
+    if (policyDisq.disqualified) {
+      rejected.push({ candidate_id: candidate.candidate_id, reason: policyDisq.reason, code: policyDisq.code });
       continue;
     }
 
@@ -598,6 +614,8 @@ export async function routeAndExecute(request, runtime = {}) {
     maxEscalations,
     maxCostUsd,
     maxTokens,
+    geminiCacheControlMode = null,
+    thinkingLevel = null,
     targetLocality = "auto",
     backendId = null,
     modelOverride = null,
@@ -963,6 +981,8 @@ export async function routeAndExecute(request, runtime = {}) {
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,
             responseFormat,
+            ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
+            ...(thinkingLevel ? { thinkingLevel } : {}),
             numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
             keepAlive:
               candidate.backendConfig?.auto_manage && effectiveIdleStopMs > 0
