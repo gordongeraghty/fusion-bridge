@@ -384,6 +384,10 @@ export const TOOLS = deepFreeze([
       idempotentHint: false,
       openWorldHint: true,
     },
+    // Claude Code caps MCP text at 50,000 chars unless the tool raises it (hard max 500,000).
+    _meta: {
+      "anthropic/maxResultSizeChars": 200000,
+    },
     inputSchema: {
       type: "object",
       additionalProperties: false,

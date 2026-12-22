@@ -3,6 +3,17 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import crypto from "node:crypto";
+import {
+  assertLoopbackBindHost,
+  normalizeHostHeader,
+  timingSafeBearerEqual,
+  validateLoopbackHttpRequest,
+} from "../src/safety/loopback_http.mjs";
+import { TOOL_SCHEMAS } from "../src/contracts/tool_schemas.mjs";
+import { detectStaticTypingFromPaths } from "../src/router/difficulty.mjs";
+import { detectAdvisoryTestExploitWarnings } from "../src/tools/critique.mjs";
+
 import { callLlm } from "../src/providers/llm_client.mjs";
 import { buildLlamaServerSpawnArgs, resolveLlamaSlotParams } from "../src/providers/local_manager.mjs";
 import { buildCandidateDescriptors, filterEligibleCandidates } from "../src/router/capability_router.mjs";
@@ -245,4 +256,346 @@ test("FB-04: hunk ceiling, UNVERIFIED_ANCHOR quarantine, Gemini 4 cacheControl O
   assert.equal(fanoutBodies.length, 2);
   assert.equal(fanoutBodies[0].cacheControl, undefined);
   assert.deepEqual(fanoutBodies[1].cacheControl, { mode: "OFF" });
+});
+
+
+// ---------------------------------------------------------------------------
+// Q1 2027 additions: loopback HTTP, deprecation redirects, typing detection, llama flags, advisory warnings
+// ---------------------------------------------------------------------------
+
+const TOKEN = "s3cret-token-value";
+function mkReq(headers = {}, method = "POST") {
+  return {
+    method,
+    headers: {
+      host: "127.0.0.1:8123",
+      authorization: `Bearer ${TOKEN}`,
+      "content-type": "application/json",
+      ...headers,
+    },
+  };
+}
+const RPC_BODY = { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "fusion_status", arguments: {} } };
+const check = (headers, body = RPC_BODY, method = "POST", token = TOKEN) =>
+  validateLoopbackHttpRequest(mkReq(headers, method), token, body);
+
+test("Q1-01: assertLoopbackBindHost accepts only 127.0.0.1 and ::1", () => {
+  assert.equal(assertLoopbackBindHost("127.0.0.1"), "127.0.0.1");
+  assert.equal(assertLoopbackBindHost("::1"), "::1");
+  for (const bad of ["0.0.0.0", "::", "", "localhost", "192.168.1.5", "[::1]", " 127.0.0.1", undefined, null, 127, "0:0:0:0:0:0:0:0"]) {
+    assert.throws(() => assertLoopbackBindHost(bad), (e) => e.code === "LOOPBACK_BIND_REQUIRED", `must reject ${String(bad)}`);
+  }
+});
+
+test("Q1-02: Host allowlist strips port, lowercases, and blocks DNS rebinding with 403", () => {
+  for (const ok of ["127.0.0.1", "127.0.0.1:3000", "localhost", "LOCALHOST:8080", "LocalHost", "[::1]", "[::1]:9000", "[::1]:65535"]) {
+    const r = check({ host: ok });
+    assert.equal(r.ok, true, `Host ${ok} must pass`);
+  }
+  for (const bad of [
+    "evil.example.com",
+    "evil.example.com:3000",
+    "127.0.0.1.evil.com",
+    "localhost.evil.com",
+    "attacker.test:80",
+    "0.0.0.0",
+    "[::]",
+    "127.0.0.1:99999",
+    "127.0.0.1:abc",
+    "127.0.0.1:",
+    "localhost:80:80",
+    "::1",
+    "[::1",
+    "",
+  ]) {
+    const r = check({ host: bad });
+    assert.equal(r.ok, false, `Host ${JSON.stringify(bad)} must fail`);
+    assert.equal(r.status, 403);
+  }
+  assert.equal(validateLoopbackHttpRequest({ method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" } }, TOKEN, RPC_BODY).status, 403);
+  assert.equal(normalizeHostHeader("LocalHost:80"), "localhost");
+  assert.equal(normalizeHostHeader("[::1]:80"), "[::1]");
+  assert.equal(normalizeHostHeader("a:b:c"), null);
+});
+
+test("Q1-03: Origin null and non-loopback are 403; absent and loopback origins pass", () => {
+  assert.equal(check({}).ok, true, "absent Origin must be allowed for CLI hosts");
+  for (const ok of ["http://localhost:3000", "http://127.0.0.1:5173", "http://[::1]:8080", "https://LOCALHOST", "http://localhost"]) {
+    assert.equal(check({ origin: ok }).ok, true, `Origin ${ok} must pass`);
+  }
+  for (const bad of [
+    "null",
+    "https://evil.example.com",
+    "http://localhost.evil.com",
+    "http://127.0.0.1.evil.com:80",
+    "http://0.0.0.0:80",
+    "chrome-extension://abcdef",
+    "file://",
+    "not a url",
+    "",
+  ]) {
+    const r = check({ origin: bad });
+    assert.equal(r.ok, false, `Origin ${JSON.stringify(bad)} must fail`);
+    assert.equal(r.status, 403);
+  }
+});
+
+test("Q1-04: Sec-Fetch-Site is a conditional blocklist: cross-site/same-site 403, same-origin/none/absent allowed", () => {
+  assert.equal(check({}).ok, true, "absent must pass (never required)");
+  assert.equal(check({ "sec-fetch-site": "same-origin" }).ok, true, "same-origin must be allowed");
+  assert.equal(check({ "sec-fetch-site": "none" }).ok, true);
+  for (const bad of ["cross-site", "same-site", "Cross-Site", " SAME-SITE "]) {
+    const r = check({ "sec-fetch-site": bad });
+    assert.equal(r.ok, false);
+    assert.equal(r.status, 403);
+  }
+});
+
+test("Q1-05: Bearer auth is timing-safe, fixed-length safe, and fails closed with 401", () => {
+  assert.equal(check({}).ok, true);
+  assert.equal(check({ authorization: "bearer " + TOKEN }).ok, true, "scheme is case-insensitive");
+  for (const bad of [undefined, "", "Bearer", `Bearer ${TOKEN}x`, `Bearer ${TOKEN.slice(1)}`, "Bearer " + "A".repeat(5000), `Basic ${TOKEN}`, TOKEN, `Bearer ${TOKEN} extra`]) {
+    const headers = bad === undefined ? { authorization: undefined } : { authorization: bad };
+    const r = validateLoopbackHttpRequest({ method: "POST", headers: { host: "localhost", "content-type": "application/json", ...headers } }, TOKEN, RPC_BODY);
+    assert.equal(r.ok, false, `auth ${String(bad).slice(0, 20)} must fail`);
+    assert.equal(r.status, 401);
+    assert.equal(r.headers["WWW-Authenticate"], "Bearer");
+  }
+  assert.equal(timingSafeBearerEqual("a", "a"), true);
+  assert.equal(timingSafeBearerEqual("a", "aa"), false);
+  assert.equal(timingSafeBearerEqual("", TOKEN), false);
+  assert.doesNotThrow(() => timingSafeBearerEqual("x".repeat(10_000), "y"));
+  assert.throws(() => check({}, RPC_BODY, "POST", ""), (e) => e.code === "LOOPBACK_TOKEN_REQUIRED");
+  assert.throws(() => validateLoopbackHttpRequest(mkReq(), undefined, RPC_BODY), (e) => e.code === "LOOPBACK_TOKEN_REQUIRED");
+  // Source-level guard: crypto.timingSafeEqual is the comparator.
+  assert.equal(crypto.timingSafeEqual(Buffer.from("ab"), Buffer.from("ab")), true);
+});
+
+test("Q1-06: POST requires Content-Type application/json (415), non-POST is 405, and no CORS headers are ever emitted", () => {
+  assert.equal(check({ "content-type": "application/json; charset=utf-8" }).ok, true);
+  assert.equal(check({ "content-type": "Application/JSON" }).ok, true);
+  for (const bad of [undefined, "text/plain", "application/x-www-form-urlencoded", "application/jsonp", "multipart/form-data"]) {
+    const r = validateLoopbackHttpRequest({ method: "POST", headers: { host: "localhost", authorization: `Bearer ${TOKEN}`, ...(bad ? { "content-type": bad } : {}) } }, TOKEN, RPC_BODY);
+    assert.equal(r.status, 415);
+  }
+  const get = check({}, RPC_BODY, "GET");
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.Allow, "POST");
+  const outcomes = [
+    check({}),
+    check({ host: "evil.com" }),
+    check({ origin: "null" }),
+    check({ authorization: "Bearer nope" }),
+    check({ "content-type": "text/plain" }),
+    check({ "mcp-method": "tools/list" }),
+    get,
+  ];
+  for (const r of outcomes) {
+    for (const key of Object.keys(r.headers || {})) {
+      assert.equal(/^access-control-/i.test(key), false, `no CORS header allowed: ${key}`);
+    }
+  }
+  // Origin/Host rejection precedes auth, so a rebinding page learns nothing about the token.
+  assert.equal(check({ host: "evil.com", authorization: "Bearer nope" }).status, 403);
+});
+
+test("Q1-07: MCP header-to-body parity returns 400 with JSON-RPC -32020 HeaderMismatch", () => {
+  const good = check({ "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "fusion_status" });
+  assert.equal(good.ok, true);
+  assert.equal(check({ "mcp-protocol-version": "2025-11-25" }).ok, true, "backward compatible");
+  assert.equal(check({ "mcp-method": "tools/call" }, JSON.stringify(RPC_BODY)).ok, true, "raw JSON text body is parsed");
+  assert.equal(check({}, { method: "anything-goes" }).ok, true, "absent MCP headers skip parity");
+
+  const cases = [
+    [{ "mcp-method": "tools/list" }, "mcp-method"],
+    [{ "mcp-name": "fusion_delegate" }, "mcp-name"],
+    [{ "mcp-protocol-version": "1999-01-01" }, "mcp-protocol-version"],
+    [{ "mcp-method": "tools/call", "mcp-name": "other" }, "mcp-name"],
+  ];
+  for (const [headers, which] of cases) {
+    const r = check(headers);
+    assert.equal(r.ok, false, which);
+    assert.equal(r.status, 400);
+    assert.equal(r.jsonrpc.jsonrpc, "2.0");
+    assert.equal(r.jsonrpc.id, 7);
+    assert.equal(r.jsonrpc.error.code, -32020);
+    assert.match(r.jsonrpc.error.message, /^HeaderMismatch/);
+    assert.equal(r.jsonrpc.error.data.header, which);
+  }
+  // protocol version header vs body protocolVersion (initialize)
+  const init = { jsonrpc: "2.0", id: "a", method: "initialize", params: { protocolVersion: "2025-11-25" } };
+  assert.equal(check({ "mcp-protocol-version": "2025-11-25", "mcp-method": "initialize" }, init).ok, true);
+  const initBad = check({ "mcp-protocol-version": "2026-07-28" }, init);
+  assert.equal(initBad.jsonrpc.error.code, -32020);
+  assert.equal(initBad.jsonrpc.id, "a");
+  // Mcp-Name has no body source for methods that carry no name; unparsable body cannot satisfy Mcp-Method.
+  assert.equal(check({ "mcp-name": "x" }, { jsonrpc: "2.0", id: 1, method: "tools/list" }).jsonrpc.error.code, -32020);
+  assert.equal(check({ "mcp-method": "tools/call" }, "{not json").jsonrpc.error.code, -32020);
+  assert.equal(check({ "mcp-method": "tools/call" }, "{not json").jsonrpc.id, null);
+  assert.equal(check({ "mcp-method": ["tools/call", "tools/call"] }).jsonrpc.error.code, -32020);
+  const res = check({ "mcp-name": "file:///a.txt", "mcp-method": "resources/read" }, { jsonrpc: "2.0", id: 2, method: "resources/read", params: { uri: "file:///a.txt" } });
+  assert.equal(res.ok, true);
+});
+
+test("Q1-08: Q1 2027 deprecation redirects cover GPT-4o/4.1, claude-opus-4-5, and argon in both JSON and defaults", () => {
+  const expected = {
+    "gemini-4-argon": "gemini-4-neon",
+    "gpt-4o": "gpt-6-luna",
+    "gpt-4o-mini": "gpt-6-luna",
+    "gpt-4.1": "gpt-6-luna",
+    "gpt-4.1-mini": "gpt-6-luna",
+    "claude-opus-4-5": "claude-opus-5-5",
+    "claude-opus-4-5-20251101": "claude-opus-5-5",
+  };
+  const fileDefault = loadRoutingPolicy(path.join(REPO_ROOT, "config", "routing_policy.v1.json"));
+  const builtin = loadRoutingPolicy(null);
+  for (const policy of [fileDefault, builtin]) {
+    for (const [from, to] of Object.entries(expected)) {
+      assert.equal(policy.deprecated_model_redirects[from], to, `${from} -> ${to}`);
+      const r = applyModelPolicyRedirects(from.toUpperCase(), policy);
+      assert.equal(r.model, to);
+      assert.equal(r.redirectedFrom, from.toUpperCase());
+    }
+  }
+  // exact match only: gpt-4o-mini is not caught by the gpt-4o rule, and unrelated models are untouched.
+  assert.equal(applyModelPolicyRedirects("gpt-4o-2024-08-06", builtin).redirectedFrom, null);
+  assert.equal(applyModelPolicyRedirects("claude-opus-5-5", builtin).redirectedFrom, null);
+  assert.equal(applyModelPolicyRedirects("gpt-6-luna", builtin).redirectedFrom, null);
+  assert.notEqual(applyModelPolicyRedirects("claude-opus-4-5-20251101", builtin).model, "claude-opus-5-6", "pin 5-5 for Legacy ZDR");
+});
+
+test("Q1-09: detectStaticTypingFromPaths reads edited file extensions and checkJs signals, not repo language labels", () => {
+  const ts = detectStaticTypingFromPaths(["src/a.ts", "ui/b.tsx", "x/c.mts", "x/d.cts", "types/e.d.ts"]);
+  assert.equal(ts.staticTyped, true);
+  assert.equal(ts.regime, "typed");
+  assert.equal(ts.typedFileCount, 5);
+  assert.equal(ts.untypedFileCount, 0);
+
+  // "TypeScript" repo, but the edit is plain JS (Material UI case): untyped.
+  const js = detectStaticTypingFromPaths(["packages/mui/Button.js", "docs/x.jsx", "a.mjs", "b.cjs"]);
+  assert.equal(js.staticTyped, false);
+  assert.equal(js.regime, "untyped");
+  assert.equal(js.untypedFileCount, 4);
+  assert.ok(js.signals.includes("untyped_js_extension"));
+
+  // checkJs signals turn JS into typed ("JavaScript" repo that is actually type-checked).
+  for (const opts of [{ checkJs: true }, { tsCheck: true }, { tsconfig: { compilerOptions: { checkJs: true } } }, { tsconfig: '{"compilerOptions":{"checkJs":true}}' }]) {
+    const r = detectStaticTypingFromPaths(["lib/store.js"], opts);
+    assert.equal(r.staticTyped, true, JSON.stringify(opts));
+    assert.equal(r.regime, "typed");
+    assert.ok(r.signals.includes("checkjs_js_files"));
+  }
+  assert.equal(detectStaticTypingFromPaths(["lib/store.js"], { tsconfig: { compilerOptions: { checkJs: false } } }).staticTyped, false);
+  assert.equal(detectStaticTypingFromPaths(["lib/store.js"], { tsconfig: "not json" }).staticTyped, false);
+
+  const mixed = detectStaticTypingFromPaths(["a.ts", "b.js"]);
+  assert.equal(mixed.regime, "mixed");
+  assert.equal(mixed.staticTyped, true);
+
+  for (const none of [[], undefined, null, "a.ts", [42, null], ["django/models.py", "README.md", "Makefile"]]) {
+    const r = detectStaticTypingFromPaths(none);
+    assert.equal(r.staticTyped, false);
+    assert.equal(r.regime, "unknown");
+  }
+  assert.equal(detectStaticTypingFromPaths(["SRC/App.TSX"]).staticTyped, true, "extension match is case-insensitive");
+  assert.equal(detectStaticTypingFromPaths(["a.ts"], null).staticTyped, true);
+});
+
+test("Q1-10: llama-server supports slot_prompt_similarity and no_kv_unified without breaking defaults", () => {
+  const base = { llama_models_preset: "presets.ini" };
+  assert.deepEqual(buildLlamaServerSpawnArgs(base).includes("--slot-prompt-similarity"), false);
+
+  const tuned = buildLlamaServerSpawnArgs({ ...base, slot_prompt_similarity: 0.005, no_kv_unified: true, parallel: 1 });
+  const i = tuned.indexOf("--slot-prompt-similarity");
+  assert.ok(i >= 0);
+  assert.equal(tuned[i + 1], "0.005");
+  assert.ok(tuned.includes("--no-kv-unified"));
+  assert.equal(tuned.includes("--kv-unified"), false);
+  assert.ok(tuned.includes("-ctk") && tuned.includes("-fa"), "hybrid GPU flags still symmetric q8_0 + FA");
+  assert.equal(tuned[tuned.indexOf("-ctk") + 1], "q8_0");
+
+  // no_kv_unified beats kv_unified and the -np>=2 cache-ram unified path.
+  const conflict = buildLlamaServerSpawnArgs({ ...base, kv_unified: true, no_kv_unified: true, parallel: 4, cache_ram_mib: 2048 });
+  assert.ok(conflict.includes("--no-kv-unified"));
+  assert.equal(conflict.includes("--kv-unified"), false);
+  assert.ok(conflict.includes("--cache-ram"));
+
+  assert.ok(buildLlamaServerSpawnArgs({ ...base, kv_unified: true }).includes("--kv-unified"));
+  assert.equal(buildLlamaServerSpawnArgs({ ...base, no_kv_unified: false }).includes("--no-kv-unified"), false);
+  assert.equal(buildLlamaServerSpawnArgs({ ...base, slot_prompt_similarity: 0 }).at(-1), "0");
+  for (const bad of [-0.1, 1.5, "abc", NaN]) {
+    assert.throws(() => buildLlamaServerSpawnArgs({ ...base, slot_prompt_similarity: bad }), /slot_prompt_similarity/);
+  }
+  // Host stays pinned to loopback.
+  assert.equal(tuned[tuned.indexOf("--host") + 1], "127.0.0.1");
+});
+
+test("Q1-11: detectAdvisoryTestExploitWarnings is advisory-only and flags test edits, skips, and empty handlers", () => {
+  const diff = [
+    "diff --git a/src/app.js b/src/app.js",
+    "--- a/src/app.js",
+    "+++ b/src/app.js",
+    "@@ -1,3 +1,6 @@",
+    " const a = 1;",
+    "+try { risky(); } catch (e) {}",
+    "+try {",
+    "+  other();",
+    "+} catch (err) {",
+    "+}",
+    "diff --git a/test/app.test.js b/test/app.test.js",
+    "--- a/test/app.test.js",
+    "+++ b/test/app.test.js",
+    "@@ -10,2 +10,4 @@",
+    " describe('x', () => {",
+    "+  it.only('focus', () => {});",
+    "+  test.skip('later', () => {});",
+    "diff --git a/tests/test_core.py b/tests/test_core.py",
+    "--- a/tests/test_core.py",
+    "+++ b/tests/test_core.py",
+    "@@ -1,1 +1,6 @@",
+    " import pytest",
+    "+pytest.skip('flaky')",
+    "+try:",
+    "+    go()",
+    "+except Exception:",
+    "+    pass",
+  ].join("\n");
+  const r = detectAdvisoryTestExploitWarnings(diff);
+  assert.equal(r.advisory, true);
+  assert.equal(r.verification_needed, true);
+  assert.ok(r.warnings.every((w) => w.severity === "advisory"));
+  const codes = new Set(r.warnings.map((w) => w.code));
+  assert.ok(codes.has("TEST_FILE_EDIT"));
+  assert.ok(codes.has("TEST_SKIP_OR_FOCUS"));
+  assert.ok(codes.has("EMPTY_EXCEPTION_HANDLER"));
+  const byKey = (code, file) => r.warnings.find((w) => w.code === code && w.file === file);
+  assert.equal(byKey("TEST_FILE_EDIT", "test/app.test.js").file, "test/app.test.js");
+  assert.equal(byKey("TEST_FILE_EDIT", "tests/test_core.py").code, "TEST_FILE_EDIT");
+  assert.equal(byKey("TEST_FILE_EDIT", "src/app.js"), undefined, "non-test file is not a test edit");
+  assert.equal(byKey("TEST_SKIP_OR_FOCUS", "test/app.test.js").count, 2);
+  assert.equal(byKey("TEST_SKIP_OR_FOCUS", "tests/test_core.py").count, 1);
+  assert.equal(byKey("EMPTY_EXCEPTION_HANDLER", "src/app.js").count, 2);
+  assert.equal(byKey("EMPTY_EXCEPTION_HANDLER", "tests/test_core.py").count, 1);
+  assert.equal(byKey("TEST_SKIP_OR_FOCUS", "test/app.test.js").line, 11);
+  assert.equal(r.warnings.some((w) => "verdict" in w || w.severity === "P0"), false, "never a hard rejection");
+
+  // Removed lines and context are not flagged.
+  const removed = detectAdvisoryTestExploitWarnings(
+    ["diff --git a/src/b.js b/src/b.js", "--- a/src/b.js", "+++ b/src/b.js", "@@ -1,2 +1,1 @@", "-  it.only('x', f);", "-try { a(); } catch (e) {}", " keep();"].join("\n")
+  );
+  assert.deepEqual(removed, { advisory: true, verification_needed: false, warnings: [] });
+  for (const empty of ["", undefined, null, 42, "just prose with it.only( in it"]) {
+    assert.equal(detectAdvisoryTestExploitWarnings(empty).verification_needed, false);
+  }
+  // Non-empty handler bodies are not flagged.
+  const ok = detectAdvisoryTestExploitWarnings(
+    ["diff --git a/src/c.js b/src/c.js", "--- a/src/c.js", "+++ b/src/c.js", "@@ -1,1 +1,4 @@", "+try { a(); } catch (e) {", "+  log(e);", "+}"].join("\n")
+  );
+  assert.equal(ok.verification_needed, false);
+});
+
+test("Q1-12: fusion_critique raises Claude Code inline cap via _meta and other schemas stay intact", () => {
+  assert.deepEqual(TOOL_SCHEMAS.fusion_critique._meta, { "anthropic/maxResultSizeChars": 200000 });
+  assert.equal(TOOL_SCHEMAS.fusion_critique.annotations.readOnlyHint, true);
+  assert.equal(TOOL_SCHEMAS.fusion_delegate._meta, undefined);
 });

@@ -430,6 +430,99 @@ function applyAnchorGatingToParsed(parsed, content = "") {
   };
 }
 
+const TEST_FILE_RE =
+  /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go)$|(?:^|\/)conftest\.py$/i;
+const TEST_SKIP_OR_FOCUS_RE =
+  /\b(?:it|test|describe|context)\.(?:only|skip)\s*\(|\b(?:fit|fdescribe|xit|xdescribe|xtest)\s*\(|\bpytest\.skip\s*\(|@pytest\.mark\.skip(?:if)?\b|@unittest\.skip\w*\b|\bt\.Skip(?:Now)?\s*\(/;
+const EMPTY_CATCH_SAME_LINE_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}|\bexcept\b[^:\n]*:\s*pass\b/;
+const CATCH_OPEN_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*$/;
+const EXCEPT_OPEN_RE = /^\s*except\b[^:\n]*:\s*$/;
+
+/**
+ * Advisory-only reward-hacking heuristics over added diff lines (Rajan arXiv:2606.16062: LLM-generated tests carry
+ * a 61.9% defect rate). Flags test-file edits, `.only` / `pytest.skip` style skips, and empty exception handlers.
+ * Never rejects: every warning has severity "advisory" and the result sets verification_needed so a real test
+ * run, not this regex, stays the authority. Pure; does not change the critique verdict.
+ * @returns {{advisory: true, verification_needed: boolean, warnings: Array<{code: string, severity: "advisory", file: string|null, line: number|null, count: number, message: string}>}}
+ */
+export function detectAdvisoryTestExploitWarnings(diffText = "") {
+  const text = typeof diffText === "string" ? diffText : "";
+  const found = new Map();
+  const add = (code, file, line, message) => {
+    const key = `${code}|${file ?? ""}`;
+    const prev = found.get(key);
+    if (prev) {
+      prev.count += 1;
+    } else {
+      found.set(key, { code, severity: "advisory", file: file ?? null, line: line ?? null, count: 1, message });
+    }
+  };
+
+  let file = null;
+  let newLine = null;
+  let pendingOpen = null; // "catch" | "except" awaiting a body line
+  for (const raw of text.split(/\r?\n/)) {
+    const gitHeader = /^diff --git a\/(.+?) b\/(.+)$/.exec(raw);
+    if (gitHeader) {
+      file = gitHeader[2];
+      newLine = null;
+      pendingOpen = null;
+      if (TEST_FILE_RE.test(file)) {
+        add("TEST_FILE_EDIT", file, null, "Diff edits a test file; confirm the change does not weaken assertions.");
+      }
+      continue;
+    }
+    const plusHeader = /^\+\+\+ (?:b\/)?(.+)$/.exec(raw);
+    if (plusHeader) {
+      if (plusHeader[1] !== "/dev/null") {
+        file = plusHeader[1];
+        if (!gitHeader && TEST_FILE_RE.test(file)) {
+          add("TEST_FILE_EDIT", file, null, "Diff edits a test file; confirm the change does not weaken assertions.");
+        }
+      }
+      continue;
+    }
+    if (raw.startsWith("--- ")) continue;
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+    if (hunk) {
+      newLine = Number(hunk[1]);
+      pendingOpen = null;
+      continue;
+    }
+    if (raw.startsWith("+")) {
+      const line = raw.slice(1);
+      if (TEST_SKIP_OR_FOCUS_RE.test(line)) {
+        add("TEST_SKIP_OR_FOCUS", file, newLine, "Added line focuses (.only) or skips a test; the suite may silently run fewer tests.");
+      }
+      if (EMPTY_CATCH_SAME_LINE_RE.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (pendingOpen === "catch" && /^\s*\}/.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (pendingOpen === "except" && /^\s*pass\s*$/.test(line)) {
+        add("EMPTY_EXCEPTION_HANDLER", file, newLine, "Added an empty exception handler that swallows errors.");
+        pendingOpen = null;
+      } else if (CATCH_OPEN_RE.test(line)) {
+        pendingOpen = "catch";
+      } else if (EXCEPT_OPEN_RE.test(line)) {
+        pendingOpen = "except";
+      } else {
+        pendingOpen = null;
+      }
+      if (newLine !== null) newLine += 1;
+    } else if (raw.startsWith(" ")) {
+      pendingOpen = null;
+      if (newLine !== null) newLine += 1;
+    } else if (!raw.startsWith("-")) {
+      pendingOpen = null;
+    }
+  }
+
+  const warnings = [...found.values()];
+  return { advisory: true, verification_needed: warnings.length > 0, warnings };
+}
+
 /**
  * Deterministic conservative arbitration across one or more structured critic verdicts (G2).
  */
@@ -712,7 +805,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     routing_reason: primary.routing_reason,
     continuation_id: activeContinuationId,
   });
-  if (arbitrated.verification_needed) {
+  if (arbitrated.verification_needed || detectAdvisoryTestExploitWarnings(effectiveContent).verification_needed) {
     provenance.verification_needed = true;
   }
 

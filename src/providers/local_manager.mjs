@@ -117,6 +117,8 @@ export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", slee
       backendCfg.checkpoint_min_step !== undefined ||
       backendCfg.kv_unified !== undefined ||
       backendCfg.cache_ram_mib !== undefined ||
+      backendCfg.slot_prompt_similarity !== undefined ||
+      backendCfg.no_kv_unified === true ||
       backendCfg.kv_quant_k !== undefined ||
       backendCfg.kv_quant_v !== undefined
   );
@@ -145,8 +147,24 @@ export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", slee
   const cacheRamMib = Number(backendCfg.cache_ram_mib) || 0;
   if (parallel >= 2 && cacheRamMib > 0) {
     args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib), "--kv-unified", "--cache-idle-slots");
-  } else if (backendCfg.kv_unified === true) {
+  } else if (backendCfg.kv_unified === true && backendCfg.no_kv_unified !== true) {
     args.push("--kv-unified");
+  }
+  // Gemma 4 evals: Ollama #18442 causes ~50% EOS loops under -np 4 with a unified KV buffer, so no_kv_unified
+  // forces separate per-slot KV buffers (-np 1 --no-kv-unified). It wins over any kv_unified hint.
+  if (backendCfg.no_kv_unified === true) {
+    for (let i = args.length - 1; i >= 0; i -= 1) {
+      if (args[i] === "--kv-unified") args.splice(i, 1);
+    }
+    args.push("--no-kv-unified");
+  }
+  // llama.cpp default --slot-prompt-similarity 0.10 misses 38K-token diffs (f_sim ~ 0.009); allow a lower override.
+  if (backendCfg.slot_prompt_similarity !== undefined && backendCfg.slot_prompt_similarity !== null) {
+    const sim = Number(backendCfg.slot_prompt_similarity);
+    if (!Number.isFinite(sim) || sim < 0 || sim > 1) {
+      throw new Error("slot_prompt_similarity must be a number between 0 and 1.");
+    }
+    args.push("--slot-prompt-similarity", String(sim));
   }
   return args;
 }

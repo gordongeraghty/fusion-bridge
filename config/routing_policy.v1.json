@@ -1,7 +1,13 @@
 {
   "schema_version": "1.0",
   "deprecated_model_redirects": {
-    "gemini-4-argon": "gemini-4-neon"
+    "gemini-4-argon": "gemini-4-neon",
+    "gpt-4o": "gpt-6-luna",
+    "gpt-4o-mini": "gpt-6-luna",
+    "gpt-4.1": "gpt-6-luna",
+    "gpt-4.1-mini": "gpt-6-luna",
+    "claude-opus-4-5": "claude-opus-5-5",
+    "claude-opus-4-5-20251101": "claude-opus-5-5"
   },
   "model_token_ceilings": {
     "claude-haiku-5-5": 100000

@@ -100,6 +100,56 @@ export function gradeRequestDifficulty({
   };
 }
 
+const TS_EXT_RE = /\.(?:ts|tsx|mts|cts)$/i;
+const JS_EXT_RE = /\.(?:js|jsx|mjs|cjs)$/i;
+
+function readCheckJs(options) {
+  if (options.checkJs === true || options.tsCheck === true) return true;
+  let tsconfig = options.tsconfig;
+  if (typeof tsconfig === "string") {
+    try {
+      tsconfig = JSON.parse(tsconfig);
+    } catch {
+      tsconfig = null;
+    }
+  }
+  return Boolean(tsconfig && typeof tsconfig === "object" && tsconfig.compilerOptions?.checkJs === true);
+}
+
+/**
+ * Detects the static-typing regime of an edit from the EDITED file paths, not from repo-level language labels
+ * (Evil Martians Multi-SWE-bench audit: 57.35% of 823 JS/TS tasks edit the opposite typing regime).
+ * `.ts/.tsx/.mts/.cts` files are typed. `.js/.jsx/.mjs/.cjs` files are typed only when `options.checkJs`,
+ * `options.tsCheck`, or `options.tsconfig.compilerOptions.checkJs` is true (a `// @ts-check` signal).
+ * Other extensions are ignored. Pure and deterministic; never reads file bodies.
+ * @returns {{staticTyped: boolean, regime: "typed"|"untyped"|"mixed"|"unknown", typedFileCount: number,
+ *   untypedFileCount: number, signals: string[]}}
+ */
+export function detectStaticTypingFromPaths(filePaths = [], options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const checkJs = readCheckJs(opts);
+  const paths = Array.isArray(filePaths) ? filePaths : [];
+  let tsFiles = 0;
+  let jsFiles = 0;
+  for (const p of paths) {
+    if (typeof p !== "string") continue;
+    const clean = p.trim().split(/[?#]/)[0];
+    if (TS_EXT_RE.test(clean)) tsFiles += 1;
+    else if (JS_EXT_RE.test(clean)) jsFiles += 1;
+  }
+  const typedFileCount = tsFiles + (checkJs ? jsFiles : 0);
+  const untypedFileCount = checkJs ? 0 : jsFiles;
+  const signals = [];
+  if (tsFiles > 0) signals.push("ts_extension");
+  if (checkJs && jsFiles > 0) signals.push("checkjs_js_files");
+  if (untypedFileCount > 0) signals.push("untyped_js_extension");
+  let regime = "unknown";
+  if (typedFileCount > 0 && untypedFileCount > 0) regime = "mixed";
+  else if (typedFileCount > 0) regime = "typed";
+  else if (untypedFileCount > 0) regime = "untyped";
+  return { staticTyped: typedFileCount > 0, regime, typedFileCount, untypedFileCount, signals };
+}
+
 /**
  * Trust-zone-separated additive log-odds escalation scorer (FB-02).
  * Clamps Zone U (untrusted prompt cues) to [0.0, 0.45] so prompt stuffing cannot force escalation.

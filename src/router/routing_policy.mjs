@@ -2,8 +2,16 @@ import fs from "node:fs";
 
 export const DEFAULT_ROUTING_POLICY = Object.freeze({
   schema_version: "1.0",
+  // Q1 2027 deprecations: Google removed gemini-4-argon (2026-12-15); OpenAI shuts down GPT-4o/4.1 on 2027-01-14;
+  // Anthropic retires claude-opus-4-5-20251101 on 2027-01-22. Matching is exact and case-insensitive.
   deprecated_model_redirects: Object.freeze({
     "gemini-4-argon": "gemini-4-neon",
+    "gpt-4o": "gpt-6-luna",
+    "gpt-4o-mini": "gpt-6-luna",
+    "gpt-4.1": "gpt-6-luna",
+    "gpt-4.1-mini": "gpt-6-luna",
+    "claude-opus-4-5": "claude-opus-5-5",
+    "claude-opus-4-5-20251101": "claude-opus-5-5",
   }),
   model_token_ceilings: Object.freeze({
     "claude-haiku-5-5": 100_000,
