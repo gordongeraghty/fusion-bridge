@@ -63,6 +63,8 @@ Layer 1 runs deterministically in code before any external request leaves the ma
 
 ## Agent skills
 
+These notes are for work on this repository. The npm package does not include `docs/agents/`.
+
 ### Issue tracker
 
 GitHub Issues on `gordongeraghty/fusion-bridge` via the `gh` CLI. See `docs/agents/issue-tracker.md`.

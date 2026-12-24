@@ -47,6 +47,7 @@
     "examples/",
     "assets/",
     "docs/",
+    "!docs/agents/",
     "plugin.json",
     "server.json",
     ".claude-plugin/",

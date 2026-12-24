@@ -108,6 +108,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
     "examples/",
     "assets/",
     "docs/",
+    "!docs/agents/",
     "plugin.json",
     "server.json",
     ".claude-plugin/",
