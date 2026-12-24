@@ -7,7 +7,12 @@
     "gpt-4.1": "gpt-6-luna",
     "gpt-4.1-mini": "gpt-6-luna",
     "claude-opus-4-5": "claude-opus-5-5",
-    "claude-opus-4-5-20251101": "claude-opus-5-5"
+    "claude-opus-4-5-20251101": "claude-opus-5-5",
+    "claude-3-5-haiku-latest": "claude-haiku-5-5",
+    "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+    "claude-sonnet-4-20250514": "claude-sonnet-5-6",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.8-flash"
   },
   "model_token_ceilings": {
     "claude-haiku-5-5": 100000

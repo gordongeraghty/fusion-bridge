@@ -359,6 +359,10 @@ function extractOpenAICompatibleUsage(data) {
   };
 }
 
+// Claude 4.7+ answers HTTP 400 when a request sets a custom temperature. OpenAI says to leave it out for reasoning models.
+const CLAUDE_FIXED_TEMPERATURE_RE = /claude-(?:fable|mythos|opus-4-[7-9]|(?:opus|sonnet|haiku)-[5-9])/i;
+const OPENAI_FIXED_TEMPERATURE_RE = /(?:^|\/)(?:gpt-[5-9]|o\d)/i;
+
 async function callOpenAICompatible({
   baseUrl,
   apiKey,
@@ -400,12 +404,14 @@ async function callOpenAICompatible({
 
     const payload = {
       model,
-      temperature,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userContent },
       ],
     };
+    if (!isCloudOpenAI || !OPENAI_FIXED_TEMPERATURE_RE.test(model)) {
+      payload.temperature = temperature;
+    }
 
     if (isCloudOpenAI && !useLegacyMaxTokens) {
       payload.max_completion_tokens = maxTokens;
@@ -504,10 +510,12 @@ async function callAnthropic({
     const payload = {
       model,
       max_tokens: maxTokens,
-      temperature,
       system: systemPrompt,
       messages: [{ role: "user", content: userContent }],
     };
+    if (!CLAUDE_FIXED_TEMPERATURE_RE.test(model)) {
+      payload.temperature = temperature;
+    }
 
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/messages`;
     const res = await safeFetchImpl(endpoint, {
