@@ -7,7 +7,10 @@ All notable changes to `fusion-bridge` are documented in this file.
 ### Added
 - Zero-overhead auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` using cached `refresh: false` reads (auto-pauses when hidden), an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
 - Interactive `PromptStarterPack` widget and OpenCode tab on the GitHub Pages workbench (`website/`), plus plain-English cross-model caching guides and copy-paste onboarding prompts across `README.md`, `docs/`, and `website/`.
-- `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. v2.3.0 ignored these keys. See `docs/configuration.md`.
+- `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. Earlier versions ignored these keys. See `docs/configuration.md`.
+- `fusion-bridge services list`, `services enable`, and `services disable` show the known model services and turn them on or off in `config.json`. `--dry-run` shows the change without saving it, and a saved change keeps a backup of the old file. Cloud services stay blocked in local-only mode unless you pass `--allow-cloud`, and paid ones also need `--opt-in-spend`.
+- Optional `roles` in `config.json` (`fast`, `deep`, `critique`, `fallback`) choose the preferred backend or model for each kind of work. They apply after the safety and budget checks, and a `backend_id` or `model` in the call still wins.
+- `fusion-bridge init --host opencode --offline` adds an offline OpenCode entry, and `fusion-bridge doctor` checks an existing OpenCode config for common mistakes.
 
 ### Changed
 - If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
