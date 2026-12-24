@@ -4,6 +4,9 @@ All notable changes to `fusion-bridge` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- BYOK data-retention policies (`data_retention`: `"zdr" | "no_training" | "trains_or_logs"`) and wire-level OpenRouter ZDR enforcement (`enforce_zdr`, injecting `provider: { zdr: true, data_collection: "deny" }` or `provider: { data_collection: "deny" }` on `openrouter.ai` requests) while keeping `confidential`, `local_only`, secrets, and uninspected images blocked from cloud egress.
+
 ### Changed
 - Default cloud models: OpenAI `gpt-6-luna` / `gpt-6.2-sol`, Anthropic `claude-haiku-5-5` / `claude-sonnet-5-6`, Gemini `gemini-3.5-flash-lite` / `gemini-3.8-flash`. The previous Anthropic and Gemini defaults have been shut down by their vendors, and the OpenAI ones shut down on 2027-01-14.
 - Redirects for `claude-3-5-haiku-latest`, `claude-3-5-haiku-20241022`, `claude-sonnet-4-20250514`, `gemini-2.5-flash`, and `gemini-2.5-pro`, so saved configs keep working.

@@ -79,6 +79,15 @@ Most standard laptops (8 GB RAM, integrated graphics) cannot run local 12B+ codi
 | Safe on laptops and single GPUs | It checks free VRAM, free RAM, battery power, and GPU temperature before local work starts. On one GPU, batch tasks run one at a time so your computer does not freeze. |
 | Second opinion with mandatory checks | `fusion_critique` asks a second model to review diffs or plans and sets `verification_needed: true` on every reply so your main agent still checks real files and runs tests. |
 
+### BYOK with data-retention and ZDR guards
+
+Bring your own API keys (BYOK) alongside a local GPU while keeping strict data-retention boundaries enforced in Node.js code before every call:
+
+- `data_retention: "zdr"` or `"no_training"` marks a provider eligible for `internal` workspace requests (even at `$0.00` on free tiers that prohibit model training).
+- `data_retention: "trains_or_logs"` (and any free provider without an explicit policy) defaults to `public_only: true` and is blocked on `internal` requests.
+- On OpenRouter (`openrouter.ai`), `enforce_zdr: true` adds `provider: { zdr: true, data_collection: "deny" }` on the wire, and `data_retention: "no_training"` adds `provider: { data_collection: "deny" }`.
+- `confidential`, `local_only`, detected secrets, and uninspected images stay blocked from every cloud provider, including ZDR endpoints.
+
 ## Start here
 
 | Your situation | Read this | Done when |

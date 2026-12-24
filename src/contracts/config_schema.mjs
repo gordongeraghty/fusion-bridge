@@ -7,7 +7,20 @@ export const CONFIG_SCHEMA_VERSION = 1;
 
 export const PRIVACY_MODES = Object.freeze(["local-only", "hybrid", "cloud"]);
 export const COST_TIERS = Object.freeze(["free", "low", "frontier"]);
+export const DATA_RETENTION_POLICIES = Object.freeze(["zdr", "no_training", "trains_or_logs"]);
 export const ON_BATTERY_POLICIES = Object.freeze(["allow", "fast_only", "prefer_cloud", "block_local"]);
+
+function isOpenRouterBaseUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    return false;
+  }
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+}
 
 function deepFreeze(obj) {
   if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
@@ -373,6 +386,8 @@ function validateCloudProviders(rawProviders, errors) {
       cost_tier: rawEntry.cost_tier ?? base.cost_tier ?? "low",
       frontier_cost_tier: rawEntry.frontier_cost_tier ?? base.frontier_cost_tier,
       public_only: rawEntry.public_only,
+      data_retention: rawEntry.data_retention,
+      enforce_zdr: rawEntry.enforce_zdr,
       context_window: rawEntry.context_window ?? base.context_window,
       frontier_context_window: rawEntry.frontier_context_window ?? base.frontier_context_window,
     };
@@ -421,10 +436,53 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
+    let normalizedDataRetention;
+    if (merged.data_retention !== undefined) {
+      normalizedDataRetention =
+        typeof merged.data_retention === "string"
+          ? merged.data_retention.trim().toLowerCase()
+          : merged.data_retention;
+      if (
+        typeof normalizedDataRetention !== "string" ||
+        !DATA_RETENTION_POLICIES.includes(normalizedDataRetention)
+      ) {
+        errors.push(
+          `cloud_providers.${name}.data_retention must be one of: ${DATA_RETENTION_POLICIES.join(", ")}.`
+        );
+      }
+    }
+
+    if (merged.enforce_zdr !== undefined && typeof merged.enforce_zdr !== "boolean") {
+      errors.push(`cloud_providers.${name}.enforce_zdr must be a boolean.`);
+    }
+
+    const isOpenRouter = isOpenRouterBaseUrl(merged.base_url);
+    if (normalizedDataRetention === "trains_or_logs" && rawEntry.public_only === false) {
+      errors.push(
+        `cloud_providers.${name}.public_only cannot be false when data_retention="trains_or_logs".`
+      );
+    }
+    if (isOpenRouter && normalizedDataRetention === "zdr" && rawEntry.enforce_zdr === false) {
+      errors.push(
+        `cloud_providers.${name}.enforce_zdr must be true for OpenRouter when data_retention="zdr".`
+      );
+    }
+
+    const effectiveEnforceZdr =
+      rawEntry.enforce_zdr !== undefined
+        ? rawEntry.enforce_zdr
+        : isOpenRouter && normalizedDataRetention === "zdr"
+          ? true
+          : false;
+
     const effectivePublicOnly =
-      merged.public_only !== undefined
-        ? merged.public_only
-        : normalizedCostTier === "free";
+      rawEntry.public_only !== undefined
+        ? rawEntry.public_only
+        : normalizedDataRetention === "zdr" || normalizedDataRetention === "no_training"
+          ? false
+          : normalizedDataRetention === "trains_or_logs" || normalizedCostTier === "free"
+            ? true
+            : false;
     if (typeof effectivePublicOnly !== "boolean") {
       errors.push(`cloud_providers.${name}.public_only must be a boolean.`);
     }
@@ -459,8 +517,18 @@ function validateCloudProviders(rawProviders, errors) {
       ...(rawEntry.frontier_cost_tier !== undefined || normalizedCostTier === "free"
         ? { frontier_cost_tier: effectiveFrontierCostTier }
         : {}),
-      ...(rawEntry.public_only !== undefined || normalizedCostTier === "free"
+      ...(rawEntry.public_only !== undefined ||
+      rawEntry.data_retention !== undefined ||
+      normalizedCostTier === "free"
         ? { public_only: effectivePublicOnly }
+        : {}),
+      ...(rawEntry.data_retention !== undefined &&
+      typeof normalizedDataRetention === "string" &&
+      DATA_RETENTION_POLICIES.includes(normalizedDataRetention)
+        ? { data_retention: normalizedDataRetention }
+        : {}),
+      ...(rawEntry.enforce_zdr !== undefined || effectiveEnforceZdr === true
+        ? { enforce_zdr: effectiveEnforceZdr }
         : {}),
       ...(merged.context_window !== undefined ? { context_window: merged.context_window } : {}),
       ...(merged.frontier_context_window !== undefined

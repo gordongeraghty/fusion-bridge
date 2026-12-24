@@ -50,6 +50,10 @@ See `examples/fusion-bridge.env.example` for legacy environment-file mapping and
 - `max_gpu_temp_c` and `battery_idle_stop_ms`: thermal cap and shorter idle auto-stop on battery.
 - `min_free_ram_mib` and `vram_mib`: discrete-GPU system RAM floor and per-model VRAM fit.
 
+## BYOK data-retention and ZDR controls
+
+- Cloud backend `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`) and `enforce_zdr` (`boolean`): free providers default fail-closed to `public_only: true` until you declare `"no_training"` or `"zdr"`. `data_retention: "trains_or_logs"` cannot set `public_only: false`. On OpenRouter (`openrouter.ai`), `data_retention: "zdr"` auto-enables `enforce_zdr: true` and sends `provider: { zdr: true, data_collection: "deny" }` on the wire; `data_retention: "no_training"` sends `provider: { data_collection: "deny" }`. `confidential`, `local_only`, detected secrets, and uninspected images stay blocked on all cloud backends.
+
 ## Environment overrides
 
 | Variable | Purpose |

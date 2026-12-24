@@ -363,6 +363,18 @@ function extractOpenAICompatibleUsage(data) {
 const CLAUDE_FIXED_TEMPERATURE_RE = /claude-(?:fable|mythos|opus-4-[7-9]|(?:opus|sonnet|haiku)-[5-9])/i;
 const OPENAI_FIXED_TEMPERATURE_RE = /(?:^|\/)(?:gpt-[5-9]|o\d)/i;
 
+export function isOpenRouterEndpoint(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    return false;
+  }
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+}
+
 async function callOpenAICompatible({
   baseUrl,
   apiKey,
@@ -379,6 +391,8 @@ async function callOpenAICompatible({
   tier,
   disableThinking,
   reasoningEffort = null,
+  dataRetention = null,
+  enforceZdr = false,
   useLegacyMaxTokens,
   responseFormat = null,
   omitResponseFormat = false,
@@ -436,6 +450,14 @@ async function callOpenAICompatible({
 
     if (responseFormat === "json" && !omitResponseFormat) {
       payload.response_format = { type: "json_object" };
+    }
+
+    if (isOpenRouterEndpoint(baseUrl)) {
+      if (enforceZdr === true) {
+        payload.provider = { zdr: true, data_collection: "deny" };
+      } else if (dataRetention === "no_training") {
+        payload.provider = { data_collection: "deny" };
+      }
     }
 
     const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
@@ -771,6 +793,8 @@ export async function callLlm(request, deps = {}) {
     numCtx = 32768,
     keepAlive = "5m",
     disableThinking = false,
+    dataRetention = null,
+    enforceZdr = false,
     geminiCacheControlMode = null,
     thinkingLevel = null,
     reasoningEffort = null,
@@ -912,6 +936,8 @@ export async function callLlm(request, deps = {}) {
       tier,
       disableThinking: activeDisableThinking,
       reasoningEffort,
+      dataRetention,
+      enforceZdr,
       useLegacyMaxTokens,
       responseFormat,
       omitResponseFormat,
