@@ -31,6 +31,8 @@ Every improvement in this roadmap must preserve these core constraints:
 
 ## 3. Phased Improvement Plan
 
+> The "Problem" paragraphs below describe `fusion-bridge` before v2.1. Phases 1 to 4 have shipped, so they are kept as background, not as a list of current defects.
+
 ### Phase 1 — Safety & Transport Hardening (Highest Priority)
 
 **Problem:** Today, `fusion-bridge` conflates network egress with paid spend, misses bare `nvapi-` / `gsk_` tokens in redaction, forwards uninspected images to cloud endpoints when `hybrid` mode is active, and trips its 60-second circuit breaker only after 3 consecutive failures keyed by `backend_id` alone.
@@ -106,6 +108,24 @@ Every improvement in this roadmap must preserve these core constraints:
    - Log explicit `refused` / `parse_fallback` outcomes in `ledger.recordEvent` and maintain rolling in-memory stats inside `createLedger()` (never calling synchronous `readEntries()` on the hot routing path); gate telemetry-based tier promotion behind a minimum sample threshold once outcome logging is active.
 
 **Verification:** Deterministic unit tests in `test/router.test.mjs` and `test/tools.test.mjs` covering token-proportional scorecard math, `continuation_id` confidentiality ratcheting and secret-history isolation, and explicit-tier precedence.
+
+---
+
+### After v2.1
+
+Shipped in v2.3.0 (see `CHANGELOG.md` for the full list):
+
+- Model deprecation redirects and the `claude-haiku-5-5` 100,000-token ceiling (built into `src/router/routing_policy.mjs`, with a readable copy in `config/routing_policy.v1.json`).
+- `slot_prompt_similarity` and `no_kv_unified` in the `llama-server` launch builder, alongside matching `q8_0` KV cache types. Setting them in `config.json` needs a release newer than v2.3.0.
+- A loopback-only HTTP request guard (`src/safety/loopback_http.mjs`). The server itself still runs over `stdio` only.
+- `fusion_critique` warnings when a diff edits tests, skips them, or swallows exceptions (advisory only), an `UNVERIFIED_ANCHOR` tag on findings whose evidence and location do not match the reviewed content, and a larger inline result hint for Claude Code.
+- In cloud `fusion_fanout` critiques, every item after the first sends Gemini cache control `OFF`. `gemini-4-hydrogen` thinking is limited to `MEDIUM` or `LOW`.
+
+Still open as of 2026-12-24:
+
+- **Host output limits:** tool responses are not capped or paged per MCP host. This needs confirmed client names and byte limits for each host first.
+- **Warm KV cache routing:** prompts are not packed with a stable prefix, and the router has no penalty for switching between models.
+- **Escalation scoring:** `scoreZoneTUEscalation`, `createRepoDifficultyEstimator`, and `detectStaticTypingFromPaths` are exported and tested, but the router does not call them. `tier: "auto"` still uses the Phase 4 difficulty grading.
 
 ---
 

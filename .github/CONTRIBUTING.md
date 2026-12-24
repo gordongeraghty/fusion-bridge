@@ -99,7 +99,7 @@ Workflow recipes live under [recipes/](../recipes/README.md) and reusable host s
 
 Run this quick manual pass before tagging a release with documentation changes:
 
-1. **Accessibility Insights FastPass:** Run Accessibility Insights for Web on the local preview (`website/dist/` and `docs/index.html`) in both light and dark modes (`0` automated failures).
+1. **Accessibility Insights FastPass:** Run Accessibility Insights for Web on the local preview (`website/dist/`) in both light and dark modes (`0` automated failures).
 2. **Keyboard & Focus Sweep (`1280px` and `320px`):** Tab and Shift+Tab through every link, tablist, radio group, checkbox, `<pre tabindex="0">`, and copy button; confirm `2px` focus rings stay visible (WCAG 2.4.11 Focus Not Obscured).
 3. **`400%` Zoom & Text Spacing (`1.4.10` / `1.4.12`):** Zoom to `400%` (or `320x568` viewport) and apply the WCAG text-spacing override; confirm `0` horizontal page scroll or clipped controls.
 4. **Contrast & Motion Preferences:** Test Windows High Contrast (`forced-colors: active`) and `prefers-reduced-motion: reduce`.
