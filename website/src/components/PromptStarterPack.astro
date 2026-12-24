@@ -1,0 +1,162 @@
+<div class="fb-widget-card not-content" id="fb-prompt-starter">
+  <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+    <h3 style="margin:0;font-size:1.05rem;">Copy-paste starter prompts</h3>
+    <span style="font-size:0.8125rem;color:var(--sl-color-gray-2);">Works in Antigravity, Claude Code, Cursor, Windsurf, Codex, and OpenCode</span>
+  </div>
+
+  <div class="fb-tablist" role="tablist" aria-label="Starter prompt categories">
+    <button type="button" role="tab" class="fb-tab" id="fb-ptab-start" aria-controls="fb-ppanel-start" aria-selected="true" tabindex="0">First Check</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-ptab-cache" aria-controls="fb-ppanel-cache" aria-selected="false" tabindex="-1">Save Cache &amp; Tokens</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-ptab-critique" aria-controls="fb-ppanel-critique" aria-selected="false" tabindex="-1">Cross-Family Critique</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-ptab-byok" aria-controls="fb-ppanel-byok" aria-selected="false" tabindex="-1">BYOK &amp; ZDR Setup</button>
+  </div>
+
+  <div id="fb-ppanel-start" role="tabpanel" aria-labelledby="fb-ptab-start" tabindex="0">
+    <div class="fb-prompt-grid">
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Check hardware and safety mode</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-status" aria-label="Copy status check prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Status check prompt"><code id="fb-p-status">Check fusion_status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.</code></pre>
+        </div>
+      </div>
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Inspect 7-day offload savings</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-stats" aria-label="Copy 7-day savings prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="7-day savings prompt"><code id="fb-p-stats">Show my last 7 days of fusion-bridge savings, local share, context avoided, and any blocked secrets or 429 failovers.</code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="fb-ppanel-cache" role="tabpanel" aria-labelledby="fb-ptab-cache" hidden>
+    <div class="fb-prompt-grid">
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Keep your frontier prefix cache warm</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-offload" aria-label="Copy file_paths offload prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="file_paths offload prompt"><code id="fb-p-offload">Use fusion_delegate with file_paths to summarize src/ and list risks without pasting raw file contents into my main prompt cache.</code></pre>
+        </div>
+      </div>
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Triage a huge build or test log</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-log" aria-label="Copy log triage prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Log triage prompt"><code id="fb-p-log">Offload reading build.log with fusion_delegate (file_paths). Return only the failing commands, root cause lines, and next step.</code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="fb-ppanel-critique" role="tabpanel" aria-labelledby="fb-ptab-critique" hidden>
+    <div class="fb-prompt-grid">
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Second-opinion diff review</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-crit" aria-label="Copy diff critique prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Diff critique prompt"><code id="fb-p-crit">Run fusion_critique on my staged diff across correctness and security lenses, then verify every cited file and line number directly.</code></pre>
+        </div>
+      </div>
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Batch multi-lens audit</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-fanout" aria-label="Copy multi-lens fanout prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Multi-lens fanout prompt"><code id="fb-p-fanout">Use fusion_fanout to check this architecture plan for scope drift and hallucinated APIs. Keep local GPU work serialized automatically.</code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="fb-ppanel-byok" role="tabpanel" aria-labelledby="fb-ptab-byok" hidden>
+    <div class="fb-prompt-grid">
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Enable $0.00 free cloud tiers safely</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-svc" aria-label="Copy services setup prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Services setup prompt"><code id="fb-p-svc">Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.</code></pre>
+        </div>
+      </div>
+      <div class="fb-prompt-card">
+        <div class="fb-prompt-title">Verify internal vs public airlock</div>
+        <div class="fb-code-wrap">
+          <span class="fb-copy-wrap">
+            <button type="button" class="fb-copy-btn" data-fb-copy="fb-p-airlock" aria-label="Copy airlock check prompt">Copy</button>
+            <span class="fb-copy-tip" aria-hidden="true"></span>
+          </span>
+          <pre tabindex="0" aria-label="Airlock check prompt"><code id="fb-p-airlock">Run fusion-bridge doctor --offline and confirm confidential and local_only requests never leave my local GPU.</code></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <noscript>
+    <details><summary>Save Cache &amp; Tokens</summary><pre><code>Use fusion_delegate with file_paths to summarize src/ and list risks without pasting raw file contents into my main prompt cache.</code></pre></details>
+    <details><summary>Cross-Family Critique</summary><pre><code>Run fusion_critique on my staged diff across correctness and security lenses, then verify every cited file and line number directly.</code></pre></details>
+    <details><summary>BYOK &amp; ZDR Setup</summary><pre><code>Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.</code></pre></details>
+  </noscript>
+</div>
+
+<script>
+  import { initCopyHandler } from "../scripts/copy-handler";
+
+  (() => {
+    initCopyHandler();
+    const root = document.getElementById("fb-prompt-starter");
+    if (!root) return;
+    const tabs = Array.from(root.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    const panels = Array.from(root.querySelectorAll('[role="tabpanel"]')) as HTMLElement[];
+
+    function selectTab(tab: HTMLButtonElement) {
+      tabs.forEach((t, i) => {
+        const active = t === tab;
+        t.setAttribute("aria-selected", String(active));
+        t.tabIndex = active ? 0 : -1;
+        const p = panels[i];
+        if (p) {
+          p.hidden = !active;
+          if (active) p.tabIndex = 0;
+          else p.removeAttribute("tabindex");
+        }
+      });
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener("click", () => selectTab(tab));
+      tab.addEventListener("keydown", (e) => {
+        const idx = tabs.indexOf(tab);
+        let next: HTMLButtonElement | null = null;
+        if (e.key === "ArrowRight") next = tabs[(idx + 1) % tabs.length];
+        else if (e.key === "ArrowLeft") next = tabs[(idx - 1 + tabs.length) % tabs.length];
+        else if (e.key === "Home") next = tabs[0];
+        else if (e.key === "End") next = tabs[tabs.length - 1];
+        if (next) {
+          e.preventDefault();
+          next.focus();
+          selectTab(next);
+        }
+      });
+    });
+  })();
+</script>

@@ -88,6 +88,19 @@ Bring your own API keys (BYOK) alongside a local GPU while keeping strict data-r
 - On OpenRouter (`openrouter.ai`), `enforce_zdr: true` adds `provider: { zdr: true, data_collection: "deny" }` on the wire, and `data_retention: "no_training"` adds `provider: { data_collection: "deny" }`.
 - `confidential`, `local_only`, detected secrets, and uninspected images stay blocked from every cloud provider, including ZDR endpoints.
 
+### How Fusion Bridge helps with cross-model caching
+
+- **Keeps your frontier prompt cache warm:** Passing `file_paths` reads and packs large diffs or logs inside the worker so raw files never bloat or get replayed in your main agent window.
+- **Local `llama-server` KV-cache reuse:** Configure `slot_prompt_similarity`, `cache_ram_mib`, `no_kv_unified`, and symmetric `q8_0` KV quantization in `config.json`. A per-port `start_lock` lets parallel sessions share one warm local server.
+- **Cloud cache hygiene & accurate telemetry:** Secondary Gemini fanout items send `cacheControl: "OFF"`, `claude-haiku-5-5` guards inputs above `100,000` tokens, and the live telemetry dashboard auto-refreshes every **10s** (`Off`, `5s`, `10s`, `30s`) using cached `refresh: false` reads with zero GPU overhead.
+
+### Friendly starter prompts (copy into your agent)
+
+1. > Check `fusion_status` and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+2. > Use `fusion_delegate` with `file_paths` to summarize `src/` and list risks without pasting raw file contents into my main prompt cache.
+3. > Run `fusion_critique` on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
+4. > Run `fusion-bridge services list` and show me how to enable Groq ZDR and OpenRouter ZDR in `config.json` while keeping `max_cost_usd` at `0.0`.
+
 ## Start here
 
 | Your situation | Read this | Done when |

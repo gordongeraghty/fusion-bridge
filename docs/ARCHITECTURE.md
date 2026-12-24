@@ -118,6 +118,15 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 ## 7. Distribution, Seamless Updates & Repo Portability
 
 - **Single Public Repository:** One standalone `fusion-bridge` repo serves both personal workstations (via local `~/.config/fusion-bridge/config.json`) and public users.
+
+---
+
+## 8. Cross-Model Caching & Context Economy
+
+- **Frontier prefix-cache protection:** Passing `file_paths` to `fusion_delegate` or `fusion_critique` keeps raw files and logs out of the primary agent prompt window, lowering replay cost across long multi-turn sessions.
+- **Local `llama-server` KV-cache reuse:** `config.json` configures `slot_prompt_similarity`, `cache_ram_mib`, `kv_unified` / `no_kv_unified`, checkpoints, and symmetric `q8_0` KV cache types. A per-port `start_lock` ensures concurrent sessions share one warm server instead of racing to spawn duplicates.
+- **Cloud cache hygiene:** Secondary Gemini fanout items send `cacheControl: "OFF"`, `claude-haiku-5-5` is guarded against inputs above `100,000` tokens, and `ledger.mjs` applies a KV-cache token floor (`Math.max(prompt_tokens, Math.ceil(offloaded_file_bytes / 4))`) so cached local delta counts never underreport savings.
+- **BYOK ZDR & live telemetry:** Cloud providers declare `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`), OpenRouter enforces wire-level `provider: { zdr: true, data_collection: "deny" }`, and `ui://fusion-bridge/dashboard.html` includes a zero-overhead auto-refresh ticker (`Every 10s` default using cached `refresh: false` reads).
 - **Seamless Updates:**
   - **Default (Auto-Updating):** `npx -y fusion-bridge@latest` in MCP configs automatically pulls the latest release on client restart.
   - **Pinned / Offline Opt-Out:** `npm i -g fusion-bridge` pins an exact version with zero friction. A cached once/day non-blocking update check in `fusion_status` is automatically disabled in offline/`local-only` air-gap mode.
