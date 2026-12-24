@@ -267,7 +267,7 @@ const LLAMA_TUNING_FIELD_RULES = [
 /**
  * Copies the optional llama-server tuning fields onto a normalized backend entry.
  * Absent fields stay absent, so the default spawn arguments do not change.
- * v2.3.0 ignored these keys, so a bad value is an error only on an entry that is started as llama-server.
+ * Earlier versions ignored these keys, so a bad value is an error only on an entry that is started as llama-server.
  * On any other entry the bad value is dropped and the config still loads.
  */
 function applyLlamaTuningFields(item, entry, label, errors) {

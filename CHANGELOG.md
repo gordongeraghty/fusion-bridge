@@ -7,7 +7,10 @@ All notable changes to `fusion-bridge` are documented in this file.
 ### Added
 - Zero-overhead auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` using cached `refresh: false` reads (auto-pauses when hidden), an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
 - Interactive `PromptStarterPack` widget and OpenCode tab on the GitHub Pages workbench (`website/`), plus plain-English cross-model caching guides and copy-paste onboarding prompts across `README.md`, `docs/`, and `website/`.
-- `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. v2.3.0 ignored these keys. See `docs/configuration.md`.
+- `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. Earlier versions ignored these keys. See `docs/configuration.md`.
+- `fusion-bridge services list`, `services enable`, and `services disable` show the known model services and turn them on or off in `config.json`. `--dry-run` shows the change without saving it, and a saved change keeps a backup of the old file. Cloud services stay blocked in local-only mode unless you pass `--allow-cloud`, and paid ones also need `--opt-in-spend`.
+- Optional `roles` in `config.json` (`fast`, `deep`, `critique`, `fallback`) choose the preferred backend or model for each kind of work. They apply after the safety and budget checks, and a `backend_id` or `model` in the call still wins.
+- `fusion-bridge init --host opencode --offline` adds an offline OpenCode entry, and `fusion-bridge doctor` checks an existing OpenCode config for common mistakes.
 
 ### Changed
 - If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
@@ -17,6 +20,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion-bridge services enable` and `services disable` now keep a cloud provider's `data_retention` and `enforce_zdr` settings, and no longer open a provider that was limited to public requests. This fault was only on `main`, never in an npm release. If you ran either command from `main`, check `data_retention`, `enforce_zdr`, and `public_only` in your `config.json`, because updating does not restore them.
 - `services enable openrouter-free`, `groq-free`, and `nvidia-nim` now refuse to run over an entry whose model is not marked free. Before, they labelled the entry free but kept the paid model, which got past the $0 spend lock. `services disable` now changes only `enabled` in a cloud provider's entry; the $0 spend lock still applies when no paid provider is left. This fault was also only on `main`. If you ran these commands from `main`, check `cost_tier` and `frontier_cost_tier` too.
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
+- The compact `fusion_status` reply now stays under 4 KB when memory is low, the PC is on battery, or model names are long. It leaves out the oldest `recent_tasks` rows, then the least-used `by_model` rows, until it fits, and keeps at least one of each. A very long list of backends or adapters can still go over. The totals still count them, and `verbose: true` replies are unchanged.
 - The privacy page now lists the short-lived `llama-server-<port>.lock` file, which Fusion Bridge has written since v2.4.0.
 
 ## [2.4.1] - 2026-12-24

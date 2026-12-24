@@ -23,6 +23,7 @@
     "markdownlint-cli2": "^0.24.2"
   },
   "overrides": {
+    "css-select": "^7.0.0",
     "css-what": "^8.1.0",
     "katex": "^0.19.1"
   }
