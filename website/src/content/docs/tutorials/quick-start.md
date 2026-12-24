@@ -148,5 +148,5 @@ Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRoute
 ```
 
 :::tip[Live telemetry dashboard]
-In Antigravity, Cursor, and Windsurf, the telemetry panel auto-refreshes every **10 seconds** by default (configurable: `Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh starts no GPU probe or other process. It pauses when hidden. Select **Refresh** to take a new reading. Buttons for presets, offloads, and critiques write a chat request that you review, and nothing is sent until you select **Send to chat**.
+In Antigravity, Cursor, and Windsurf, the telemetry panel auto-refreshes every **10 seconds** by default (configurable: `Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh normally starts no GPU probe or other process. It pauses when hidden. Select **Refresh** to take a new reading. Buttons for presets, offloads, and critiques write a chat request that you review, and nothing is sent until you select **Send to chat**.
 :::

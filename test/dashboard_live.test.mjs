@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import os from "node:os";
 import test from "node:test";
 import vm from "node:vm";
 
 import { validateConfig } from "../src/contracts/config_schema.mjs";
-import { clearHardwareCache, probeHardware } from "../src/discovery/hardware.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
 const html = fs.readFileSync(new URL("../assets/dashboard.html", import.meta.url), "utf8");
@@ -143,20 +145,110 @@ const payload = (labels = [], extra = {}) => ({
   ...extra,
 });
 
+/** Loads a fresh copy of the hardware module with fake GPU tools and a fake clock, so its real cache is tested. */
+let hardwareCopies = 0;
+async function openHardware() {
+  const state = { now: Date.now(), nvidia: null, rocm: null, starts: 0 };
+  const real = { execFile: childProcess.execFile, platform: os.platform, now: Date.now };
+  const missing = Object.assign(new Error("not found"), { code: "ENOENT" });
+  childProcess.execFile = (cmd, _args, _options, done) => {
+    if (cmd === "rocm-smi" && state.rocm) return done(null, state.rocm);
+    if (cmd !== "nvidia-smi") return done(missing);
+    state.starts += 1;
+    if (state.nvidia instanceof Error) return done(state.nvidia);
+    return done(null, state.nvidia);
+  };
+  // Apple Silicon is read without nvidia-smi, so run as Linux everywhere.
+  os.platform = () => "linux";
+  Date.now = () => state.now;
+  syncBuiltinESMExports();
+  const { probeHardware } = await import(`../src/discovery/hardware.mjs?copy=${(hardwareCopies += 1)}`);
+  return {
+    state,
+    missing,
+    probeHardware,
+    restore() {
+      childProcess.execFile = real.execFile;
+      os.platform = real.platform;
+      Date.now = real.now;
+      syncBuiltinESMExports();
+    },
+  };
+}
+const GPU_CSV = "Test GPU, 12000, 9000, 5, 50\n";
+const HOUR = 60 * 60 * 1000;
+
 test("cached_hardware reuses an old hardware reading, and a normal read does not", async () => {
-  const realNow = Date.now;
-  clearHardwareCache();
+  const hw = await openHardware();
   try {
-    const first = await probeHardware();
+    hw.state.nvidia = GPU_CSV;
+    const first = await hw.probeHardware();
     assert.ok(Number.isFinite(Date.parse(first.probed_at)));
-    Date.now = () => realNow() + 60 * 60 * 1000;
-    assert.equal(await probeHardware({ anyAge: true }), first);
-    assert.notEqual(await probeHardware(), first);
-    const current = await probeHardware();
-    assert.notEqual(await probeHardware({ anyAge: true, refresh: true }), current);
+    assert.equal(first.gpu_count, 1);
+    hw.state.now += HOUR;
+    assert.equal(await hw.probeHardware({ anyAge: true }), first);
+    assert.equal(hw.state.starts, 1);
+    assert.notEqual(await hw.probeHardware(), first);
+    const current = await hw.probeHardware();
+    assert.notEqual(await hw.probeHardware({ anyAge: true, refresh: true }), current);
+    assert.equal(hw.state.starts, 3);
   } finally {
-    Date.now = realNow;
-    clearHardwareCache();
+    hw.restore();
+  }
+});
+
+test("cached_hardware tries a failed GPU check again after a minute", async () => {
+  const failures = { "timed out": Object.assign(new Error("timed out"), { killed: true, code: null }), "gave no GPU": "" };
+  for (const [name, answer] of Object.entries(failures)) {
+    const hw = await openHardware();
+    try {
+      hw.state.nvidia = answer;
+      assert.equal((await hw.probeHardware({ anyAge: true })).gpu_count, 0);
+      hw.state.nvidia = GPU_CSV;
+      hw.state.now += 59_000;
+      assert.equal((await hw.probeHardware({ anyAge: true })).gpu_count, 0, `${name}: must not start the tool on every poll`);
+      assert.equal(hw.state.starts, 1);
+      hw.state.now += 2_000;
+      assert.equal((await hw.probeHardware({ anyAge: true })).gpu_count, 1, `${name}: must recover without a manual refresh`);
+      hw.state.now += HOUR;
+      await hw.probeHardware({ anyAge: true });
+      assert.equal(hw.state.starts, 2);
+    } finally {
+      hw.restore();
+    }
+  }
+});
+
+test("cached_hardware tries again when nvidia-smi fails and only a second GPU was read", async () => {
+  const hw = await openHardware();
+  try {
+    hw.state.nvidia = Object.assign(new Error("timed out"), { killed: true, code: null });
+    hw.state.rocm = JSON.stringify({ card0: { "VRAM Total Memory (B)": "536870912", "VRAM Total Used Memory (B)": "0" } });
+    assert.equal((await hw.probeHardware({ anyAge: true })).accelerator, "amd");
+    hw.state.nvidia = GPU_CSV;
+    hw.state.now += 61_000;
+    assert.equal((await hw.probeHardware({ anyAge: true })).accelerator, "nvidia");
+    // A clock that jumps back must not keep a failed reading.
+    hw.state.nvidia = Object.assign(new Error("timed out"), { killed: true, code: null });
+    await hw.probeHardware({ refresh: true });
+    hw.state.nvidia = GPU_CSV;
+    hw.state.now -= HOUR;
+    assert.equal((await hw.probeHardware({ anyAge: true })).accelerator, "nvidia");
+  } finally {
+    hw.restore();
+  }
+});
+
+test("cached_hardware does not keep looking for a GPU tool that is not installed", async () => {
+  const hw = await openHardware();
+  try {
+    hw.state.nvidia = hw.missing;
+    await hw.probeHardware({ anyAge: true });
+    hw.state.now += HOUR;
+    assert.equal((await hw.probeHardware({ anyAge: true })).gpu_count, 0);
+    assert.equal(hw.state.starts, 1);
+  } finally {
+    hw.restore();
   }
 });
 
