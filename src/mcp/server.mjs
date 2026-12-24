@@ -328,6 +328,15 @@ export function createMcpServer(options = {}) {
       return null;
     }
 
+    // A second request with an in-flight id would replace the first controller and make it uncancellable
+    if (activeControllers.has(req.id)) {
+      return reply({
+        jsonrpc: "2.0",
+        id: req.id,
+        error: { code: -32600, message: "Duplicate in-flight request id" },
+      });
+    }
+
     const reqController = new AbortController();
     activeControllers.set(req.id, reqController);
 
@@ -461,7 +470,10 @@ export function createMcpServer(options = {}) {
       }
       return null;
     } finally {
-      activeControllers.delete(req.id);
+      // A cancelled id may already be reused, so remove only this request's own controller
+      if (activeControllers.get(req.id) === reqController) {
+        activeControllers.delete(req.id);
+      }
     }
   }
 
