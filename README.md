@@ -116,7 +116,7 @@ Your main agent sends its whole conversation to the model again on every turn. I
 
 - **Files stay out of the conversation.** With `file_paths`, Fusion Bridge reads the files itself. Your main agent sees only the short result, so its own prompt cache stays small.
 - **Your local model stays warm.** `llama-server` can reuse work from an earlier prompt that starts the same way, and parallel sessions share one server.
-- **Cloud keys follow your privacy rules.** Private work goes only to providers that you marked `no_training` or `zdr`.
+- **Cloud keys follow your privacy rules.** Private work never goes to providers marked `trains_or_logs` or `public_only`. A paid provider with no mark is treated as `no_training`, so mark each one.
 
 The live dashboard shows the tokens and dollars this saves. It refreshes every 10 seconds from the last hardware reading, so a refresh starts no GPU probe or other process. For the settings, see [Architecture](docs/ARCHITECTURE.md#8-cross-model-caching--context-economy).
 

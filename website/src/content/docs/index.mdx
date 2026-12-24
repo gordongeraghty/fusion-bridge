@@ -52,7 +52,7 @@ Your main agent sends its whole conversation to the model again on every turn. I
 
 1. **Files stay out of the conversation.** Pass `file_paths` and Fusion Bridge reads the files itself. Your main agent sees only the short result, so its own prompt cache stays small.
 2. **Your local model stays warm.** `llama-server` can reuse work from an earlier prompt that starts the same way, and parallel sessions share one server.
-3. **Cloud keys follow your privacy rules.** If you add a key, you say whether that provider keeps or trains on data. Fusion Bridge blocks private work from providers that do.
+3. **Cloud keys follow your privacy rules.** If you add a key, mark how that provider treats your data. Fusion Bridge never sends private work to providers marked `trains_or_logs` or `public_only`. It treats a paid provider with no mark as `no_training`, so mark each one.
 
 For the settings behind each step, read [Architecture & Routing](/fusion-bridge/explanation/architecture/#cross-model-caching-and-context-economy).
 
