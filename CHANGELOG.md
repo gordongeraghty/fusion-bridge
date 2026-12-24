@@ -2,7 +2,7 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
-## [Unreleased]
+## [2.4.0] - 2026-12-24
 
 ### Added
 - BYOK data-retention policies (`data_retention`: `"zdr" | "no_training" | "trains_or_logs"`) and wire-level OpenRouter ZDR enforcement (`enforce_zdr`, injecting `provider: { zdr: true, data_collection: "deny" }` or `provider: { data_collection: "deny" }` on `openrouter.ai` requests) while keeping `confidential`, `local_only`, secrets, and uninspected images blocked from cloud egress.

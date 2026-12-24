@@ -1,6 +1,6 @@
 {
   "name": "fusion-bridge",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "mcpName": "io.github.gordongeraghty/fusion-bridge",
   "description": "Zero-dependency cross-OS task, critique, and compute routing MCP bridge",
   "type": "module",
