@@ -334,6 +334,41 @@ test("ssrf.mjs: validates loopback/remote base URLs, blocks metadata/private IPs
     assert.equal(isMetadataOrPrivateIp(publicHost), false);
   }
 
+  // IPv4 embedded in NAT64 (64:ff9b::/96), 6to4 (2002::/16), IPv4-translated (::ffff:0:0:0/96), and
+  // IPv4-compatible (::/96) IPv6 addresses
+  const toHextets = (ipv4) => {
+    const [a, b, c, d] = ipv4.split(".").map(Number);
+    return [((a << 8) | b).toString(16), ((c << 8) | d).toString(16)].join(":");
+  };
+  const embeddedForms = (ipv4) => [
+    `64:ff9b::${ipv4}`,
+    `64:ff9b::${toHextets(ipv4)}`,
+    `2002:${toHextets(ipv4)}::`,
+    `2002:${toHextets(ipv4)}:1::1`,
+    `::ffff:0:${ipv4}`,
+    `::ffff:0:${toHextets(ipv4)}`,
+    `::${ipv4}`,
+    `::${toHextets(ipv4)}`,
+  ];
+  for (const ipv4 of [CLOUD_IMDS_V4, CGNAT_IMDS_V4, "10.0.0.42", "172.16.5.4", "192.168.1.100", "127.0.0.1"]) {
+    for (const host of embeddedForms(ipv4)) {
+      assert.equal(isMetadataOrPrivateIp(host), true, `Expected embedded "${host}" to be flagged`);
+      assert.equal(validateBaseUrl(`https://[${host}]/v1`).ok, false, `Expected URL host "${host}" to be blocked`);
+    }
+  }
+  // DNS64 networks return 64:ff9b:: plus a public IPv4, so embedded public addresses stay allowed.
+  for (const host of embeddedForms("8.8.8.8")) {
+    assert.equal(isMetadataOrPrivateIp(host), false, `Expected embedded public "${host}" to be allowed`);
+  }
+  // 64:ff9b:1::/48 is local-use NAT64 (RFC 8215) and is blocked outright; neighbouring prefixes are not.
+  assert.equal(isMetadataOrPrivateIp("64:ff9b:1::8.8.8.8"), true);
+  assert.equal(isMetadataOrPrivateIp("64:ff9b:2::1"), false);
+  assert.equal(isMetadataOrPrivateIp("::ffff:1:a00:1"), false);
+  assert.equal(isMetadataOrPrivateIp("2606:4700:4700::1111"), false);
+  assert.equal(isMetadataOrPrivateIp("::"), true);
+  assert.equal(isMetadataOrPrivateIp("::1"), false);
+  assert.equal(validateBaseUrl("http://[::1]:8080/v1").ok, true);
+
   assert.equal(validateBaseUrl("http://127.0.0.1:8080/v1").ok, true);
   assert.equal(validateBaseUrl("http://127.0.0.1:8080/v1", { allowLoopback: false }).ok, false);
   assert.equal(validateBaseUrl("https://api.openai.com/v1").ok, true);

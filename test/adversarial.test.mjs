@@ -276,6 +276,15 @@ test("Plane-1 SSRF & HTTP redirect traps reject 302/307 redirects, remote http:/
     { host: "[::ffff:127.0.0.1]", url: "http://[::ffff:127.0.0.1]:8080/v1/models" },
     { host: "[::ffff:127.0.0.1]", url: "https://[::ffff:127.0.0.1]/v1/models" },
     { host: "metadata.google.internal", url: "https://metadata.google.internal/computeMetadata/v1/" },
+    // NAT64, 6to4, IPv4-translated, and IPv4-compatible wrappers around metadata, RFC 1918, and loopback IPv4
+    { host: `[64:ff9b::${CLOUD_IMDS_V4}]`, url: `https://[64:ff9b::${CLOUD_IMDS_V4}]/latest/meta-data/` },
+    { host: "[64:ff9b::10.0.0.1]", url: "https://[64:ff9b::10.0.0.1]/v1/models" },
+    { host: "[64:ff9b:1::8.8.8.8]", url: "https://[64:ff9b:1::8.8.8.8]/v1/models" },
+    { host: "[2002:7f00:1::]", url: "https://[2002:7f00:1::]/v1/models" },
+    { host: "[2002:c0a8:101::1]", url: "https://[2002:c0a8:101::1]/v1/models" },
+    { host: `[::${CGNAT_IMDS_V4}]`, url: `https://[::${CGNAT_IMDS_V4}]/latest/meta-data/` },
+    { host: "[::ffff:0:10.0.0.1]", url: "https://[::ffff:0:10.0.0.1]/v1/models" },
+    { host: "[::127.0.0.1]", url: "http://[::127.0.0.1]:8080/v1/models" },
   ];
 
   let mockFetchCalls = 0;
@@ -298,6 +307,19 @@ test("Plane-1 SSRF & HTTP redirect traps reject 302/307 redirects, remote http:/
     await assert.rejects(
       () => safeFetch(target.url, { method: "GET" }, { fetchImpl: spyFetch }),
       (err) => err.code === "SSRF_BLOCKED"
+    );
+  }
+  // DNS answers that wrap a blocked IPv4 are rejected too
+  for (const address of [`64:ff9b::${CLOUD_IMDS_V4}`, "2002:a00:1::", "::ffff:0:a00:1", "::127.0.0.1"]) {
+    await assert.rejects(
+      () =>
+        safeFetch(
+          "https://api.example.com/v1/models",
+          { method: "GET" },
+          { fetchImpl: spyFetch, lookupImpl: async () => [{ address, family: 6 }] }
+        ),
+      (err) => err.code === "SSRF_BLOCKED",
+      `Expected DNS answer "${address}" to be blocked`
     );
   }
   assert.equal(mockFetchCalls, 0, "Blocked SSRF URLs must never reach fetchImpl");

@@ -96,6 +96,24 @@ function isMetadataOrPrivateIpv4Octets([a, b, c]) {
   return false;
 }
 
+/**
+ * Returns the IPv4 octets embedded in an IPv6 address for the IPv4-mapped (::ffff:0:0/96),
+ * IPv4-translated (::ffff:0:0:0/96), IPv4-compatible (::/96), well-known NAT64 (64:ff9b::/96),
+ * and 6to4 (2002::/16) formats, else null.
+ * Callers must handle :: and ::1 first or accept them as 0.0.0.0 and 0.0.0.1.
+ */
+function extractEmbeddedIpv4Octets(v6) {
+  const toOctets = (hi, lo) => [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+  if (v6[0] === 0x2002) {
+    return toOctets(v6[1], v6[2]);
+  }
+  const zeroBetween = (from, to) => v6.slice(from, to).every((h) => h === 0);
+  const isMappedOrCompatible = zeroBetween(0, 5) && (v6[5] === 0xffff || v6[5] === 0);
+  const isTranslated = zeroBetween(0, 4) && v6[4] === 0xffff && v6[5] === 0;
+  const isNat64 = v6[0] === 0x64 && v6[1] === 0xff9b && zeroBetween(2, 6);
+  return isMappedOrCompatible || isTranslated || isNat64 ? toOctets(v6[6], v6[7]) : null;
+}
+
 function isLoopbackHost(rawHostname) {
   const host = normalizeHostname(rawHostname);
   if (!host) {
@@ -190,14 +208,16 @@ export function isMetadataOrPrivateIp(hostname) {
     const allZero = v6.every((h) => h === 0);
     if (allZero) return true; // :: unspecified
 
-    // IPv4-mapped IPv6 (::ffff:a.b.c.d) or IPv4-compatible IPv6
-    const isIpv4Mapped =
-      v6[0] === 0 && v6[1] === 0 && v6[2] === 0 && v6[3] === 0 && v6[4] === 0 && v6[5] === 0xffff;
-    if (isIpv4Mapped) {
-      const mappedOctets = [(v6[6] >> 8) & 0xff, v6[6] & 0xff, (v6[7] >> 8) & 0xff, v6[7] & 0xff];
-      // Block mapped loopback smuggling as well as private/metadata IPv4
-      return mappedOctets[0] === 127 || isMetadataOrPrivateIpv4Octets(mappedOctets);
+    if (isLoopbackHost(host)) return false; // ::1 is governed by allowLoopback
+
+    // Judge IPv4-mapped, IPv4-translated, IPv4-compatible, NAT64, and 6to4 addresses by the IPv4 inside them.
+    // The prefixes are not blocked outright: DNS64 networks return 64:ff9b:: plus a public IPv4.
+    const embeddedOctets = extractEmbeddedIpv4Octets(v6);
+    if (embeddedOctets) {
+      // Block embedded loopback smuggling as well as private/metadata IPv4
+      return embeddedOctets[0] === 127 || isMetadataOrPrivateIpv4Octets(embeddedOctets);
     }
+    if (v6[0] === 0x64 && v6[1] === 0xff9b && v6[2] === 1) return true; // 64:ff9b:1::/48 local-use NAT64
 
     if ((v6[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 Unique Local (includes fd00:ec2::254)
     if ((v6[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
