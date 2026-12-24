@@ -266,6 +266,8 @@ export async function runStatusTool(args = {}, runtime = {}) {
             ...(c.vision_note ? { vision_note: c.vision_note } : {}),
             locality: c.locality,
             cost_tier: c.cost_tier,
+            ...(c.data_retention ? { data_retention: c.data_retention } : {}),
+            ...(c.enforce_zdr ? { enforce_zdr: true } : {}),
             tier: c.tier,
             context_window: c.context_window,
             reachable: c.reachable,

@@ -72,3 +72,9 @@ SVG
 stdout
 stderr
 dotenv
+BYOK
+ZDR
+data_retention
+enforce_zdr
+trains_or_logs
+no_training

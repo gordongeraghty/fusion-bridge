@@ -32,6 +32,18 @@ function normalizeModeToken(value) {
  * }} params
  * @returns {{ allowed: boolean, reason: string | null, code: string | null }}
  */
+function isOpenRouterUrl(rawUrl) {
+  if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
+    return false;
+  }
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+}
+
 export function evaluateAirlock({
   targetUrl,
   locality,
@@ -40,6 +52,8 @@ export function evaluateAirlock({
   confidentialityTier = "internal",
   secretDetected = false,
   publicOnly = false,
+  dataRetention = null,
+  enforceZdr = false,
   hasImages = false,
   config,
   env = process.env,
@@ -95,6 +109,23 @@ export function evaluateAirlock({
       return {
         allowed: false,
         reason: `External egress to public_only backend requires confidentialityTier="public" (got "${confidentialityTier}").`,
+        code: "PRIVACY_AIRLOCK_BLOCKED",
+      };
+    }
+    const normalizedRetention =
+      typeof dataRetention === "string" ? dataRetention.trim().toLowerCase() : "";
+    if (normalizedRetention === "trains_or_logs" && confTier !== "public") {
+      return {
+        allowed: false,
+        reason: `External egress to backend with data_retention="trains_or_logs" requires confidentialityTier="public" (got "${confidentialityTier}").`,
+        code: "PRIVACY_AIRLOCK_BLOCKED",
+      };
+    }
+    if (hasUrl && isOpenRouterUrl(targetUrl) && normalizedRetention === "zdr" && !enforceZdr) {
+      return {
+        allowed: false,
+        reason:
+          'External egress to OpenRouter with data_retention="zdr" requires enforce_zdr=true so ZDR is enforced on the wire.',
         code: "PRIVACY_AIRLOCK_BLOCKED",
       };
     }
