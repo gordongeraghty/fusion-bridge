@@ -121,17 +121,32 @@ After running a few tasks, run `npx -y fusion-bridge@latest stats --all` to insp
 
 ## Step 5: Friendly starter prompts
 
-Copy any of these straight into your agent once connected:
+Copy one of these into your agent:
 
-1. **Check hardware, preset, and ZDR guardrails:**
-   > Check `fusion_status` and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
-2. **Protect your frontier prompt cache:**
-   > Use `fusion_delegate` with `file_paths` to summarize `src/` and list risks without pasting raw file contents into my main prompt cache.
-3. **Run a cross-family diff review:**
-   > Run `fusion_critique` on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
-4. **Set up `$0.00` BYOK free cloud tiers safely:**
-   > Run `fusion-bridge services list` and show me how to enable Groq ZDR and OpenRouter ZDR in `config.json` while keeping `max_cost_usd` at `0.0`.
+**Check your setup:**
+
+```text wrap
+Check fusion_status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+```
+
+**Keep large files out of the conversation:**
+
+```text wrap
+Use fusion_delegate with file_paths to summarize src/ and list risks without pasting raw file contents into my main prompt cache.
+```
+
+**Get a second opinion on a diff:**
+
+```text wrap
+Run fusion_critique on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
+```
+
+**Add free cloud keys safely:**
+
+```text wrap
+Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.
+```
 
 :::tip[Live telemetry dashboard]
-In Antigravity, Cursor, and Windsurf, the telemetry panel auto-refreshes every **10 seconds** by default (configurable: `Off`, `5s`, `10s`, `30s`) using cached `refresh: false` reads with zero GPU or subprocess overhead, and pauses automatically when hidden.
+In Antigravity, Cursor, and Windsurf, the telemetry panel auto-refreshes every **10 seconds** by default (configurable: `Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh starts no GPU probe or other process. It pauses when hidden. Select **Refresh Live Data** to take a new reading.
 :::

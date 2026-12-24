@@ -31,7 +31,7 @@
       --fg: var(--color-text-primary, #0f172a);
       --fg-muted: var(--color-text-secondary, #475569);
       --border: var(--color-border-primary, #cbd5e1);
-      --accent: var(--color-text-info, #0284c7);
+      --accent: var(--color-text-info, #0369a1);
       --accent-fg: #ffffff;
       --success: var(--color-text-success, #059669);
       --warning: var(--color-text-warning, #d97706);
@@ -72,7 +72,7 @@
       background: var(--bg); color: var(--fg); padding: 5px 9px; cursor: pointer;
       min-block-size: 24px;
     }
-    :is(button, select, [tabindex]):focus-visible {
+    :is(button, select, input, summary, [tabindex]):focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
     }
@@ -93,13 +93,26 @@
       .grid-2 { grid-template-columns: 1fr; }
     }
     @media (max-width: 440px) {
-      .grid-4 { grid-template-columns: 1fr; }
+      .grid-4 { gap: 8px; }
+      .grid-4 .card-pad { padding: 10px; }
+      .header { gap: 6px; }
+      .header .pill { font-size: 11px; padding: 2px 7px; }
+      .brand { flex-wrap: wrap; }
+      .brand h1 { white-space: nowrap; }
+      .backend-chip { gap: 4px 6px; font-size: 11px; }
+      .backend-chip .chip, .backend-chip .muted { font-size: 11px; }
+      .controls-left, .controls label:has(select), .controls select, .controls button { width: 100%; }
+      .controls label:has(select) { display: grid; grid-template-columns: 1fr 1.6fr; align-items: center; gap: 8px; }
     }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-width: 0;
     }
     .card-pad { padding: 12px; }
-    .strip { height: 3px; width: 100%; }
+    .split {
+      display: flex; gap: 2px; height: 8px; margin: 6px 0; border-radius: 999px; overflow: hidden; background: var(--border);
+    }
+    .split > span { min-width: 3px; }
+    .key { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
     .kpi-label { font-size: 12px; color: var(--fg-muted); font-weight: 500; }
     .kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
     .kpi-sub { font-size: 12px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
@@ -139,6 +152,16 @@
       display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border);
     }
     .kv-row:last-child { border-bottom: none; }
+    .stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+    .grow { flex: 1 1 auto; }
+    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); column-gap: 12px; }
+    .kv-wide { grid-column: 1 / -1; }
+    .toggle { display: inline-flex; align-items: center; gap: 6px; min-block-size: 24px; cursor: pointer; }
+    .toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+    kbd {
+      font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--fg);
+    }
     .kv-val { font-family: var(--mono); font-size: 12px; word-break: break-word; font-weight: 500; }
     .filter-row { display: flex; flex-wrap: wrap; gap: 5px; }
     .empty { padding: 18px 10px; text-align: center; color: var(--fg-muted); font-size: 12px; }
@@ -168,16 +191,20 @@
       50% { opacity: 0.4; }
     }
     .live-dot { animation: fb-pulse 2.2s ease-in-out infinite; }
+    .policy-zdr { border-color: var(--success); }
+    .policy-public { border-color: var(--warning); }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition-duration: 0.01ms !important;
         animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
       }
     }
     @media (forced-colors: active) {
-      :is(button, select, [tabindex]):focus-visible {
+      :is(button, select, input, summary, [tabindex]):focus-visible {
         outline: 2px solid Highlight;
       }
+      .split > span, .bar-fill, .dot { forced-color-adjust: none; }
       .task-btn.selected, button.active {
         border-color: Highlight;
       }
@@ -201,8 +228,8 @@
       </div>
       <div class="controls-left">
         <span id="live-pill" class="pill mono">
-          <span id="live-dot" class="dot live-dot" aria-hidden="true" style="background:var(--success)"></span>
-          <span id="live-age">Live · 10s</span>
+          <span id="live-dot" class="dot" aria-hidden="true" style="background:var(--fg-muted)"></span>
+          <span id="live-age">Connecting...</span>
         </span>
         <span id="session-badge" class="pill mono">session: —</span>
       </div>
@@ -222,12 +249,12 @@
             <option value="all">All-Time</option>
           </select>
         </label>
-        <label class="muted">Frontier Baseline
+        <label class="muted">Frontier $ per 1M
           <select id="rate-select">
-            <option value="3,15">Standard Frontier ($3 / $15 per 1M)</option>
-            <option value="5,25">Flagship Frontier ($5 / $25 per 1M)</option>
-            <option value="15,75">Deep Reasoning / Opus ($15 / $75 per 1M)</option>
-            <option value="0.4,1.6">Low-Cost Cloud ($0.40 / $1.60 per 1M)</option>
+            <option value="3,15">Standard: $3 / $15</option>
+            <option value="5,25">Flagship: $5 / $25</option>
+            <option value="15,75">Reasoning: $15 / $75</option>
+            <option value="0.4,1.6">Low-cost: $0.40 / $1.60</option>
           </select>
         </label>
         <label class="muted">Auto-Refresh
@@ -239,12 +266,11 @@
           </select>
         </label>
       </div>
-      <button id="refresh-btn" class="primary" type="button">Refresh Live Data</button>
+      <button id="refresh-btn" class="primary" type="button" title="Shortcut: R" aria-keyshortcuts="R">Refresh Live Data</button>
     </div>
 
     <div class="grid-4">
       <div class="card">
-        <div class="strip" style="background:var(--success)"></div>
         <div class="card-pad">
           <div class="kpi-label">Frontier Spend Saved</div>
           <div id="kpi-saved" class="kpi-val">$0.00</div>
@@ -252,23 +278,22 @@
         </div>
       </div>
       <div class="card">
-        <div class="strip" style="background:var(--c1)"></div>
         <div class="card-pad">
           <div class="kpi-label">Frontier Context Avoided</div>
           <div id="kpi-ctx" class="kpi-val">0%</div>
+          <div id="split-ctx" class="split" aria-hidden="true"></div>
           <div id="kpi-ctx-sub" class="kpi-sub">0 tokens kept out of host</div>
         </div>
       </div>
       <div class="card">
-        <div class="strip" style="background:var(--c2)"></div>
         <div class="card-pad">
           <div class="kpi-label">Local Execution Share</div>
           <div id="kpi-local" class="kpi-val">0%</div>
+          <div id="split-local" class="split" aria-hidden="true"></div>
           <div id="kpi-local-sub" class="kpi-sub">0 local · 0 cloud</div>
         </div>
       </div>
       <div class="card">
-        <div class="strip" style="background:var(--warning)"></div>
         <div class="card-pad">
           <div class="kpi-label">Layer-1 Safety &amp; Failover</div>
           <div id="kpi-safety" class="kpi-val">0</div>
@@ -277,21 +302,22 @@
       </div>
     </div>
 
-    <section class="card card-pad" aria-label="Active backends and data policies">
-      <div class="sec-head">
-        <h2>Active Backends &amp; ZDR Guard</h2>
-        <span id="backend-count" class="muted mono">0 ready</span>
-      </div>
-      <div id="backend-strip" class="backend-strip"></div>
-    </section>
-
     <div class="grid-2">
-      <div class="card card-pad">
-        <div class="sec-head">
-          <h2>Models Used &amp; Offload Efficiency</h2>
-          <span id="model-count" class="muted mono">0 tasks</span>
+      <div class="stack">
+        <section class="card card-pad" aria-label="Active backends and data policies">
+          <div class="sec-head">
+            <h2>Active Backends &amp; ZDR Guard</h2>
+            <span id="backend-count" class="muted mono">0 ready</span>
+          </div>
+          <div id="backend-strip" class="backend-strip"></div>
+        </section>
+        <div class="card card-pad grow">
+          <div class="sec-head">
+            <h2>Models Used &amp; Offload Efficiency</h2>
+            <span id="model-count" class="muted mono">0 tasks</span>
+          </div>
+          <div id="model-list"></div>
         </div>
-        <div id="model-list"></div>
       </div>
       <div class="card card-pad">
         <div class="sec-head">
@@ -321,8 +347,11 @@
 
     <details id="prompt-drawer" class="card card-pad">
       <summary style="cursor:pointer;font-size:13px;font-weight:600;list-style-position:inside;">Starter Prompts (Copy into Chat)</summary>
+      <div id="prompt-filter" class="filter-row" role="group" aria-label="Filter prompts by workflow" style="margin-top:10px;"></div>
       <div id="prompt-list" class="prompt-grid" style="margin-top:10px;"></div>
     </details>
+
+    <label class="muted toggle"><input id="shortcut-toggle" type="checkbox" checked /> Keyboard shortcuts: <kbd>R</kbd> refresh, <kbd>P</kbd> prompts</label>
     </main>
   </div>
 
@@ -332,23 +361,51 @@
       const STARTER_PROMPTS = [
         {
           id: "status",
-          title: "1. Check Hardware & ZDR",
+          flow: "Check",
+          title: "Check Hardware & ZDR",
           text: "Check my bridge status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.",
         },
         {
           id: "offload",
-          title: "2. Protect Frontier Cache",
+          flow: "Cache",
+          title: "Protect Frontier Cache",
           text: "Offload reading and summarizing these large files by path so raw file text stays out of my main frontier prompt cache.",
         },
         {
           id: "critique",
-          title: "3. Cross-Family Critique",
+          flow: "Critique",
+          title: "Cross-Family Critique",
           text: "Run a cross-family adversarial review on this diff across correctness and security lenses, then verify any cited lines directly.",
         },
         {
           id: "savings",
-          title: "4. 7-Day Savings Report",
+          flow: "Check",
+          title: "7-Day Savings Report",
           text: "Show my last 7 days of offload savings, local share, context avoided, and any blocked secrets or 429 failovers.",
+        },
+        {
+          id: "log",
+          flow: "Offload",
+          title: "Triage a Long Log",
+          text: "Offload reading build.log by path. Return only the failing commands, the root cause lines, and the next step.",
+        },
+        {
+          id: "draft",
+          flow: "Offload",
+          title: "Draft Boilerplate",
+          text: "Offload a first draft of unit tests for this file by path, then check the draft against the real code before you use it.",
+        },
+        {
+          id: "plan",
+          flow: "Critique",
+          title: "Challenge a Plan",
+          text: "Ask a different model family to find scope drift and invented APIs in this plan, then check each finding yourself.",
+        },
+        {
+          id: "fanout",
+          flow: "Fan-out",
+          title: "Review Many Files at Once",
+          text: "Fan out one bounded review per changed file, passing each file by path, then merge the findings into one ranked list.",
         },
       ];
       let statusPayload = null;
@@ -358,12 +415,19 @@
       let scopeTouchedByUser = false;
       let initialResultReceived = false;
       let filterValue = "All";
+      let promptFlow = "All";
       let selectedIdx = 0;
+      // Set once the user picks a task, so new tasks arriving on a poll do not change the selection.
+      let selectedKey = null;
+      let lastDrawn = "";
       let reqCounter = 1;
       let pollIntervalMs = 10000;
       let pollTimer = null;
+      let ageTimer = null;
       let refreshInFlight = false;
+      let probeQueued = false;
       let lastUpdatedAt = 0;
+      let liveState = "connecting"; // connecting | live | stale | disconnected
       const pending = new Map();
 
       function postRpc(msg) {
@@ -431,6 +495,17 @@
 
       function fmtMoney(n) {
         return "$" + toFiniteNum(n, 0).toFixed(2);
+      }
+
+      function fmtClock(value) {
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return "";
+        return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+      }
+
+      function fmtAge(ms) {
+        const s = Math.max(0, Math.round(ms / 1000));
+        return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
       }
 
       function getRatePair() {
@@ -515,6 +590,8 @@
       function applyStatusPayload(sc) {
         if (!sc || typeof sc !== "object") return;
         initialResultReceived = true;
+        lastUpdatedAt = Date.now();
+        liveState = "live";
         statusPayload = sc;
         if (
           !scopeTouchedByUser &&
@@ -558,8 +635,9 @@
           return;
         }
         const isBatt = hw.power_source === "battery";
-        document.getElementById("hw-status").textContent = isBatt ? "Battery Guard" : "Healthy";
-        document.getElementById("hw-dot").style.background = isBatt ? "var(--warning)" : "var(--success)";
+        const isLow = Boolean(cfg && cfg.headroom && cfg.headroom.ok === false);
+        document.getElementById("hw-status").textContent = isLow ? "Low Headroom" : isBatt ? "Battery Guard" : "Healthy";
+        document.getElementById("hw-dot").style.background = isLow || isBatt ? "var(--warning)" : "var(--success)";
 
         const totalVram = toFiniteNum(hw.total_vram_mib, 0);
         const freeVram = toFiniteNum(hw.free_vram_mib, 0);
@@ -599,11 +677,20 @@
         const battText = hw.battery_percent != null ? ` (${toFiniteNum(hw.battery_percent, 0)}%)` : "";
         const tempText = hw.gpu_temp_c != null ? `${toFiniteNum(hw.gpu_temp_c, 0)}°C` : "n/a";
 
-        nodes.push(
+        const grid = mk("div", "kv-grid");
+        grid.append(
           mkKvRow("System RAM Free", `${(freeRam / 1024).toFixed(1)} / ${(totalRam / 1024).toFixed(1)} GiB`),
           mkKvRow("Power Source", `${hw.power_source || "unknown"}${battText}`),
           mkKvRow("GPU Temp", tempText)
         );
+        const checkedAt = hw.probed_at ? fmtClock(hw.probed_at) : "";
+        if (checkedAt) grid.append(mkKvRow("Last Hardware Check", checkedAt));
+        if (isLow && cfg.headroom.reason) {
+          const reason = mkKvRow("Headroom", cfg.headroom.reason);
+          reason.className = "kv-row kv-wide";
+          grid.append(reason);
+        }
+        nodes.push(grid);
         el.replaceChildren(...nodes);
       }
 
@@ -612,12 +699,16 @@
         if (!el) return;
         if (updateDismissed || !upd || !upd.update_available || !upd.latest_version) {
           el.style.display = "none";
+          el.dataset.drawn = "";
           el.replaceChildren();
           return;
         }
         const cur = String(upd.current_version || "?");
         const lat = String(upd.latest_version);
         const canAsk = Boolean(hostCapabilities && hostCapabilities.message);
+        const drawn = `${cur}|${lat}|${canAsk}`;
+        if (el.dataset.drawn === drawn) return;
+        el.dataset.drawn = drawn;
         el.style.display = "flex";
 
         const info = mk("div");
@@ -650,7 +741,62 @@
         el.replaceChildren(info, actions);
       }
 
+      // Each part is [amount, color, label]. The label carries the meaning, so the bar is hidden from screen readers.
+      function renderSplit(barId, textId, parts) {
+        const shown = parts.filter(([amount]) => amount > 0);
+        document.getElementById(barId).replaceChildren(
+          ...shown.map(([amount, color]) => {
+            const seg = mk("span");
+            seg.style.flex = `${amount} 1 0`;
+            seg.style.background = color;
+            return seg;
+          })
+        );
+        document.getElementById(textId).replaceChildren(
+          ...parts.map(([, color, label]) => {
+            const item = mk("span", "key");
+            const dot = mk("span", "dot");
+            dot.setAttribute("aria-hidden", "true");
+            dot.style.background = color;
+            item.append(dot, label);
+            return item;
+          })
+        );
+      }
+
+      function taskKey(t) {
+        return [t.tool, t.model, t.task_label, t.latency_ms, t.prompt_tokens, t.completion_tokens].join("|");
+      }
+
+      // draw() replaces the filter and task buttons, so put keyboard focus back on the same one.
       function render() {
+        const focused = document.activeElement;
+        const key = focused && focused.dataset ? focused.dataset.focusKey : undefined;
+        draw();
+        if (key === undefined || document.activeElement === focused) return;
+        for (const id of ["filter-bar", "task-list"]) {
+          for (const node of document.getElementById(id).children) {
+            if (node.dataset.focusKey === key) {
+              node.focus({ preventScroll: true });
+              return;
+            }
+          }
+        }
+      }
+
+      function renderFilters() {
+        const filterNodes = ["All", "Delegate", "Critique", "Safety", "Escalated"].map((f) => {
+          const btn = mk("button", f === filterValue ? "active" : "", f);
+          btn.type = "button";
+          btn.dataset.filter = f;
+          btn.dataset.focusKey = `filter:${f}`;
+          btn.setAttribute("aria-pressed", String(f === filterValue));
+          return btn;
+        });
+        document.getElementById("filter-bar").replaceChildren(...filterNodes);
+      }
+
+      function draw() {
         if (!statusPayload) return;
         const compactEl = document.getElementById("compact-note");
         if (compactEl) {
@@ -669,13 +815,22 @@
 
         renderUpdateBanner(statusPayload.update_check);
         renderHardware(statusPayload.hardware, statusPayload);
+        renderBackendStrip();
+        renderLiveBadge();
         const stats = pickStats();
+        // Most polls bring no new tasks. Leave the lists alone then, so selected text is not lost.
+        const signature = JSON.stringify([stats, filterValue, selectedIdx, selectedKey, statusPayload.compact]);
+        if (signature === lastDrawn) return;
+        lastDrawn = signature;
+        renderFilters();
         if (!stats || toFiniteNum(stats.total_calls, 0) === 0) {
           document.getElementById("kpi-saved").textContent = "$0.00";
           document.getElementById("kpi-saved-sub").textContent = "Run fusion_delegate or fusion_critique to populate";
           document.getElementById("kpi-ctx").textContent = "0%";
+          renderSplit("split-ctx", "kpi-ctx-sub", []);
           document.getElementById("kpi-ctx-sub").textContent = "0 tokens offloaded";
           document.getElementById("kpi-local").textContent = "0%";
+          renderSplit("split-local", "kpi-local-sub", []);
           document.getElementById("kpi-local-sub").textContent = "0 local · 0 cloud";
           document.getElementById("kpi-safety").textContent = "0";
           document.getElementById("kpi-safety-sub").textContent = "No intercepts yet";
@@ -690,10 +845,24 @@
         document.getElementById("kpi-saved-sub").textContent =
           `${fmtMoney(stats.total_estimated_cost_usd)} spent vs ${fmtMoney(stats.total_frontier_baseline_usd)} baseline`;
         document.getElementById("kpi-ctx").textContent = `${toFiniteNum(stats.context_avoided_pct, 0)}%`;
-        document.getElementById("kpi-ctx-sub").textContent = `${fmtTokens(stats.context_tokens_avoided)} tokens kept out of host`;
+        const ctxPct = Math.min(100, Math.max(0, toFiniteNum(stats.context_avoided_pct, 0)));
+        renderSplit("split-ctx", "kpi-ctx-sub", [
+          [ctxPct, "var(--c1)", `${fmtTokens(stats.context_tokens_avoided)} tokens kept out of host`],
+        ]);
+        if (ctxPct < 100) {
+          const rest = mk("span");
+          rest.style.flex = `${100 - ctxPct} 1 0`;
+          document.getElementById("split-ctx").append(rest);
+        }
         document.getElementById("kpi-local").textContent = `${toFiniteNum(stats.local_share_pct, 0)}%`;
-        document.getElementById("kpi-local-sub").textContent =
-          `${toFiniteNum(stats.local_calls, 0)} local · ${toFiniteNum(stats.cloud_calls, 0)} cloud`;
+        const localCalls = toFiniteNum(stats.local_calls, 0);
+        const cloudCalls = toFiniteNum(stats.cloud_calls, 0);
+        const otherCalls = Math.max(0, toFiniteNum(stats.total_calls, 0) - localCalls - cloudCalls);
+        renderSplit("split-local", "kpi-local-sub", [
+          [localCalls, "var(--c3)", `${localCalls} local`],
+          [cloudCalls, "var(--c2)", `${cloudCalls} cloud`],
+          ...(otherCalls > 0 ? [[otherCalls, "var(--fg-muted)", `${otherCalls} other`]] : []),
+        ]);
         const redactionsTotal = toFiniteNum(stats.redactions_applied_total, 0);
         const blockedTotal = toFiniteNum(stats.secrets_blocked_total, 0);
         const rateLimitTotal = toFiniteNum(stats.rate_limit_hits_total, 0);
@@ -759,18 +928,6 @@
         } else {
           document.getElementById("model-list").replaceChildren(...modelNodes);
         }
-        renderBackendStrip();
-        renderLiveBadge();
-
-        const filters = ["All", "Delegate", "Critique", "Safety", "Escalated"];
-        const filterNodes = filters.map((f) => {
-          const btn = mk("button", f === filterValue ? "active" : "", f);
-          btn.type = "button";
-          btn.dataset.filter = f;
-          btn.setAttribute("aria-pressed", String(f === filterValue));
-          return btn;
-        });
-        document.getElementById("filter-bar").replaceChildren(...filterNodes);
 
         const tasks = (Array.isArray(stats.recent_tasks) ? stats.recent_tasks : []).filter((t) => {
           if (filterValue === "All") return true;
@@ -781,7 +938,11 @@
           return true;
         });
 
-        if (selectedIdx >= tasks.length) selectedIdx = 0;
+        if (selectedKey !== null && (!tasks[selectedIdx] || taskKey(tasks[selectedIdx]) !== selectedKey)) {
+          selectedIdx = tasks.findIndex((t) => taskKey(t) === selectedKey);
+          if (selectedIdx === -1) selectedKey = null;
+        }
+        if (selectedIdx < 0 || selectedIdx >= tasks.length) selectedIdx = 0;
         const taskListEl = document.getElementById("task-list");
         if (tasks.length === 0) {
           const emptyMsg =
@@ -800,6 +961,8 @@
             const btn = mk("button", idx === selectedIdx ? "task-btn selected" : "task-btn");
             btn.type = "button";
             btn.dataset.idx = String(idx);
+            btn.dataset.key = taskKey(t);
+            btn.dataset.focusKey = `task:${taskKey(t)}`;
             btn.setAttribute("aria-pressed", String(idx === selectedIdx));
 
             const top = mk("div", "task-top");
@@ -856,7 +1019,17 @@
       function renderStarterPrompts() {
         const listEl = document.getElementById("prompt-list");
         if (!listEl) return;
-        const nodes = STARTER_PROMPTS.map((item) => {
+        const flows = ["All", ...new Set(STARTER_PROMPTS.map((p) => p.flow))];
+        document.getElementById("prompt-filter").replaceChildren(
+          ...flows.map((flow) => {
+            const btn = mk("button", flow === promptFlow ? "active" : "", flow);
+            btn.type = "button";
+            btn.dataset.flow = flow;
+            btn.setAttribute("aria-pressed", String(flow === promptFlow));
+            return btn;
+          })
+        );
+        const nodes = STARTER_PROMPTS.filter((p) => promptFlow === "All" || p.flow === promptFlow).map((item) => {
           const card = mk("div", "prompt-card");
           const head = mk("div", "prompt-head");
           head.append(mk("span", "prompt-title", item.title));
@@ -878,21 +1051,50 @@
         if (pollIntervalMs <= 0) {
           dotEl.className = "dot";
           dotEl.style.background = "var(--fg-muted)";
-          ageEl.textContent = "Live: Off";
+          // A clock time, not an age, so "Off" also stops the once-a-second label.
+          ageEl.textContent = lastUpdatedAt > 0 ? `Off · ${fmtClock(lastUpdatedAt)}` : "Auto-refresh off";
+          return;
+        }
+        if (document.hidden && liveState === "live") {
+          dotEl.className = "dot";
+          dotEl.style.background = "var(--fg-muted)";
+          ageEl.textContent = "Paused while hidden";
+          return;
+        }
+        const updated = lastUpdatedAt > 0 ? ` · updated ${fmtAge(Date.now() - lastUpdatedAt)} ago` : "";
+        if (liveState !== "live") {
+          dotEl.className = "dot";
+          dotEl.style.background = liveState === "connecting" ? "var(--fg-muted)" : "var(--warning)";
+          ageEl.textContent =
+            liveState === "connecting" ? "Connecting..." : liveState === "stale" ? `Stale${updated}` : "Not connected";
           return;
         }
         dotEl.className = "dot live-dot";
         dotEl.style.background = "var(--success)";
-        const secLabel = `${Math.round(pollIntervalMs / 1000)}s`;
-        if (lastUpdatedAt > 0) {
-          const d = new Date(lastUpdatedAt);
-          const hh = String(d.getHours()).padStart(2, "0");
-          const mm = String(d.getMinutes()).padStart(2, "0");
-          const ss = String(d.getSeconds()).padStart(2, "0");
-          ageEl.textContent = `Live ${secLabel} · ${hh}:${mm}:${ss}`;
-        } else {
-          ageEl.textContent = `Live · ${secLabel}`;
-        }
+        ageEl.textContent = `Live${updated}`;
+      }
+
+      // Redraws the "updated X s ago" label only. It sends nothing to the host.
+      function tickAge() {
+        if (ageTimer !== null) clearTimeout(ageTimer);
+        ageTimer = null;
+        renderLiveBadge();
+        if (pollIntervalMs <= 0 || document.hidden || liveState === "disconnected") return;
+        ageTimer = setTimeout(tickAge, 1000);
+      }
+
+      // Returns [label, extra class]. A compact reply has no retention data, so it shows plain "cloud".
+      function backendPolicy(c) {
+        if (c.locality === "local") return ["local", ""];
+        const parts = [];
+        if (c.enforce_zdr) parts.push("ZDR enforced");
+        else if (c.data_retention === "zdr") parts.push("ZDR");
+        else if (c.data_retention === "no_training") parts.push("no training");
+        else if (c.data_retention === "trains_or_logs") parts.push("may train or log");
+        const isPublic = c.public_only || c.data_retention === "trains_or_logs";
+        if (isPublic) parts.push("public only");
+        const isZdr = c.enforce_zdr || c.data_retention === "zdr";
+        return [parts.join(" · ") || "cloud", isPublic ? " policy-public" : isZdr ? " policy-zdr" : ""];
       }
 
       function renderBackendStrip() {
@@ -921,13 +1123,9 @@
           dot.style.background = c.reachable ? "var(--success)" : "var(--warning)";
           const label = mk("span", "mono", `${c.backend_id || ""} · ${c.model || ""}`);
           label.style.fontWeight = "600";
-          const policy =
-            c.locality === "local"
-              ? "local"
-              : c.enforce_zdr
-                ? "ZDR wire"
-                : c.data_retention || "public_only";
-          chip.append(dot, label, mk("span", "chip mono", policy));
+          const [policy, policyClass] = backendPolicy(c);
+          chip.append(dot, label, mk("span", `chip mono${policyClass}`, policy));
+          if (!c.reachable) chip.append(mk("span", "muted", "not ready"));
           return chip;
         });
         stripEl.replaceChildren(...chips);
@@ -938,7 +1136,7 @@
           clearTimeout(pollTimer);
           pollTimer = null;
         }
-        renderLiveBadge();
+        tickAge();
         if (pollIntervalMs <= 0) return;
         if (typeof document !== "undefined" && document.hidden) return;
         pollTimer = setTimeout(() => {
@@ -953,10 +1151,14 @@
       }
 
       async function refreshStatus(options = {}) {
-        if (refreshInFlight) return;
-        refreshInFlight = true;
         const probe = Boolean(options && options.probe);
         const btn = document.getElementById("refresh-btn");
+        if (refreshInFlight) {
+          // Do not drop a manual refresh because a slow auto-refresh is still running.
+          if (probe && !btn.disabled) probeQueued = true;
+          return;
+        }
+        refreshInFlight = true;
         if (probe) {
           btn.textContent = "Refreshing...";
           btn.disabled = true;
@@ -965,16 +1167,20 @@
         try {
           const res = await sendRequest("tools/call", {
             name: "fusion_status",
-            arguments: { refresh: probe, include_hints: true, verbose: true },
+            arguments: { refresh: probe, cached_hardware: !probe, include_hints: true, verbose: true },
           });
-          if (res && res.structuredContent) {
-            lastUpdatedAt = Date.now();
-            applyStatusPayload(res.structuredContent);
-            renderLiveBadge();
-            if (probe) announceStatus("Telemetry refreshed.");
+          if (!res || res.isError || !res.structuredContent) throw new Error("No status in the reply");
+          applyStatusPayload(res.structuredContent);
+          if (probe) {
+            btn.textContent = "Refresh Live Data";
+            announceStatus("Telemetry refreshed.");
           }
-          if (probe) btn.textContent = "Refresh Live Data";
         } catch {
+          if (liveState === "live") {
+            liveState = "stale";
+            if (!probe) announceStatus("Live updates stopped. The numbers may be out of date.");
+          }
+          renderLiveBadge();
           if (probe) {
             btn.textContent = "Refresh unavailable";
             announceStatus("Telemetry refresh unavailable.");
@@ -985,6 +1191,10 @@
         } finally {
           refreshInFlight = false;
           if (probe) btn.disabled = false;
+          if (probeQueued) {
+            probeQueued = false;
+            void refreshStatus({ probe: true });
+          }
         }
       }
 
@@ -992,6 +1202,7 @@
         scopeTouchedByUser = true;
         scopeValue = e.target.value;
         selectedIdx = 0;
+        selectedKey = null;
         render();
       });
       document.getElementById("rate-select").addEventListener("change", render);
@@ -1000,6 +1211,7 @@
         if (f) {
           filterValue = f;
           selectedIdx = 0;
+          selectedKey = null;
           render();
         }
       });
@@ -1007,6 +1219,7 @@
         const btn = e.target && e.target.closest("[data-idx]");
         if (btn) {
           selectedIdx = Number(btn.getAttribute("data-idx")) || 0;
+          selectedKey = btn.dataset.key;
           render();
         }
       });
@@ -1038,9 +1251,35 @@
           announceStatus("Clipboard unavailable. Select and copy the prompt manually.");
         }
       });
+      document.getElementById("prompt-filter").addEventListener("click", (e) => {
+        const flow = e.target && e.target.getAttribute("data-flow");
+        if (!flow) return;
+        promptFlow = flow;
+        renderStarterPrompts();
+        for (const btn of document.getElementById("prompt-filter").children) {
+          if (btn.dataset.flow === flow) btn.focus();
+        }
+      });
       if (typeof document.addEventListener === "function") {
+        document.addEventListener("keydown", (e) => {
+          if (!document.getElementById("shortcut-toggle").checked) return;
+          if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+          // A select uses letter keys to jump to an option.
+          if (e.target && ["SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
+          const key = String(e.key).toLowerCase();
+          if (key === "r") {
+            void refreshStatus({ probe: true });
+          } else if (key === "p") {
+            const drawer = document.getElementById("prompt-drawer");
+            drawer.open = !drawer.open;
+            drawer.querySelector("summary").focus();
+            if (drawer.open) drawer.scrollIntoView({ block: "start" });
+          }
+        });
         document.addEventListener("visibilitychange", () => {
-          scheduleNextPoll();
+          const overdue = pollIntervalMs > 0 && lastUpdatedAt > 0 && Date.now() - lastUpdatedAt >= pollIntervalMs;
+          if (!document.hidden && overdue) void refreshStatus({ probe: false }).finally(scheduleNextPoll);
+          else scheduleNextPoll();
         });
       }
       renderStarterPrompts();
@@ -1121,6 +1360,8 @@
             msg.params.structuredContent !== undefined ? msg.params.structuredContent : msg.params;
           if (sc && typeof sc === "object" && !Array.isArray(sc)) {
             applyStatusPayload(sc);
+            // The agent's own call returns the compact reply. Get the full one now, not at the next poll.
+            if (sc.compact === true) void refreshStatus({ probe: false });
           }
           return;
         }
@@ -1161,6 +1402,8 @@
         })
         .catch(() => {
           // Standalone browser preview fallback
+          if (liveState === "connecting") liveState = "disconnected";
+          renderLiveBadge();
         });
     })();
   </script>

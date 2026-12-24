@@ -41,6 +41,12 @@ Cloud providers are **never called** in `local-only` mode (`max_cost_usd: 0.0`).
 
 ### BYOK data-retention and ZDR policies
 
+BYOK means "bring your own key". ZDR means "zero data retention": the provider does not store your prompts.
+
+- **Private work** (`internal`, the default) can use providers marked `no_training` or `zdr`.
+- **Public work** (`public`) can also use free tiers that train on or log prompts.
+- **Detected secrets, `confidential`, and `local_only` work** never goes to any cloud provider.
+
 You can classify each BYOK provider in `~/.config/fusion-bridge/config.json` so non-training or ZDR providers can assist on `internal` workspace requests while training/logging free tiers stay locked to `public` requests:
 
 | Provider tier | Recommended `data_retention` | `public_only` | Wire enforcement |
@@ -76,6 +82,8 @@ You can classify each BYOK provider in `~/.config/fusion-bridge/config.json` so 
   }
 }
 ```
+
+`fusion-bridge services enable` always limits free providers to public work (`public_only: true`). To use one for private work, set `data_retention` and `public_only: false` in `config.json`, after you check the provider's terms.
 
 Even with `data_retention: "zdr"`, Layer-1 gates keep `confidential`, `local_only`, detected secrets, and uninspected images off all cloud providers.
 

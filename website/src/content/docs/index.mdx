@@ -10,61 +10,55 @@ import DiagramPicture from "../../components/DiagramPicture.astro";
 import PromptStarterPack from "../../components/PromptStarterPack.astro";
 
 <div class="fb-hero-band">
-  <p style="margin:0;font-size:1rem;"><strong>Fusion Bridge</strong> keeps your main coding agent focused on planning while offloading bulk file reads, build logs, and second-opinion code reviews to your local GPU or <strong>$0.00 BYOK ZDR</strong> cloud keys.</p>
+  <p class="fb-hero-lead"><strong>Give your coding agent a second, cheaper pair of hands.</strong> Fusion Bridge sends bulk file reads, long logs, and second-opinion code reviews to a model on your own computer. Your main agent gets back a short answer to check.</p>
   <div class="fb-pill-row">
-    <span class="fb-pill">dependencies: {}</span>
-    <span class="fb-pill">$0.00 local-only default</span>
-    <span class="fb-pill">BYOK ZDR &amp; secret airlock</span>
-    <span class="fb-pill">Cross-model cache protection</span>
-    <span class="fb-pill">Live 10s telemetry UI</span>
+    <span class="fb-pill">$0.00 by default</span>
+    <span class="fb-pill">Secrets blocked in code</span>
+    <span class="fb-pill">Zero dependencies</span>
+    <span class="fb-pill">Windows, macOS, Linux</span>
+  </div>
+  <div class="fb-cta-row">
+    <a class="fb-cta fb-cta-primary" href="#fb-walk-heading">Set up in 5 minutes</a>
+    <a class="fb-cta" href="#starter-prompts">See starter prompts</a>
   </div>
 </div>
 
-Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, and OpenCode to local GPUs (`llama-server`, Ollama, LM Studio, vLLM), opt-in cloud APIs, and compute adapters. Every safety gate runs in deterministic Node.js code.
+It works with Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, and OpenCode. Local models run through `llama-server`, Ollama, LM Studio, or vLLM. Cloud models are optional, and stay off until you turn them on.
 
-:::note[Plain-language guide]
+<WalkthroughChecklist />
 
-- **Layer-1 safety airlock:** Node.js code that strips secrets from prompts and blocks external network calls before any model sees your data.
-- **Context-floor guard:** Automatic size check that moves oversized payloads to a larger-context model before dispatch.
-- **Single-GPU serialization:** `fusion_fanout` runs batch tasks one at a time when one local GPU is present so your desktop stays responsive.
-- **Provenance (`verification_needed: true`):** Every reply marks local-model output as a claim your main agent must check against real files and tests.
-- **Conditional `fusion_dispatch`:** The external compute tool stays hidden from `tools/list` until you enable a CLI or HTTP adapter.
+## Host setup and preset builder
 
-:::
+Pick your host here, and step 3 above changes to match.
+
+<SetupAndPresetBuilder />
+
+## Starter prompts
+
+Once your agent is connected, copy one of these into the chat.
+
+<PromptStarterPack />
 
 ## Who is this for?
 
 Most laptops with 8 GB RAM and integrated graphics cannot run local 12B+ coding models fast enough to be practical.
 
 - **Local offload (`$0.00` `local-only`):** Built for developers with Apple Silicon (`16 GB+` unified memory; `32 GB+` for 26B to 27B critique models) or a discrete NVIDIA/AMD GPU (`8 to 12 GB+` VRAM, like the benchmarked RTX 5070 Laptop GPU).
-- **No local GPU?** Skip slow CPU-only inference and select the opt-in `cloud-multi-model` preset (`max_cost_usd: 2.0`) in the builder below to keep Layer-1 secret redaction, `file_paths` packing, and cross-family diff reviews under a hard spend cap.
+- **No local GPU?** Skip slow CPU-only inference and select the opt-in `cloud-multi-model` preset (`max_cost_usd: 2.0`) in the builder above to keep Layer-1 secret redaction, `file_paths` packing, and cross-family diff reviews under a hard spend cap.
 
-## Start by role
+## How it saves tokens
 
-- **New user:** Follow the [5-Minute Quick Start](/fusion-bridge/tutorials/quick-start/) or [First Local GPU Offload](/fusion-bridge/tutorials/first-local-offload/).
-- **Local GPU operator:** Configure `llama-server` Router Mode or Ollama in the [Provider Cookbook](/fusion-bridge/guides/providers/).
-- **Team & workflow builder:** Copy [Community Recipes](/fusion-bridge/guides/recipes/) or wire [Skills & Subagents](/fusion-bridge/guides/skills-and-subagents/).
-- **Security & architecture reviewer:** Inspect [Architecture & Routing](/fusion-bridge/explanation/architecture/) and [Security & Portability](/fusion-bridge/explanation/security-and-portability/).
+Your main agent sends its whole conversation to the model again on every turn. If it reads a 50,000-token log, you pay for that log on each later turn, at the full or the cached price.
 
-<WalkthroughChecklist />
+1. **Files stay out of the conversation.** Pass `file_paths` and Fusion Bridge reads the files itself. Your main agent sees only the short result, so its own prompt cache stays small.
+2. **Your local model stays warm.** `llama-server` can reuse work from an earlier prompt that starts the same way, and parallel sessions share one server.
+3. **Cloud keys follow your privacy rules.** If you add a key, you say whether that provider keeps or trains on data. Fusion Bridge blocks private work from providers that do.
 
-## Easy starter prompts (copy into your agent)
+For the settings behind each step, read [Architecture & Routing](/fusion-bridge/explanation/architecture/#cross-model-caching-and-context-economy).
 
-<PromptStarterPack />
+## Safety simulator
 
-## How Fusion Bridge helps with cross-model caching
-
-When a frontier coding agent reads huge logs or whole folders, those bytes stay inside its prompt window and get replayed on every later turn. Fusion Bridge protects caches across both local and cloud models:
-
-- **Warm frontier prefix cache:** Pass `file_paths` to `fusion_delegate` or `fusion_critique` so raw files are read, packed, and summarized locally before returning a short result to your main agent.
-- **Local `llama-server` KV-cache reuse:** Configure `slot_prompt_similarity`, `cache_ram_mib`, `no_kv_unified`, and symmetric `q8_0` KV quantization directly in `config.json`, plus a multi-session `start_lock` so parallel sessions share one warm server.
-- **Cloud cache & cost hygiene:** Sends `cacheControl: "OFF"` on secondary Gemini fanout tails, blocks `claude-haiku-5-5` above `100,000` input tokens, redirects retired Q1 2027 model names, and enforces BYOK `data_retention` (`zdr` / `no_training` / `trains_or_logs`).
-
-## Interactive host setup and preset builder
-
-<SetupAndPresetBuilder />
-
-## Interactive Layer-1 safety simulator
+Choose a request to see what the Layer-1 checks do with it.
 
 <SafetySimulator />
 
@@ -77,12 +71,29 @@ When a frontier coding agent reads huge logs or whole folders, those bytes stay 
   label="Fusion Bridge architecture diagram"
 />
 
+## Terms in plain language
+
+- **Layer-1 safety airlock:** Node.js code that strips secrets from prompts and blocks external network calls before any model sees your data.
+- **Context-floor guard:** Automatic size check that moves oversized payloads to a larger-context model before dispatch.
+- **Single-GPU serialization:** `fusion_fanout` runs batch tasks one at a time when one local GPU is present so your desktop stays responsive.
+- **Provenance (`verification_needed: true`):** Every reply marks local-model output as a claim your main agent must check against real files and tests.
+- **Conditional `fusion_dispatch`:** The external compute tool stays hidden from `tools/list` until you enable a CLI or HTTP adapter.
+
+## Start by role
+
+- **New user:** Follow the [5-Minute Quick Start](/fusion-bridge/tutorials/quick-start/) or [First Local GPU Offload](/fusion-bridge/tutorials/first-local-offload/).
+- **Local GPU operator:** Configure `llama-server` Router Mode or Ollama in the [Provider Cookbook](/fusion-bridge/guides/providers/).
+- **Team & workflow builder:** Copy [Community Recipes](/fusion-bridge/guides/recipes/) or wire [Skills & Subagents](/fusion-bridge/guides/skills-and-subagents/).
+- **Security & architecture reviewer:** Inspect [Architecture & Routing](/fusion-bridge/explanation/architecture/) and [Security & Portability](/fusion-bridge/explanation/security-and-portability/).
+
 ## Measured local GPU savings
 
-Measured on Windows 11 with an `NVIDIA GeForce RTX 5070 Laptop GPU` (`12,231 MiB` VRAM, `58°C`), `ollama`, and `llama-server` in `$0.00` `local-only` mode (`26` events, `478.6K` tokens kept out of the host prompt, `98.8%` context avoided, `29` redactions, `4` airlock blocks):
+One 11-minute audit on Windows 11 with an `NVIDIA GeForce RTX 5070 Laptop GPU` kept `478.6K` tokens (`98.8%`) out of the host prompt. Fusion Bridge made `29` redactions and blocked `4` calls. The local cost was `$0.00`. The same work at frontier prices, from standard (`$3/$15`) to deep reasoning (`$15/$75`):
 
-| Workload scope | Local GPU spend | Standard (`$3/$15`) | Flagship (`$5/$25`) | Deep Reasoning (`$15/$75`) |
-| :--- | :--- | :--- | :--- | :--- |
-| Measured 11-minute audit (`1` pass) | `$0.00` | `$1.23` | `$2.06` | `$6.17` |
-| `15`-turn coding session (`50%` cache replay, `8x` input) | `$0.00` | `$9.30` | `$15.49` | `$46.48` |
-| `20`-day active month (`40` heavy sessions) | `$0.00` | `$371.82` | `$619.70` | `$1,859.09` |
+| Work | Standard | Deep reasoning |
+| :--- | :--- | :--- |
+| One audit | `$1.23` | `$6.17` |
+| One `15`-turn session | `$9.30` | `$46.48` |
+| One month (`40` sessions) | `$371.82` | `$1,859.09` |
+
+The session and month rows are estimates from the measured audit, with `50%` cache replay. See [Design Decisions & Benchmark](/fusion-bridge/explanation/design-decisions-and-roadmap/) for the method.

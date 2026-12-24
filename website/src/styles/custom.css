@@ -59,11 +59,8 @@ html {
   gap: 16px;
 }
 
-@media (min-width: 820px) {
-  .fb-grid-2 {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-  }
+.fb-widget-card a:not([class]) {
+  color: var(--sl-color-accent);
 }
 
 .fb-tablist {
@@ -107,6 +104,12 @@ html {
   font-size: 0.8125rem;
   line-height: 1.45;
   max-inline-size: 100%;
+}
+
+/* Prompts are sentences, so wrap them instead of scrolling sideways. */
+.fb-prose pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .fb-copy-wrap {
@@ -161,6 +164,41 @@ html {
   margin-block: 0.75rem 1.25rem;
 }
 
+.fb-hero-lead {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+.fb-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.fb-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 40px;
+  padding: 6px 16px;
+  border: 1px solid var(--sl-color-accent);
+  border-radius: 6px;
+  color: var(--sl-color-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.fb-cta-primary {
+  background: var(--sl-color-accent);
+  color: var(--fb-card-bg);
+}
+
+.fb-cta:hover {
+  text-decoration: underline;
+}
+
 .fb-pill-row {
   display: flex;
   flex-wrap: wrap;
@@ -203,6 +241,43 @@ html {
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--sl-color-text);
+}
+
+@media (max-width: 480px) {
+  .fb-widget-card {
+    padding: 12px;
+  }
+
+  /* Put the Copy button above the code, not over it. */
+  .fb-code-wrap {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .fb-code-wrap .fb-copy-wrap {
+    position: static;
+    align-self: flex-end;
+    padding: 6px 6px 0;
+  }
+
+  .fb-code-wrap pre {
+    padding: 6px 12px 12px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .fb-cta {
+    flex: 1 1 100%;
+  }
+
+  /* Let long URLs and config keys break, so no table column is cut off. */
+  .sl-markdown-content table code {
+    overflow-wrap: anywhere;
+  }
+
+  .sl-markdown-content :is(th, td) {
+    padding-inline: 6px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

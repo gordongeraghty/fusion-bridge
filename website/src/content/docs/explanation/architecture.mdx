@@ -25,9 +25,12 @@ Fusion Bridge sits between your frontier coding agent and local or opt-in cloud 
 
 ## Cross-model caching and context economy
 
-Fusion Bridge reduces token replay across both cloud and local tiers:
+Your main agent sends its whole conversation to the model again on every turn. Keeping large files out of it saves tokens on every later turn, not only once.
 
-- **Keep frontier caches small and warm:** Passing `file_paths` reads and packs large diffs or logs inside the worker, returning only a compact summary or structured critique to your primary agent.
+These parts work together:
+
+- **Small frontier cache:** With `file_paths`, Fusion Bridge reads and packs large diffs or logs itself. Your main agent gets back only a short summary or a structured critique.
 - **Local `llama-server` KV-cache controls:** Set `slot_prompt_similarity`, `cache_ram_mib`, `kv_unified` / `no_kv_unified`, and symmetric `q8_0` KV flags in `config.json`. A per-port `start_lock` lets concurrent sessions share one warm server process.
-- **Cloud cache hygiene:** Sends `cacheControl: "OFF"` on secondary Gemini fanout tails so short one-off critiques do not pollute cache storage, guards `claude-haiku-5-5` against inputs above `100,000` tokens, and tracks accurate savings using the KV-cache token floor (`Math.max(prompt_tokens, Math.ceil(offloaded_file_bytes / 4))`).
+- **Cloud cache settings:** Later Gemini items in a batch send `cacheControl: "OFF"`, so one-off critiques do not fill cache storage. `claude-haiku-5-5` is skipped for inputs above `100,000` tokens.
+- **Savings estimate:** A local server can report only the new tokens when it reuses its cache. The ledger counts at least one token for every four bytes of offloaded files, so savings are not under-reported.
 - **BYOK data-retention airlock:** `data_retention` (`zdr` / `no_training` / `trains_or_logs`) lets non-training and ZDR keys assist on `internal` repos while keeping `confidential`, `local_only`, secrets, and uninspected images off every cloud backend.

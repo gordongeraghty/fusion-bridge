@@ -5,7 +5,10 @@ All notable changes to `fusion-bridge` are documented in this file.
 ## [Unreleased]
 
 ### Added
-- Zero-overhead auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` using cached `refresh: false` reads (auto-pauses when hidden), an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
+- Auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` that pauses when hidden, an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
+- `fusion_status` accepts `cached_hardware: true`, which reuses the last hardware reading at any age. The dashboard sends it on each auto-refresh, so a refresh starts no GPU probe or other process.
+- `fusion_status` lists `public_only: true` for backends that accept only public requests, in compact replies too.
+- The dashboard shows how long ago it updated, when it is paused or stale, a local and cloud split bar, each provider's data policy, and starter prompts by workflow. Press `R` to refresh or `P` for prompts. You can turn the shortcuts off.
 - Interactive `PromptStarterPack` widget and OpenCode tab on the GitHub Pages workbench (`website/`), plus plain-English cross-model caching guides and copy-paste onboarding prompts across `README.md`, `docs/`, and `website/`.
 - `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. Earlier versions ignored these keys. See `docs/configuration.md`.
 - `fusion-bridge services list`, `services enable`, and `services disable` show the known model services and turn them on or off in `config.json`. `--dry-run` shows the change without saving it, and a saved change keeps a backup of the old file. Cloud services stay blocked in local-only mode unless you pass `--allow-cloud`, and paid ones also need `--opt-in-spend`.

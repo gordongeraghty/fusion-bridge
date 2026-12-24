@@ -124,18 +124,33 @@ You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cos
 
 ## Step 5: Copy-paste starter prompts
 
-Try these right away in your agent:
+Copy one of these into your agent:
 
-1. **Check hardware and ZDR policies:**
-   > Check `fusion_status` and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
-2. **Protect your frontier prompt cache:**
-   > Use `fusion_delegate` with `file_paths` to summarize `src/` and list risks without pasting raw file contents into my main prompt cache.
-3. **Cross-family diff review:**
-   > Run `fusion_critique` on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
-4. **Enable `$0.00` BYOK free cloud tiers:**
-   > Run `fusion-bridge services list` and show me how to enable Groq ZDR and OpenRouter ZDR in `config.json` while keeping `max_cost_usd` at `0.0`.
+**Check your setup:**
 
-The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) using cached `refresh: false` reads so there is zero GPU or subprocess overhead while you work.
+```text
+Check fusion_status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+```
+
+**Keep large files out of the conversation:**
+
+```text
+Use fusion_delegate with file_paths to summarize src/ and list risks without pasting raw file contents into my main prompt cache.
+```
+
+**Get a second opinion on a diff:**
+
+```text
+Run fusion_critique on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
+```
+
+**Add free cloud keys safely:**
+
+```text
+Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.
+```
+
+The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh starts no GPU probe or other process while you work. Select **Refresh Live Data** to take a new reading.
 
 ## Next steps
 
