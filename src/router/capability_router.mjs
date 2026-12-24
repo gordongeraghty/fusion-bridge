@@ -1,4 +1,8 @@
-import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
+import {
+  detectCloudEnvKeys,
+  parseLlamaModelsPreset,
+  probeLocalEndpoints,
+} from "../discovery/endpoints.mjs";
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
 import { callLlm, estimateRequestCostUsd } from "../providers/llm_client.mjs";
 import { defaultLocalManager, isLlamaServerBackend, isOllamaBackend } from "../providers/local_manager.mjs";
@@ -75,9 +79,12 @@ function isCloudKeyPresent(providerName, apiKeyEnv, cloudEnvKeys, env) {
   return false;
 }
 
-function inferModalities(modelName, discoveredMeta) {
+function inferModalities(modelName, discoveredMeta, { provider = "", presetSection = null } = {}) {
   if (Array.isArray(discoveredMeta?.modalities) && discoveredMeta.modalities.length > 0) {
     return discoveredMeta.modalities;
+  }
+  if (provider === "llama-server" || provider === "llamacpp") {
+    return presetSection?.mmproj_exists ? ["text", "image"] : ["text"];
   }
   if (VISION_MODEL_RE.test(String(modelName || ""))) {
     return ["text", "image"];
@@ -93,6 +100,7 @@ export function buildCandidateDescriptors({
   discoveredEndpoints = [],
   cloudEnvKeys = {},
   env = process.env,
+  fsImpl,
 } = {}) {
   const candidates = [];
   const discoveredList = normalizeDiscoveredEndpoints(discoveredEndpoints);
@@ -125,6 +133,11 @@ export function buildCandidateDescriptors({
         ? "ollama"
         : backend.backend || "openai";
 
+    const preset =
+      provider === "llama-server" && backend.llama_models_preset
+        ? parseLlamaModelsPreset(backend.llama_models_preset, fsImpl ? { fsImpl } : undefined)
+        : null;
+
     const fastModel = backend.fast_model || modelIds[0] || "";
     const deepModel = backend.deep_model || (modelIds.length > 1 ? modelIds[1] : modelIds[0]) || "";
     const baseCtx = Number(backend.num_ctx) || 32768;
@@ -132,6 +145,7 @@ export function buildCandidateDescriptors({
     const addLocalCandidate = (tier, modelName) => {
       if (!modelName) return;
       const meta = metaByModel.get(modelName);
+      const presetSection = preset?.sections?.[modelName] ?? null;
       // Small/fast tier may have a smaller safe window if explicitly reported or configured
       const modelCtx =
         Number(meta?.context_window || meta?.contextLength) ||
@@ -145,7 +159,15 @@ export function buildCandidateDescriptors({
         tier === "fast"
           ? backend.fast_vram_mib ?? backend.vram_mib
           : backend.deep_vram_mib ?? backend.vram_mib;
-      const resolvedVram = Number(meta?.vram_mib ?? tierVram) || undefined;
+      const resolvedVram = Number(tierVram ?? meta?.vram_mib) || undefined;
+      const modalities = inferModalities(modelName, meta, { provider, presetSection });
+      const visionNote =
+        meta?.vision_note ||
+        (provider === "llama-server" && !modalities.includes("image") && VISION_MODEL_RE.test(modelName)
+          ? presetSection?.mmproj
+            ? "Configured mmproj file not found on disk."
+            : "No mmproj projector configured in llama_models_preset."
+          : undefined);
 
       candidates.push({
         candidate_id: `${backend.id}:${tier}`,
@@ -157,12 +179,14 @@ export function buildCandidateDescriptors({
         model: modelName,
         fallback_model: tier === "deep" && fastModel && fastModel !== modelName ? fastModel : "",
         fallback_cost_tier: "free",
-        modalities: inferModalities(modelName, meta),
+        modalities,
+        ...(visionNote ? { vision_note: visionNote } : {}),
         locality: "local",
         cost_tier: "free",
         tier,
         context_window: modelCtx,
         vram_mib: resolvedVram,
+        cpu_offload: Boolean(meta?.cpu_offload || presetSection?.cpu_offload),
         resident_in_vram: Boolean(meta?.resident_in_vram),
         reachable: probed ? probedReachable : true,
         probed_reachable: probedReachable,
@@ -428,6 +452,7 @@ export function filterEligibleCandidates({
       const headroom = headroomImpl(hardware, config, {
         requiredVramMib: candidate.vram_mib,
         modelResident: Boolean(candidate.resident_in_vram),
+        cpuOffload: Boolean(candidate.cpu_offload),
         serverAlreadyHot: Boolean(candidate.reachable || isManagedRunning),
         managedServerActive: isManagedRunning,
       });
@@ -616,6 +641,7 @@ export async function routeAndExecute(request, runtime = {}) {
     maxTokens,
     geminiCacheControlMode = null,
     thinkingLevel = null,
+    reasoningEffort = null,
     targetLocality = "auto",
     backendId = null,
     modelOverride = null,
@@ -778,6 +804,25 @@ export async function routeAndExecute(request, runtime = {}) {
     maxEscalations: effectiveMaxEscalations,
     preferCloud: preferCloudOnBattery,
   });
+
+  // When modelOverride names an eligible candidate, promote it to the front so its configured tier label is preserved
+  const trimmedModelOverride = typeof modelOverride === "string" ? modelOverride.trim() : "";
+  if (trimmedModelOverride && plan[0]?.model !== trimmedModelOverride) {
+    const overrideMatches = eligible.filter(
+      (c) =>
+        c.model === trimmedModelOverride &&
+        (!backendId || c.backend_id === backendId || c.candidate_id === backendId)
+    );
+    const matchedOverride =
+      overrideMatches.find((c) => c.tier === floorDecision.effectiveTier) ||
+      overrideMatches.find((c) => c.tier === tier) ||
+      overrideMatches[0];
+    if (matchedOverride) {
+      const rest = plan.filter((c) => c.candidate_id !== matchedOverride.candidate_id);
+      plan.length = 0;
+      plan.push(matchedOverride, ...rest);
+    }
+  }
 
   // Safe transient transport failover peers (same locality, non-increasing cost_tier) when escalate=false
   const primaryCandidate = plan[0];
@@ -983,6 +1028,7 @@ export async function routeAndExecute(request, runtime = {}) {
             responseFormat,
             ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
             ...(thinkingLevel ? { thinkingLevel } : {}),
+            ...(reasoningEffort ? { reasoningEffort } : {}),
             numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
             keepAlive:
               candidate.backendConfig?.auto_manage && effectiveIdleStopMs > 0

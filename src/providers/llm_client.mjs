@@ -374,6 +374,7 @@ async function callOpenAICompatible({
   backend,
   tier,
   disableThinking,
+  reasoningEffort = null,
   useLegacyMaxTokens,
   responseFormat = null,
   omitResponseFormat = false,
@@ -419,6 +420,7 @@ async function callOpenAICompatible({
         tier,
         isLlamaRouter: true,
         disableThinking,
+        reasoningEffort,
       });
       Object.assign(payload, guards);
       if (responseFormat === "json") {
@@ -763,6 +765,7 @@ export async function callLlm(request, deps = {}) {
     disableThinking = false,
     geminiCacheControlMode = null,
     thinkingLevel = null,
+    reasoningEffort = null,
     clampHydrogenThinking = true,
     responseFormat = null,
     maxCostUsd = null,
@@ -900,6 +903,7 @@ export async function callLlm(request, deps = {}) {
       backend,
       tier,
       disableThinking: activeDisableThinking,
+      reasoningEffort,
       useLegacyMaxTokens,
       responseFormat,
       omitResponseFormat,

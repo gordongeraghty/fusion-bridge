@@ -262,6 +262,8 @@ export async function runStatusTool(args = {}, runtime = {}) {
             backend_id: c.backend_id,
             model: c.model,
             modalities: c.modalities,
+            vision: Array.isArray(c.modalities) && c.modalities.includes("image"),
+            ...(c.vision_note ? { vision_note: c.vision_note } : {}),
             locality: c.locality,
             cost_tier: c.cost_tier,
             tier: c.tier,
@@ -271,6 +273,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
         : {
             backend_id: c.backend_id,
             model: c.model,
+            vision: Array.isArray(c.modalities) && c.modalities.includes("image"),
             locality: c.locality,
             tier: c.tier,
             reachable: c.reachable,

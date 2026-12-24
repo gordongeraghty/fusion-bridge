@@ -1872,3 +1872,214 @@ describe("Security Alert Regressions (#7, #8, #9, #10, #13, #14, #15, #16, #17)"
     }
   });
 });
+
+describe("T01/T03: Fast-Tier Stability & External Slot Idle Guard", () => {
+  it("T01: consecutive explicit_tier:fast calls stay on gemma4-26b (tier: fast) with zero swap to qwen3.8-27b", async () => {
+    const dir = makeTempDir("fusion-t01-router-");
+    try {
+      const iniPath = path.join(dir, "models.ini");
+      fs.writeFileSync(
+        iniPath,
+        [
+          "[gemma4-26b]",
+          "model = C:/models/gemma4-26b.gguf",
+          "cpu-moe = true",
+          "ctx-size = 65536",
+          "[qwen3.8-27b]",
+          "model = C:/models/qwen3.8-27b.gguf",
+          "n-gpu-layers = auto",
+          "ctx-size = 65536",
+        ].join("\n"),
+        "utf8"
+      );
+
+      const cfg = validateConfig({
+        active_preset: "local-only",
+        min_free_vram_mib: 6500,
+        max_gpu_util_pct: 50,
+        local_backends: [
+          {
+            id: "llama-server",
+            backend: "llama-server",
+            base_url: "http://127.0.0.1:8080/v1",
+            enabled: true,
+            auto_manage: false,
+            llama_models_preset: iniPath,
+            fast_model: "gemma4-26b",
+            deep_model: "qwen3.8-27b",
+            num_ctx: 65536,
+          },
+        ],
+      }).config;
+
+      const callLog = [];
+      const mockLlm = async (req) => {
+        callLog.push({ model: req.model, tier: req.tier });
+        return {
+          ok: true,
+          model: req.model,
+          text: "ok",
+          usage: { promptTokens: 20, completionTokens: 5 },
+          estimatedCostUsd: 0,
+          latencyMs: 5,
+        };
+      };
+
+      // Call #1: cold GPU (10,500 MiB free on 12,231 MiB RTX 5070)
+      const coldRes = await routeAndExecute(
+        {
+          task: "Summarize batch 1",
+          tier: "fast",
+          confidentiality: "local_only",
+        },
+        {
+          config: cfg,
+          hardware: {
+            accelerator: "nvidia",
+            gpu_count: 1,
+            total_vram_mib: 12231,
+            free_vram_mib: 10500,
+            free_ram_mib: 16384,
+            gpu_utilization_pct: 5,
+          },
+          discoveredEndpoints: [
+            { id: "llama-server", base_url: "http://127.0.0.1:8080/v1", reachable: false, models: [] },
+          ],
+          deps: { callLlm: mockLlm },
+        }
+      );
+      assert.equal(coldRes.model_used, "gemma4-26b");
+      assert.equal(coldRes.tier, "fast");
+
+      // Call #2: hot server reporting meta.size > total VRAM (16283 MiB) and 1925 MiB free VRAM
+      const hotEndpoints = await probeLocalEndpoints(cfg, {
+        includeStandardDefaults: false,
+        useNegativeCache: false,
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: "gemma4-26b",
+                  status: { value: "loaded" },
+                  meta: { n_ctx_train: 65536, size: 16283 * 1024 * 1024 },
+                },
+                {
+                  id: "qwen3.8-27b",
+                  status: { value: "unloaded" },
+                  meta: { n_ctx_train: 65536, size: 13678 * 1024 * 1024 },
+                },
+              ],
+            }),
+            { status: 200 }
+          ),
+      });
+
+      const hotRes = await routeAndExecute(
+        {
+          task: "Summarize batch 2",
+          tier: "fast",
+          confidentiality: "local_only",
+        },
+        {
+          config: cfg,
+          hardware: {
+            accelerator: "nvidia",
+            gpu_count: 1,
+            total_vram_mib: 12231,
+            free_vram_mib: 1925,
+            free_ram_mib: 16384,
+            gpu_utilization_pct: 10,
+          },
+          discoveredEndpoints: hotEndpoints,
+          deps: { callLlm: mockLlm },
+        }
+      );
+      assert.equal(hotRes.model_used, "gemma4-26b");
+      assert.equal(hotRes.tier, "fast");
+
+      // Call #3: modelOverride: "gemma4-26b" with tier: "deep" preserves fast model's configured tier
+      const overrideRes = await routeAndExecute(
+        {
+          task: "Summarize batch 3",
+          tier: "deep",
+          modelOverride: "gemma4-26b",
+          confidentiality: "local_only",
+        },
+        {
+          config: cfg,
+          hardware: {
+            accelerator: "nvidia",
+            gpu_count: 1,
+            total_vram_mib: 12231,
+            free_vram_mib: 1925,
+            free_ram_mib: 16384,
+            gpu_utilization_pct: 10,
+          },
+          discoveredEndpoints: hotEndpoints,
+          deps: { callLlm: mockLlm },
+        }
+      );
+      assert.equal(overrideRes.model_used, "gemma4-26b");
+      assert.equal(overrideRes.tier, "fast");
+      assert.equal(callLog.every((c) => c.model === "gemma4-26b"), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("T03: idle stop defers while llama-server /slots reports active processing", async () => {
+    let killed = false;
+    let slotBusy = true;
+    let slotProbes = 0;
+    const fakeProc = new EventEmitter();
+    fakeProc.pid = 7777;
+    fakeProc.stderr = new EventEmitter();
+    fakeProc.kill = () => {
+      killed = true;
+    };
+
+    let healthChecks = 0;
+    const manager = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      pollIntervalMs: 5,
+      fs: { existsSync: () => true },
+      spawn: () => fakeProc,
+      safeFetch: async (url) => {
+        if (String(url).endsWith("/slots")) {
+          slotProbes += 1;
+          return {
+            ok: true,
+            json: async () => [{ id: 0, is_processing: slotBusy }],
+          };
+        }
+        healthChecks += 1;
+        return {
+          ok: healthChecks >= 2,
+          json: async () => ({ data: [{ id: "gemma4-26b" }] }),
+        };
+      },
+    });
+
+    const backendCfg = {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      auto_manage: true,
+      idle_stop_ms: 40,
+      llama_server_exe: "llama-server",
+      llama_models_preset: "/tmp/models.ini",
+      llama_models_max: 1,
+    };
+
+    await manager.withManagedBackend(backendCfg, async () => "ok", { idleStopMs: 40 });
+    await new Promise((r) => setTimeout(r, 70));
+    assert.ok(slotProbes >= 1, "Expected /slots probe before idle shutdown");
+    assert.equal(killed, false, "Must not kill llama-server while /slots reports is_processing: true");
+
+    slotBusy = false;
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(killed, true, "Should stop llama-server once /slots reports idle");
+  });
+});

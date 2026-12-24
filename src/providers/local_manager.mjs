@@ -47,6 +47,7 @@ export function buildLocalInferenceGuardParams({
   tier = "fast",
   isLlamaRouter = false,
   disableThinking = false,
+  reasoningEffort = null,
 } = {}) {
   const useLlama =
     isLlamaRouter ||
@@ -58,8 +59,13 @@ export function buildLocalInferenceGuardParams({
   }
 
   if (/qwen3\.8|qwen4/i.test(model)) {
+    const normalizedEffort =
+      typeof reasoningEffort === "string" &&
+      ["low", "medium", "high"].includes(reasoningEffort.trim().toLowerCase())
+        ? reasoningEffort.trim().toLowerCase()
+        : "low";
     return {
-      reasoning_effort: "low",
+      reasoning_effort: normalizedEffort,
       chat_template_kwargs: {
         enable_thinking: false,
         preserve_thinking: false,
@@ -490,6 +496,31 @@ export function createLocalManager(deps = {}) {
     });
   }
 
+  async function isServerExternallyBusy(entry, timeoutMs = 1000) {
+    if (!entry?.isLlamaRouter || !entry?.baseUrl) return false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error("Slots probe timeout")), timeoutMs);
+    if (typeof timer.unref === "function") timer.unref();
+    try {
+      const res = await safeFetchImpl(`${getRootUrl(entry.baseUrl)}/slots`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!res?.ok) return false;
+      const data = await res.json();
+      if (!Array.isArray(data)) return false;
+      return data.some(
+        (slot) =>
+          slot?.is_processing === true ||
+          (typeof slot?.state === "number" && slot.state > 0)
+      );
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   function scheduleIdleStop(entry, idleStopMs) {
     clearIdleTimer(entry);
     if (!entry || entry.activeCalls > 0 || !entry.proc) return;
@@ -498,10 +529,14 @@ export function createLocalManager(deps = {}) {
       void stopEntryAsync(entry);
       return;
     }
-    entry.idleTimer = setTimeout(() => {
+    entry.idleTimer = setTimeout(async () => {
       entry.idleTimer = null;
-      if (entry.activeCalls === 0) {
-        void stopEntryAsync(entry);
+      if (entry.activeCalls === 0 && entry.proc) {
+        if (await isServerExternallyBusy(entry)) {
+          scheduleIdleStop(entry, delay);
+          return;
+        }
+        await stopEntryAsync(entry);
       }
     }, delay);
     if (typeof entry.idleTimer.unref === "function") {

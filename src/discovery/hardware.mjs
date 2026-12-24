@@ -618,6 +618,7 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
   const managedServerActive = Boolean(options.managedServerActive);
   const serverAlreadyHot = Boolean(options.serverAlreadyHot || managedServerActive);
   const modelResident = Boolean(options.modelResident);
+  const cpuOffload = Boolean(options.cpuOffload);
 
   if (!hardware || typeof hardware !== "object") {
     if (options.requireGpu) {
@@ -708,8 +709,15 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
     };
   }
 
-  // Static per-model VRAM fit: skip models larger than total physical VRAM
-  if (hasExplicitRequiredVram && Number.isFinite(totalVramMib) && totalVramMib > 0 && minFreeMib > totalVramMib) {
+  // Static per-model VRAM fit: skip models larger than total physical VRAM unless already resident or CPU-offloaded
+  if (
+    hasExplicitRequiredVram &&
+    !modelResident &&
+    !cpuOffload &&
+    Number.isFinite(totalVramMib) &&
+    totalVramMib > 0 &&
+    minFreeMib > totalVramMib
+  ) {
     return {
       ok: false,
       reason: `Model footprint (${minFreeMib} MiB) exceeds total GPU/unified memory (${totalVramMib} MiB).`,
@@ -717,7 +725,9 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
   }
 
   // Live VRAM headroom: if explicit model VRAM is provided, check whenever target model is not already resident
-  const skipVramFreeCheck = hasExplicitRequiredVram ? modelResident : serverAlreadyHot;
+  const skipVramFreeCheck = hasExplicitRequiredVram
+    ? modelResident || (cpuOffload && serverAlreadyHot)
+    : serverAlreadyHot;
   if (!skipVramFreeCheck && minFreeMib > 0 && Number.isFinite(freeVramMib) && freeVramMib < minFreeMib) {
     return {
       ok: false,
