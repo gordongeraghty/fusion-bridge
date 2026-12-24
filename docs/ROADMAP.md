@@ -13,7 +13,7 @@ Every improvement in this roadmap must preserve these core constraints:
 1. **Zero Runtime Dependencies (`dependencies: {}`):** Pure Node.js 18+ ESM using standard library modules only. No Python, `uv`, or third-party npm packages in production.
 2. **Local-First `$0.00` Default:** Unconfigured installs stay in `local-only` mode with `max_cost_usd: 0.0` and never silently egress prompts or spend paid credits.
 3. **Layer-1 Safety in Deterministic Code:** Secret redaction, privacy airlock, SSRF/redirect blocking, path traversal guards, and budget caps execute in Node.js before any network or model dispatch—never delegated to an LLM.
-4. **Backward Compatibility (`schema_version: 1`):** Existing `~/.config/fusion-bridge/config.json` files must continue validating without breaking changes.
+4. **Backward Compatibility (`schema_version: 1`):** Existing `~/.config/fusion-bridge/config.json` files must continue validating without breaking changes. One agreed exception: a bad value in the `llama-server` options (`parallel`, `kv_quant_k`, and the others in `docs/configuration.md`), or `kv_quant_k` and `kv_quant_v` values that do not match without `cpu_only: true`, stops the config from loading, on entries that Fusion Bridge starts itself. No release up to v2.4.1 used these keys, and the error names the field.
 5. **MCP-Only `stdio` Surface:** `fusion-bridge` remains an on-demand `stdio` MCP server, not a resident HTTP daemon.
 
 ---

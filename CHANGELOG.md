@@ -60,7 +60,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 
 ### Added
 - Cache-aware routing policy (`config/routing_policy.v1.json`, `src/router/routing_policy.mjs`) with Q1 2027 deprecation redirects (`gemini-4-argon` -> `gemini-4-neon`, `gpt-4o`/`gpt-4o-mini`/`gpt-4.1`/`gpt-4.1-mini` -> `gpt-6-luna`, `claude-opus-4-5`/`claude-opus-4-5-20251101` -> `claude-opus-5-5`) and the `claude-haiku-5-5` 100K-token cliff guard.
-- Trust-zone-separated escalation scoring (`scoreZoneTUEscalation`, `createRepoDifficultyEstimator`) and path-based static typing detection (`detectStaticTypingFromPaths`) in `src/router/difficulty.mjs`.
+- Trust-zone-separated escalation scoring (`scoreZoneTUEscalation`, `createRepoDifficultyEstimator`) and path-based static typing detection (`detectStaticTypingFromPaths`) in `src/router/difficulty.mjs`. These are tested functions only: the router does not call them, so they do not change routing.
 - Stateless MCP `2026-07-28` loopback HTTP guard (`src/safety/loopback_http.mjs`) enforcing loopback-only bind hosts, RFC 9110 `Host` allowlisting, `Origin` validation (allowing absent `Origin` for CLI clients), conditional `Sec-Fetch-Site` blocklisting, constant-time Bearer auth, JSON `Content-Type`, no CORS headers, and header-to-body parity (`-32020 HeaderMismatch`).
 - `slot_prompt_similarity` and `no_kv_unified` flags in `buildLlamaServerSpawnArgs` (`src/providers/local_manager.mjs`) alongside symmetric `q8_0` KV defaults.
 - Advisory test-exploit warning checks (`detectAdvisoryTestExploitWarnings` with `provenance.verification_needed` and `provenance.advisory_warnings`) plus `UNVERIFIED_ANCHOR` handling in `src/tools/critique.mjs`, and `_meta["anthropic/maxResultSizeChars"]: 200000` on `fusion_critique`.
