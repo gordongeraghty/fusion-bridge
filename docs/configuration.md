@@ -115,6 +115,7 @@ fusion-bridge services disable openrouter-free
 ```
 
 - Billing isolation labels: `airgapped` (local loopback), `free_logged` (free cloud locked to `public_only: true`, preventing default `internal` or commercial workspace leakage), and `commercial_zdr` (paid cloud requiring `--opt-in-spend`).
+- Enabling a `free_logged` brick over an existing entry with a paid model (any `cost_tier` or `frontier_cost_tier` other than `"free"`; a missing `cost_tier` counts as `"low"`) is refused. Disabling a brick changes only `enabled` in its entry; the $0.00 spend lock still applies when no paid provider is left.
 - When only local or `free_logged` bricks are enabled (without `--opt-in-spend`), `cloud_spend_opt_in` is locked to `false` and `max_cost_usd` is locked to `0.0`.
 - Optional `roles` bindings (`fast`, `deep`, `critique`, `fallback`) promote matching eligible candidates **after** Layer-1 airlock, budget, secret, and VRAM headroom gates pass (explicit caller `backend_id` or `model` pins always take precedence):
 
