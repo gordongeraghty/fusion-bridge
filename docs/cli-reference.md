@@ -13,6 +13,7 @@ fusion-bridge init --non-interactive --preset local-only
 fusion-bridge init --host opencode --dry-run  # Preview OpenCode MCP config merge
 fusion-bridge init --host opencode            # Write ~/.config/opencode/opencode.jsonc
 fusion-bridge init --host opencode --project  # Write opencode.jsonc in current working directory
+fusion-bridge init --host opencode --project --offline --dry-run  # Preview offline FUSION_OFFLINE=1 entry
 
 # Run Layer-1 safety, redaction, airlock, SSRF, and backend probes
 fusion-bridge doctor
@@ -21,6 +22,12 @@ fusion-bridge doctor --offline
 # Print discovered hardware, local endpoints, and active preset
 fusion-bridge status
 fusion-bridge status --json
+
+# Manage composable service bricks and billing-tier isolation
+fusion-bridge services list --offline
+fusion-bridge services enable ollama
+fusion-bridge services enable openrouter-free --allow-cloud --dry-run
+fusion-bridge services disable openrouter-free
 
 # Print cost savings, context avoided, and per-model usage from ledger.jsonl
 fusion-bridge stats --session

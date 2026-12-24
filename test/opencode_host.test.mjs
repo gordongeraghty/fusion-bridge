@@ -6,9 +6,12 @@ import { PassThrough } from "node:stream";
 import test from "node:test";
 
 import { parseCliArgs, runCli } from "../bin/fusion-bridge.mjs";
+import { runDoctor } from "../src/cli/doctor.mjs";
 import {
   OPENCODE_SCHEMA_URL,
   buildOpenCodeMcpEntry,
+  detectHostConfigs,
+  inspectOpenCodeConfig,
   mergeOpenCodeConfigText,
   parseJsonc,
   resolveOpenCodeConfigPath,
@@ -669,6 +672,189 @@ test("--llama-url wiring and --json error envelopes for init --host", async () =
     assert.equal(badJsoncPayload.ok, false);
     assert.equal(typeof badJsoncPayload.error, "string");
     assert.ok(badJsoncPayload.error.length > 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("offline host init emits FUSION_OFFLINE=1 without changing default output", async () => {
+  const def = buildOpenCodeMcpEntry({ env: {} });
+  assert.equal("FUSION_OFFLINE" in def.environment, false);
+
+  const off = buildOpenCodeMcpEntry({ env: {}, offline: true });
+  assert.equal(off.environment.FUSION_OFFLINE, "1");
+  assert.equal(off.environment.FUSION_LLAMA_URL, "http://127.0.0.1:8080/v1");
+
+  const tmpDir = makeTempDir();
+  try {
+    const out = createCaptureStream();
+    const err = createCaptureStream();
+    const code = await runCli(
+      ["init", "--host", "opencode", "--project", "--offline", "--dry-run", "--json"],
+      {
+        env: { HOME: tmpDir, USERPROFILE: tmpDir },
+        stdout: out.stream,
+        stderr: err.stream,
+      }
+    );
+    assert.equal(code, 0);
+    assert.equal(err.getText(), "");
+    const payload = JSON.parse(out.getText());
+    assert.equal(payload.ok, true);
+    assert.equal(payload.config.mcp.servers["fusion-bridge"].environment.FUSION_OFFLINE, "1");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("inspectOpenCodeConfig and detectHostConfigs validate v2/legacy/errors and deduplicate paths", () => {
+  const tmpDir = makeTempDir();
+  try {
+    const globalDir = path.join(tmpDir, ".config", "opencode");
+    const projectDir = path.join(tmpDir, "repo");
+    fs.mkdirSync(globalDir, { recursive: true });
+    fs.mkdirSync(projectDir, { recursive: true });
+
+    const validV2Path = path.join(globalDir, "opencode.jsonc");
+    fs.writeFileSync(
+      validV2Path,
+      JSON.stringify({
+        $schema: OPENCODE_SCHEMA_URL,
+        model: "llamacpp/gemma4-26b",
+        small_model: "llamacpp/qwen3.8-27b",
+        mcp: {
+          servers: {
+            "fusion-bridge": buildOpenCodeMcpEntry({ env: {}, offline: true }),
+          },
+        },
+      }),
+      "utf8"
+    );
+    const v2 = inspectOpenCodeConfig(validV2Path);
+    assert.equal(v2.exists, true);
+    assert.equal(v2.valid, true);
+    assert.equal(v2.schema_variant, "v2");
+    assert.equal(v2.has_fusion_bridge, true);
+    assert.equal(v2.enabled, true);
+    assert.equal(v2.issues.length, 0);
+    assert.equal(v2.warnings.length, 1);
+    assert.match(v2.warnings[0], /--models-max 1/);
+
+    const badPath = path.join(projectDir, "opencode.jsonc");
+    fs.writeFileSync(
+      badPath,
+      JSON.stringify({
+        mcpServers: {
+          "fusion-bridge": { command: "npx", args: ["-y", "fusion-bridge"] },
+        },
+      }),
+      "utf8"
+    );
+    const bad = inspectOpenCodeConfig(badPath);
+    assert.equal(bad.valid, false);
+    assert.match(bad.issues[0], /mcpServers/);
+
+    const disabledPath = path.join(tmpDir, "disabled.jsonc");
+    fs.writeFileSync(
+      disabledPath,
+      JSON.stringify({
+        mcp: {
+          servers: {
+            "fusion-bridge": {
+              type: "local",
+              command: "npx -y fusion-bridge",
+              disabled: true,
+            },
+          },
+        },
+      }),
+      "utf8"
+    );
+    const dis = inspectOpenCodeConfig(disabledPath);
+    assert.equal(dis.valid, false);
+    assert.equal(dis.enabled, false);
+    assert.ok(dis.issues.some((i) => /array/i.test(i)));
+    assert.ok(dis.issues.some((i) => /disabled/i.test(i)));
+
+    const detected = detectHostConfigs({
+      cwd: projectDir,
+      homeDir: tmpDir,
+      env: { OPENCODE_CONFIG: validV2Path },
+    });
+    assert.equal(detected.opencode.detected, true);
+    // validV2Path appears as both env and global -> deduplicated to 2 total configs
+    assert.equal(detected.opencode.configs.length, 2);
+    assert.equal(detected.opencode.configs[0].scope, "env");
+    assert.equal(detected.opencode.configs[1].scope, "project");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("runDoctor checks opencode-host-config cleanly (skipped, pass, fail)", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const emptyHome = path.join(tmpDir, "empty-home");
+    const emptyCwd = path.join(tmpDir, "empty-cwd");
+    fs.mkdirSync(emptyHome, { recursive: true });
+    fs.mkdirSync(emptyCwd, { recursive: true });
+
+    const skipOut = createCaptureStream();
+    const skipRes = await runDoctor({
+      offline: true,
+      json: true,
+      homeDir: emptyHome,
+      cwd: emptyCwd,
+      env: { FUSION_CONFIG_DIR: tmpDir, HOME: emptyHome, USERPROFILE: emptyHome },
+      stdout: skipOut.stream,
+    });
+    assert.equal(skipRes.ok, true);
+    const skipCheck = skipRes.report.checks.find((c) => c.id === "opencode-host-config");
+    assert.equal(skipCheck.status, "skipped");
+    assert.equal(skipCheck.ok, true);
+
+    const cfgDir = path.join(emptyHome, ".config", "opencode");
+    fs.mkdirSync(cfgDir, { recursive: true });
+    const cfgPath = path.join(cfgDir, "opencode.jsonc");
+    fs.writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        $schema: OPENCODE_SCHEMA_URL,
+        mcp: {
+          servers: {
+            "fusion-bridge": buildOpenCodeMcpEntry({ env: {} }),
+          },
+        },
+      }),
+      "utf8"
+    );
+    const passRes = await runDoctor({
+      offline: true,
+      json: true,
+      homeDir: emptyHome,
+      cwd: emptyCwd,
+      env: { FUSION_CONFIG_DIR: tmpDir, HOME: emptyHome, USERPROFILE: emptyHome },
+      stdout: createCaptureStream().stream,
+    });
+    assert.equal(passRes.ok, true);
+    const passCheck = passRes.report.checks.find((c) => c.id === "opencode-host-config");
+    assert.equal(passCheck.status, "pass");
+    assert.equal(passCheck.ok, true);
+
+    fs.writeFileSync(cfgPath, '{ "mcp": { // unclosed ', "utf8");
+    const failRes = await runDoctor({
+      offline: true,
+      json: true,
+      homeDir: emptyHome,
+      cwd: emptyCwd,
+      env: { FUSION_CONFIG_DIR: tmpDir, HOME: emptyHome, USERPROFILE: emptyHome },
+      stdout: createCaptureStream().stream,
+    });
+    assert.equal(failRes.ok, false);
+    const failCheck = failRes.report.checks.find((c) => c.id === "opencode-host-config");
+    assert.equal(failCheck.status, "fail");
+    assert.equal(failCheck.ok, false);
+    assert.ok(failCheck.remediation);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

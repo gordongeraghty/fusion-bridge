@@ -10,6 +10,7 @@ export const PRIVACY_MODES = Object.freeze(["local-only", "hybrid", "cloud"]);
 export const COST_TIERS = Object.freeze(["free", "low", "frontier"]);
 export const DATA_RETENTION_POLICIES = Object.freeze(["zdr", "no_training", "trains_or_logs"]);
 export const ON_BATTERY_POLICIES = Object.freeze(["allow", "fast_only", "prefer_cloud", "block_local"]);
+export const ROUTING_ROLES = Object.freeze(["fast", "deep", "critique", "fallback"]);
 
 function isOpenRouterBaseUrl(rawUrl) {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
@@ -607,6 +608,54 @@ function validateCloudProviders(rawProviders, errors) {
   return normalized;
 }
 
+function validateRoles(rawRoles, errors) {
+  if (rawRoles === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(rawRoles)) {
+    errors.push('"roles" must be a plain object.');
+    return undefined;
+  }
+
+  const normalized = {};
+  for (const [roleName, binding] of Object.entries(rawRoles)) {
+    if (!ROUTING_ROLES.includes(roleName)) {
+      errors.push(`roles.${roleName} is not supported; use one of: ${ROUTING_ROLES.join(", ")}.`);
+      continue;
+    }
+    if (!isPlainObject(binding)) {
+      errors.push(`roles.${roleName} must be a plain object.`);
+      continue;
+    }
+    for (const key of Object.keys(binding)) {
+      if (key !== "backend_id" && key !== "model") {
+        errors.push(`roles.${roleName}.${key} is not allowed; use backend_id and/or model.`);
+      }
+    }
+    const out = {};
+    if (binding.backend_id !== undefined) {
+      if (typeof binding.backend_id !== "string" || binding.backend_id.trim().length === 0) {
+        errors.push(`roles.${roleName}.backend_id must be a non-empty string.`);
+      } else {
+        out.backend_id = binding.backend_id.trim();
+      }
+    }
+    if (binding.model !== undefined) {
+      if (typeof binding.model !== "string" || binding.model.trim().length === 0) {
+        errors.push(`roles.${roleName}.model must be a non-empty string.`);
+      } else {
+        out.model = binding.model.trim();
+      }
+    }
+    if (!out.backend_id && !out.model) {
+      errors.push(`roles.${roleName} must specify backend_id and/or model.`);
+      continue;
+    }
+    normalized[roleName] = out;
+  }
+  return normalized;
+}
+
 /**
  * Validates and normalizes a configuration object.
  * Merges starter/custom preset defaults + explicit user overrides.
@@ -769,6 +818,7 @@ export function validateConfig(raw = {}) {
 
   const localBackends = validateLocalBackends(raw.local_backends, errors);
   const cloudProviders = validateCloudProviders(raw.cloud_providers, errors);
+  const roles = validateRoles(raw.roles, errors);
 
   const normalizedAdapters = [];
   if (raw.adapters !== undefined) {
@@ -816,6 +866,7 @@ export function validateConfig(raw = {}) {
     cloud_providers: cloudProviders,
     custom_presets: normalizedCustomPresets,
     adapters: normalizedAdapters,
+    ...(roles !== undefined ? { roles } : {}),
   };
 
   return {

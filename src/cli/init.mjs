@@ -12,7 +12,7 @@ import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "../safety/ssrf.mjs";
 import { writeFileAtomicWithBackup } from "./atomic_write.mjs";
-import { runHostInit } from "./hosts.mjs";
+import { detectHostConfigs, runHostInit } from "./hosts.mjs";
 
 const CLOUD_KEY_TO_PROVIDER = Object.freeze({
   OPENAI_API_KEY: "openai",
@@ -57,6 +57,9 @@ function hasCustomConfigFields(existingRaw) {
     return true;
   }
   if (Array.isArray(existingRaw.adapters) && existingRaw.adapters.length > 0) {
+    return true;
+  }
+  if (isPlainObject(existingRaw.roles) && Object.keys(existingRaw.roles).length > 0) {
     return true;
   }
   const knownSchemaKeys = new Set([
@@ -144,7 +147,7 @@ function getAvailablePresets(existingRaw) {
   return presets;
 }
 
-function formatDiscoverySummary({ hardware, endpoints, cloudKeys }) {
+function formatDiscoverySummary({ hardware, endpoints, cloudKeys, detectedHosts }) {
   const lines = [];
   lines.push("Machine Auto-Discovery:");
 
@@ -176,6 +179,11 @@ function formatDiscoverySummary({ hardware, endpoints, cloudKeys }) {
   lines.push(
     `  Env Keys : ${presentKeys.length > 0 ? presentKeys.join(", ") : "none detected"} (presence-only; values are never read or saved)`
   );
+
+  if (detectedHosts?.opencode?.detected) {
+    const paths = detectedHosts.opencode.configs.map((c) => c.path).join(", ");
+    lines.push(`  Hosts    : OpenCode config detected (${paths})`);
+  }
 
   return `${lines.join("\n")}\n`;
 }
@@ -416,6 +424,7 @@ export async function runInit(options = {}) {
       host: options.host,
       dryRun: options.dryRun,
       project: options.project,
+      offline: options.offline,
       json: options.json,
       cwd: options.cwd,
       homeDir: options.homeDir,
@@ -504,10 +513,16 @@ export async function runInit(options = {}) {
       : probeEpImpl(existingRaw ?? DEFAULT_CONFIG, { timeoutMs: 1200 }).catch(() => []),
   ]);
   const cloudKeys = detectKeysImpl(env);
-  const discovery = { hardware, local_endpoints: endpoints, cloud_keys_present: cloudKeys };
+  const detectedHosts = detectHostConfigs({ cwd: options.cwd, homeDir: options.homeDir, env });
+  const discovery = {
+    hardware,
+    local_endpoints: endpoints,
+    cloud_keys_present: cloudKeys,
+    detected_hosts: detectedHosts,
+  };
 
   if (!options.json) {
-    stdout.write(formatDiscoverySummary({ hardware, endpoints, cloudKeys }));
+    stdout.write(formatDiscoverySummary({ hardware, endpoints, cloudKeys, detectedHosts }));
   }
 
   let selectedPreset =
@@ -661,6 +676,9 @@ export async function runInit(options = {}) {
       preserveExisting && Array.isArray(existingRaw.adapters)
         ? deepClone(existingRaw.adapters)
         : [],
+    ...(preserveExisting && isPlainObject(existingRaw.roles)
+      ? { roles: deepClone(existingRaw.roles) }
+      : {}),
   };
 
   if (customAddition) {

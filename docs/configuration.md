@@ -102,6 +102,33 @@ Setting any key other than `parallel` or `cpu_only` also adds the KV cache and c
 - `max_gpu_temp_c` and `battery_idle_stop_ms`: GPU temperature threshold and shorter idle auto-stop timeout on battery.
 - `min_free_ram_mib` and local `vram_mib`: checks both free RAM and free VRAM on discrete-GPU computers and filters models by VRAM size.
 
+## Service bricks and optional role bindings (`schema_version: 1`)
+
+Toggle modular local, free-tier (`public_only: true`), and commercial cloud bricks without editing JSON manually:
+
+```bash
+fusion-bridge services list --offline
+fusion-bridge services enable ollama
+fusion-bridge services enable openrouter-free --allow-cloud --dry-run
+fusion-bridge services enable openai --allow-cloud --opt-in-spend --max-cost-usd 0.5
+fusion-bridge services disable openrouter-free
+```
+
+- Billing isolation labels: `airgapped` (local loopback), `free_logged` (free cloud locked to `public_only: true`, preventing default `internal` or commercial workspace leakage), and `commercial_zdr` (paid cloud requiring `--opt-in-spend`).
+- When only local or `free_logged` bricks are enabled (without `--opt-in-spend`), `cloud_spend_opt_in` is locked to `false` and `max_cost_usd` is locked to `0.0`.
+- Optional `roles` bindings (`fast`, `deep`, `critique`, `fallback`) promote matching eligible candidates **after** Layer-1 airlock, budget, secret, and VRAM headroom gates pass (explicit caller `backend_id` or `model` pins always take precedence):
+
+```json
+{
+  "schema_version": 1,
+  "roles": {
+    "fast": { "backend_id": "llama-server", "model": "gemma4-26b" },
+    "critique": { "backend_id": "llama-server", "model": "qwen3.8-27b" },
+    "fallback": { "backend_id": "ollama" }
+  }
+}
+```
+
 ## Environment overrides
 
 | Variable | Purpose |

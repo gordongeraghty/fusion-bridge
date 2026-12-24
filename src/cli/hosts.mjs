@@ -169,21 +169,24 @@ function hasJsoncComments(text) {
 export function buildOpenCodeMcpEntry(options = {}) {
   const env = options.env ?? process.env;
   const legacy = Boolean(options.legacy);
+  const offline = Boolean(options.offline);
   const llamaUrl =
     typeof options.llamaUrl === "string" && options.llamaUrl.trim()
       ? options.llamaUrl.trim()
       : typeof env?.FUSION_LLAMA_URL === "string" && env.FUSION_LLAMA_URL.trim()
         ? env.FUSION_LLAMA_URL.trim()
         : DEFAULT_LLAMA_URL;
+  const environment = {
+    FUSION_LLAMA_URL: llamaUrl,
+    ...(offline ? { FUSION_OFFLINE: "1" } : {}),
+  };
 
   if (legacy) {
     return {
       type: "local",
       command: ["npx", "-y", "fusion-bridge"],
       enabled: true,
-      environment: {
-        FUSION_LLAMA_URL: llamaUrl,
-      },
+      environment,
     };
   }
 
@@ -191,9 +194,7 @@ export function buildOpenCodeMcpEntry(options = {}) {
     type: "local",
     command: ["npx", "-y", "fusion-bridge"],
     disabled: false,
-    environment: {
-      FUSION_LLAMA_URL: llamaUrl,
-    },
+    environment,
   };
 }
 
@@ -734,6 +735,191 @@ export function mergeOpenCodeConfigText(existingText, entryOrOptions) {
   };
 }
 
+function resolveDefaultHomeDir(env = process.env) {
+  return process.platform === "win32"
+    ? env?.USERPROFILE ?? env?.HOME ?? os.homedir()
+    : env?.HOME ?? env?.USERPROFILE ?? os.homedir();
+}
+
+function parseLlamaModelRef(ref) {
+  if (typeof ref === "string") {
+    const trimmed = ref.trim();
+    if (trimmed.toLowerCase().startsWith("llamacpp/")) {
+      return trimmed.slice("llamacpp/".length).trim() || null;
+    }
+    return null;
+  }
+  if (isPlainObject(ref) && String(ref.providerID ?? "").trim().toLowerCase() === "llamacpp") {
+    const model = String(ref.model ?? "").trim();
+    return model || null;
+  }
+  return null;
+}
+
+/**
+ * Pure read-only validator for a single OpenCode JSON/JSONC config file.
+ */
+export function inspectOpenCodeConfig(filePath) {
+  const resolved = path.resolve(filePath);
+  const base = {
+    exists: false,
+    path: resolved,
+    valid: false,
+    schema_variant: "none",
+    has_fusion_bridge: false,
+    enabled: false,
+    issues: [],
+    warnings: [],
+  };
+
+  if (!fs.existsSync(resolved)) {
+    return base;
+  }
+  base.exists = true;
+
+  let rawText;
+  try {
+    rawText = fs.readFileSync(resolved, "utf8");
+  } catch (err) {
+    base.issues.push(
+      `Unable to read OpenCode config: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return base;
+  }
+
+  let parsed;
+  try {
+    parsed = parseJsonc(rawText);
+  } catch (err) {
+    base.issues.push(
+      `Malformed JSON/JSONC: ${err instanceof Error ? err.message : String(err)}`
+    );
+    return base;
+  }
+
+  if (!isPlainObject(parsed)) {
+    base.issues.push("OpenCode config root must be a JSON object.");
+    return base;
+  }
+
+  if (Object.hasOwn(parsed, "mcpServers") && !Object.hasOwn(parsed, "mcp")) {
+    base.issues.push(
+      'Found Claude-style "mcpServers" without OpenCode "mcp" block; run "fusion-bridge init --host opencode".'
+    );
+  }
+
+  let fbEntry = null;
+  if (parsed.mcp !== undefined) {
+    if (!isPlainObject(parsed.mcp)) {
+      base.issues.push('OpenCode "mcp" field must be an object.');
+    } else if (parsed.mcp.servers !== undefined) {
+      if (!isPlainObject(parsed.mcp.servers)) {
+        base.issues.push('OpenCode "mcp.servers" field must be an object.');
+      } else {
+        base.schema_variant = "v2";
+        if (Object.hasOwn(parsed.mcp.servers, "fusion-bridge")) {
+          fbEntry = parsed.mcp.servers["fusion-bridge"];
+        }
+      }
+    } else if (detectLegacyOpenCodeMcp(parsed)) {
+      base.schema_variant = "legacy-v1";
+      if (Object.hasOwn(parsed.mcp, "fusion-bridge")) {
+        fbEntry = parsed.mcp["fusion-bridge"];
+      }
+    }
+  }
+
+  if (fbEntry !== null) {
+    base.has_fusion_bridge = true;
+    if (!isPlainObject(fbEntry)) {
+      base.issues.push('OpenCode "fusion-bridge" MCP entry must be an object.');
+    } else {
+      if (fbEntry.type !== "local") {
+        base.issues.push('OpenCode "fusion-bridge" entry must set type: "local".');
+      }
+      if (!Array.isArray(fbEntry.command) || fbEntry.command.length === 0) {
+        base.issues.push(
+          'OpenCode "fusion-bridge" entry must set "command" to a non-empty string array.'
+        );
+      }
+      if (base.schema_variant === "legacy-v1") {
+        base.enabled = fbEntry.enabled !== false;
+        if (!base.enabled) {
+          base.issues.push('OpenCode legacy "fusion-bridge" entry is disabled (enabled: false).');
+        }
+      } else {
+        base.enabled = fbEntry.disabled !== true;
+        if (!base.enabled) {
+          base.issues.push('OpenCode v2 "fusion-bridge" entry is disabled (disabled: true).');
+        }
+      }
+    }
+  }
+
+  // Advisory check for llama-server --models-max 1 VRAM swap thrashing
+  const primaryLlama = parseLlamaModelRef(parsed.model);
+  const auxRefs = [
+    ["small_model", parsed.small_model],
+    ["agents.title.model", parsed.agents?.title?.model],
+  ];
+  if (primaryLlama) {
+    for (const [label, ref] of auxRefs) {
+      const auxLlama = parseLlamaModelRef(ref);
+      if (auxLlama && auxLlama !== primaryLlama) {
+        base.warnings.push(
+          `model ("llamacpp/${primaryLlama}") and ${label} ("llamacpp/${auxLlama}") differ; pin the same model ID when running llama-server --models-max 1 to avoid VRAM swap thrashing.`
+        );
+      }
+    }
+  }
+
+  base.valid = base.issues.length === 0;
+  return base;
+}
+
+/**
+ * Detects existing host MCP config files deterministically with zero network calls.
+ */
+export function detectHostConfigs({
+  cwd = process.cwd(),
+  homeDir,
+  env = process.env,
+} = {}) {
+  const effectiveHome = homeDir ?? resolveDefaultHomeDir(env);
+  const candidates = [];
+
+  if (typeof env?.OPENCODE_CONFIG === "string" && env.OPENCODE_CONFIG.trim()) {
+    candidates.push({ scope: "env", filePath: path.resolve(env.OPENCODE_CONFIG.trim()) });
+  }
+  const resolvedCwd = path.resolve(cwd);
+  candidates.push(
+    { scope: "project", filePath: path.join(resolvedCwd, "opencode.jsonc") },
+    { scope: "project", filePath: path.join(resolvedCwd, "opencode.json") },
+    { scope: "global", filePath: path.join(path.resolve(effectiveHome), ".config", "opencode", "opencode.jsonc") },
+    { scope: "global", filePath: path.join(path.resolve(effectiveHome), ".config", "opencode", "opencode.json") }
+  );
+
+  const seen = new Set();
+  const configs = [];
+  for (const cand of candidates) {
+    const key = process.platform === "win32" ? cand.filePath.toLowerCase() : cand.filePath;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!fs.existsSync(cand.filePath)) continue;
+    configs.push({
+      scope: cand.scope,
+      ...inspectOpenCodeConfig(cand.filePath),
+    });
+  }
+
+  return {
+    opencode: {
+      detected: configs.length > 0,
+      configs,
+    },
+  };
+}
+
 /**
  * Runs host-specific MCP onboarding (currently supports "opencode").
  */
@@ -741,16 +927,13 @@ export async function runHostInit(options = {}) {
   const host = String(options.host ?? "").trim().toLowerCase();
   const dryRun = Boolean(options.dryRun);
   const project = Boolean(options.project);
+  const offline = Boolean(options.offline);
   const json = Boolean(options.json);
   const env = options.env ?? process.env;
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const cwd = options.cwd ?? process.cwd();
-  const defaultHome =
-    process.platform === "win32"
-      ? env.USERPROFILE ?? env.HOME ?? os.homedir()
-      : env.HOME ?? env.USERPROFILE ?? os.homedir();
-  const homeDir = options.homeDir ?? defaultHome;
+  const homeDir = options.homeDir ?? resolveDefaultHomeDir(env);
 
   if (!SUPPORTED_HOSTS.includes(host)) {
     const msg = `Unknown host "${options.host}". Supported hosts: ${SUPPORTED_HOSTS.join(", ")}.`;
@@ -768,6 +951,7 @@ export async function runHostInit(options = {}) {
   const merged = mergeOpenCodeConfigText(existingText, {
     env,
     llamaUrl: options.llamaUrl,
+    offline,
   });
 
   if (!merged.ok) {

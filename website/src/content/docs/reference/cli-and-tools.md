@@ -12,9 +12,13 @@ fusion-bridge init             # Interactive onboarding wizard
 fusion-bridge init --host opencode --dry-run # Preview OpenCode MCP config merge
 fusion-bridge init --host opencode           # Write ~/.config/opencode/opencode.jsonc
 fusion-bridge init --host opencode --project # Write opencode.jsonc in current working directory
+fusion-bridge init --host opencode --project --offline --dry-run # Preview offline FUSION_OFFLINE=1 entry
 fusion-bridge doctor           # Layer-1 safety + live endpoint probe
 fusion-bridge doctor --offline # Air-gapped Layer-1 safety self-test
 fusion-bridge status --json    # Hardware, endpoints, and telemetry JSON
+fusion-bridge services list --offline # List composable service bricks and billing isolation
+fusion-bridge services enable ollama   # Enable a local or cloud brick (--allow-cloud/--opt-in-spend)
+fusion-bridge services disable ollama  # Disable a brick (locks $0.00 when no paid cloud remains)
 fusion-bridge stats --session  # Latest session savings and model breakdown
 fusion-bridge stats --days 7   # 7-day savings window
 fusion-bridge stats --all      # All-time ledger summary
