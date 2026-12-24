@@ -89,13 +89,13 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
     </div>
 
     <div id="fb-panel-opencode" role="tabpanel" aria-labelledby="fb-tab-opencode" hidden>
-      <p style="font-size:0.875rem;margin:0 0 8px;">Generate OpenCode v2 config safely with <code>npx -y fusion-bridge@latest init --host opencode</code>.</p>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Run this to add Fusion Bridge to <code>~/.config/opencode/opencode.jsonc</code>. Add <code>--dry-run</code> to preview the change first.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-opencode" aria-label="Copy OpenCode CLI setup command">Copy</button>
           <span class="fb-copy-tip" aria-hidden="true"></span>
         </span>
-        <pre tabindex="0" aria-label="OpenCode host init command"><code id="fb-cfg-opencode">npx -y fusion-bridge@latest init --host opencode --dry-run</code></pre>
+        <pre tabindex="0" aria-label="OpenCode host init command"><code id="fb-cfg-opencode">npx -y fusion-bridge@latest init --host opencode</code></pre>
       </div>
     </div>
 
@@ -105,7 +105,7 @@ args = ["-y", "fusion-bridge@latest"]</code></pre>
       <details><summary>Codex TOML</summary><pre><code>[mcp_servers.fusion-bridge]
 command = "npx"
 args = ["-y", "fusion-bridge@latest"]</code></pre></details>
-      <details><summary>OpenCode CLI</summary><pre><code>npx -y fusion-bridge@latest init --host opencode --dry-run</code></pre></details>
+      <details><summary>OpenCode CLI</summary><pre><code>npx -y fusion-bridge@latest init --host opencode</code></pre></details>
     </noscript>
   </div>
 

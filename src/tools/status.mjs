@@ -60,7 +60,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
   const includeHints = verbose ? args.include_hints !== false : args.include_hints === true;
 
   const [hardware, localEndpoints, updateCheck] = await Promise.all([
-    probeHwImpl({ refresh, signal }),
+    probeHwImpl({ refresh, anyAge: Boolean(args.cached_hardware), signal }),
     probeEpImpl(config, { useNegativeCache: !refresh, parentSignal: signal, env }),
     runOptionalUpdateCheck(config, deps, { env, offline }),
   ]);
@@ -268,6 +268,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
             ...(c.vision_note ? { vision_note: c.vision_note } : {}),
             locality: c.locality,
             cost_tier: c.cost_tier,
+            ...(c.public_only ? { public_only: true } : {}),
             ...(c.data_retention ? { data_retention: c.data_retention } : {}),
             ...(c.enforce_zdr ? { enforce_zdr: true } : {}),
             tier: c.tier,
@@ -279,6 +280,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
             model: c.model,
             ...(Array.isArray(c.modalities) && c.modalities.includes("image") ? { vision: true } : {}),
             locality: c.locality,
+            ...(c.public_only ? { public_only: true } : {}),
             tier: c.tier,
             reachable: c.reachable,
           }

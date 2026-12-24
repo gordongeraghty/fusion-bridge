@@ -322,8 +322,12 @@ async function probeDarwinUnifiedMemory(execFn, cpuModel, arch, totalRamMib, fre
  * across NVIDIA (nvidia-smi), Apple Silicon unified memory (sysctl), AMD (rocm-smi),
  * or graceful cpu-only fallback. Never throws when GPU tools are absent (G6).
  *
- * @param {{ execImpl?: Function, platform?: string, arch?: string, osMod?: typeof os, timeoutMs?: number }} options
+ * Readings are cached for HARDWARE_CACHE_TTL_MS. `anyAge` accepts an older cached reading, so a caller
+ * that polls never starts nvidia-smi or PowerShell. It still probes when nothing is cached yet.
+ *
+ * @param {{ execImpl?: Function, platform?: string, arch?: string, osMod?: typeof os, timeoutMs?: number, refresh?: boolean, anyAge?: boolean }} options
  * @returns {Promise<{
+ *   probed_at: string,
  *   platform: string,
  *   arch: string,
  *   cpu_model: string,
@@ -428,7 +432,8 @@ export async function probeHardware(options = {}) {
     options.execImpl || options.osMod || options.platform || options.arch || options.fsImpl
   );
 
-  if (!options.refresh && !hasCustomMock && hardwareCache.value && Date.now() - hardwareCache.timestamp < HARDWARE_CACHE_TTL_MS) {
+  const cacheUsable = options.anyAge || Date.now() - hardwareCache.timestamp < HARDWARE_CACHE_TTL_MS;
+  if (!options.refresh && !hasCustomMock && hardwareCache.value && cacheUsable) {
     return hardwareCache.value;
   }
 
@@ -481,6 +486,7 @@ export async function probeHardware(options = {}) {
     const maxTempC = temps.length > 0 ? Math.max(...temps) : null;
 
     const result = {
+      probed_at: new Date().toISOString(),
       platform,
       arch,
       cpu_model: cpuModel,

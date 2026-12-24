@@ -141,7 +141,7 @@ export const TOOLS = deepFreeze([
       cloud_keys_present: { type: "object", description: "Cloud providers with an API key in the environment." },
       capabilities: {
         type: "array",
-        description: "Routable backend and model candidates, with tier, locality, and reachability.",
+        description: "Routable backend and model candidates, with tier, locality, and reachability. public_only backends accept only public requests.",
         items: { type: "object", description: "Routable backend and model candidate." },
       },
       adapters: {
@@ -179,6 +179,11 @@ export const TOOLS = deepFreeze([
           type: "boolean",
           description:
             "If true, probe the hardware, local backends, and enabled adapters again and ignore cached results. Default false. Use it after you start or stop a local model server.",
+        },
+        cached_hardware: {
+          type: "boolean",
+          description:
+            "If true, reuse the last hardware reading at any age. For dashboard polling. Default false. Ignored when refresh is true.",
         },
         include_hints: {
           type: "boolean",

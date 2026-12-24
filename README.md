@@ -41,13 +41,35 @@
   </p>
 </div>
 
-Fusion Bridge is a local `stdio` MCP server for **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex** on Windows, macOS, and Linux. It sends bounded coding tasks to local models (`llama-server`, Ollama, LM Studio, vLLM), checks code with a second model, and runs safety checks in Node.js code before any data leaves your computer.
+Fusion Bridge is a local `stdio` MCP server for **Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, and OpenCode** on Windows, macOS, and Linux. It gives your coding agent a second, cheaper pair of hands: bulk file reads, long logs, and second-opinion reviews go to a model on your own computer (`llama-server`, Ollama, LM Studio, vLLM), and your agent gets back a short answer to check. Safety checks run in Node.js code before any data leaves your computer.
 
 Without a config file, it detects your GPU and local model servers and stays in `$0.00` `local-only` mode.
 
 <p align="center">
   <img src="./docs/assets/demo-quickstart.gif" width="100%" alt="Fusion Bridge 32-second quickstart demo: offline doctor pass, guarded file_paths offload with Layer-1 secret redaction, live RTX 5070 telemetry dashboard, and stats --session output">
 </p>
+
+## Start in 60 seconds
+
+1. **Connect it.** For Claude Code, run the command below. For other hosts, use an install button above or [copy the host config](#30-second-setup).
+
+   ```bash
+   claude mcp add fusion-bridge -- npx -y fusion-bridge@latest
+   ```
+
+2. **Check the safety gates.** This runs offline. Look for `ok=true | PASS`.
+
+   ```bash
+   npx -y fusion-bridge@latest doctor --offline
+   ```
+
+3. **Restart your host, then paste this into the chat:**
+
+   ```text
+   Check fusion_status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+   ```
+
+You need Node.js 18 or newer. To run tasks for `$0.00`, you also need a local model server. No GPU? See [the hardware table](#who-is-this-for-hardware-requirements).
 
 ## What Fusion Bridge solves
 
@@ -81,7 +103,7 @@ Most standard laptops (8 GB RAM, integrated graphics) cannot run local 12B+ codi
 
 ### BYOK with data-retention and ZDR guards
 
-Bring your own API keys (BYOK) alongside a local GPU while keeping strict data-retention boundaries enforced in Node.js code before every call:
+BYOK means "bring your own key". ZDR means "zero data retention": the provider does not store your prompts. You say how each provider treats data, and Node.js code enforces it before every call:
 
 - `data_retention: "zdr"` or `"no_training"` marks a provider eligible for `internal` workspace requests (even at `$0.00` on free tiers that prohibit model training).
 - `data_retention: "trains_or_logs"` (and any free provider without an explicit policy) defaults to `public_only: true` and is blocked on `internal` requests.
@@ -90,16 +112,39 @@ Bring your own API keys (BYOK) alongside a local GPU while keeping strict data-r
 
 ### How Fusion Bridge helps with cross-model caching
 
-- **Keeps your frontier prompt cache warm:** Passing `file_paths` reads and packs large diffs or logs inside the worker so raw files never bloat or get replayed in your main agent window.
-- **Local `llama-server` KV-cache reuse:** Configure `slot_prompt_similarity`, `cache_ram_mib`, `no_kv_unified`, and symmetric `q8_0` KV quantization in `config.json`. A per-port `start_lock` lets parallel sessions share one warm local server.
-- **Cloud cache hygiene & accurate telemetry:** Secondary Gemini fanout items send `cacheControl: "OFF"`, `claude-haiku-5-5` guards inputs above `100,000` tokens, and the live telemetry dashboard auto-refreshes every **10s** (`Off`, `5s`, `10s`, `30s`) using cached `refresh: false` reads with zero GPU overhead.
+Your main agent sends its whole conversation to the model again on every turn. If it reads a large log once, you pay for that log on each later turn, at the full or the cached price.
+
+- **Files stay out of the conversation.** With `file_paths`, Fusion Bridge reads the files itself. Your main agent sees only the short result, so its own prompt cache stays small.
+- **Your local model stays warm.** `llama-server` can reuse work from an earlier prompt that starts the same way, and parallel sessions share one server.
+- **Cloud keys follow your privacy rules.** Private work never goes to providers marked `trains_or_logs` or `public_only`. A paid provider with no mark is treated as `no_training`, so mark each one.
+
+The live dashboard shows the tokens and dollars this saves. It refreshes every 10 seconds from the last hardware reading, so a refresh starts no GPU probe or other process. For the settings, see [Architecture](docs/ARCHITECTURE.md#8-cross-model-caching--context-economy).
 
 ### Friendly starter prompts (copy into your agent)
 
-1. > Check `fusion_status` and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
-2. > Use `fusion_delegate` with `file_paths` to summarize `src/` and list risks without pasting raw file contents into my main prompt cache.
-3. > Run `fusion_critique` on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
-4. > Run `fusion-bridge services list` and show me how to enable Groq ZDR and OpenRouter ZDR in `config.json` while keeping `max_cost_usd` at `0.0`.
+**Check your setup:**
+
+```text
+Check fusion_status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+```
+
+**Keep large files out of the conversation:**
+
+```text
+Use fusion_delegate with file_paths to summarize src/ and list risks without pasting raw file contents into my main prompt cache.
+```
+
+**Get a second opinion on a diff:**
+
+```text
+Run fusion_critique on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
+```
+
+**Add free cloud keys safely:**
+
+```text
+Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.
+```
 
 ## Start here
 
