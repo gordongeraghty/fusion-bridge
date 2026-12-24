@@ -122,6 +122,13 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
     `Expected 0 website/ files in tarball, found: ${packedWebsiteEntries.join(", ")}`
   );
 
+  assert.ok(entries.includes("package/docs/configuration.md"), "Tarball must contain the user docs");
+  assert.deepEqual(
+    entries.filter((entry) => entry.startsWith("package/docs/agents/")),
+    [],
+    "Tarball must not contain the maintainer notes in docs/agents/"
+  );
+
   // 3. Extract tarball into extracted/ and locate unpacked CLI entrypoint
   execFileSync("tar", ["-xzf", tgzName, "-C", "extracted"], {
     cwd: packDir,

@@ -16,6 +16,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 ### Changed
 - If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
 - On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server` (including any `backend` name except `ollama` on loopback port `8080` or `9931`), a wrong type, an out-of-range value, or a `kv_quant_k` and `kv_quant_v` mismatch without `cpu_only: true` now stops the config from loading. On other entries, bad values for these keys are still ignored.
+- The npm package no longer includes `docs/agents/`, which holds notes for maintainers only.
 
 ### Fixed
 - The idle timer no longer stops a local `llama-server` while another session is using it. Before, its check always failed when the server ran with a models preset. Closing the session that started the server still stops it.
