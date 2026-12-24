@@ -226,6 +226,95 @@ describe("MCP Server Registration & Validation (G11)", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("rejects a duplicate in-flight request id without disturbing the original request", async () => {
+    const dir = makeTempDir("fusion-mcp-dup-");
+    try {
+      const calls = [];
+      const server = createMcpServer({
+        config: validateConfig({ active_preset: "local-only" }).config,
+        configDir: dir,
+        candidates: makeMockCandidates(),
+        hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+        send: () => {},
+        deps: {
+          callLlm: (req) =>
+            new Promise((resolve, reject) => {
+              const call = { finish: () => resolve({ ok: true, model: req.model, text: "done" }), aborted: false };
+              calls.push(call);
+              req.signal?.addEventListener(
+                "abort",
+                () => {
+                  call.aborted = true;
+                  // Unwind late so a reused id can be registered before the cancelled call settles.
+                  setTimeout(() => {
+                    const err = new Error("Cancelled");
+                    err.name = "AbortError";
+                    err.aborted = true;
+                    reject(err);
+                  }, 20);
+                },
+                { once: true }
+              );
+            }),
+        },
+      });
+      const { activeControllers } = server.context;
+      const delegate = (id) =>
+        server.handleMessage(
+          { jsonrpc: "2.0", id, method: "tools/call", params: { name: "fusion_delegate", arguments: { task: "wait" } } },
+          { emit: false }
+        );
+      const cancel = (requestId) =>
+        server.handleMessage(
+          { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } },
+          { emit: false }
+        );
+      const waitForCalls = async (n) => {
+        const deadline = Date.now() + 5000;
+        while (calls.length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+        assert.equal(calls.length, n);
+      };
+
+      // The duplicate is refused for any method, starts no work, and leaves the original controller alone.
+      const first = delegate(21);
+      await waitForCalls(1);
+      const originalController = activeControllers.get(21);
+      const ping = await server.handleMessage({ jsonrpc: "2.0", id: 21, method: "ping" }, { emit: false });
+      for (const dup of [await Promise.race([delegate(21), new Promise((r) => setTimeout(r, 500))]), ping]) {
+        assert.deepEqual(dup, {
+          jsonrpc: "2.0",
+          id: 21,
+          error: { code: -32600, message: "Duplicate in-flight request id" },
+        });
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(activeControllers.get(21), originalController);
+      calls[0].finish();
+      assert.equal((await first).result.isError, false);
+      assert.equal(activeControllers.size, 0);
+
+      // The id can be reused after completion, and the original stays cancellable after a duplicate.
+      const second = delegate(21);
+      await waitForCalls(2);
+      assert.equal((await delegate(21)).error.code, -32600);
+      await cancel(21);
+      assert.equal(calls[1].aborted, true);
+
+      // Reusing a cancelled id while the old call unwinds must not lose the new controller.
+      const third = delegate(21);
+      const reusedController = activeControllers.get(21);
+      assert.equal(await second, null);
+      assert.equal(activeControllers.get(21), reusedController);
+      await waitForCalls(3);
+      await cancel(21);
+      assert.equal(calls[2].aborted, true);
+      assert.equal(await third, null);
+      assert.equal(activeControllers.size, 0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("fusion_status & fusion_delegate", () => {
