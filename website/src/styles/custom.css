@@ -100,16 +100,12 @@ html {
 .fb-code-wrap pre {
   margin: 0;
   padding: 14px 76px 14px 14px;
-  overflow-x: auto;
+  /* Wrap long lines: a line that scrolls sideways runs under the Copy button. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: 0.8125rem;
   line-height: 1.45;
   max-inline-size: 100%;
-}
-
-/* Prompts are sentences, so wrap them instead of scrolling sideways. */
-.fb-prose pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 
 .fb-copy-wrap {
@@ -262,8 +258,6 @@ html {
 
   .fb-code-wrap pre {
     padding: 6px 12px 12px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
 
   .fb-cta {

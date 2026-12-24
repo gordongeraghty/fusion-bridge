@@ -61,7 +61,15 @@ for (const colorScheme of ["light", "dark"]) {
       await page.click("#fb-walk-reset");
       await expect(page.locator("#fb-walk-progress")).toContainText("0 of 4");
 
-      // 5. 320x568 reflow check
+      // 5. No command or prompt runs under its Copy button or past the edge of its box
+      const cutOff = await page.evaluate(() =>
+        [...document.querySelectorAll(".fb-code-wrap pre")]
+          .filter((pre) => pre.scrollWidth > pre.clientWidth)
+          .map((pre) => pre.textContent.trim().slice(0, 60))
+      );
+      expect(cutOff).toEqual([]);
+
+      // 6. 320x568 reflow check
       await page.setViewportSize({ width: 320, height: 568 });
       const overflow = await page.evaluate(() => ({
         scrollWidth: document.documentElement.scrollWidth,
