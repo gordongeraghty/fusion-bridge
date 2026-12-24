@@ -2,6 +2,18 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [Unreleased]
+
+### Added
+- `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. v2.3.0 ignored these keys. See `docs/configuration.md`.
+
+### Changed
+- If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
+- On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server` (including any `backend` name except `ollama` on loopback port `8080` or `9931`), a wrong type, an out-of-range value, or a `kv_quant_k` and `kv_quant_v` mismatch without `cpu_only: true` now stops the config from loading. On other entries, bad values for these keys are still ignored.
+
+### Fixed
+- `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added
