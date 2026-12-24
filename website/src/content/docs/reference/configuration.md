@@ -44,6 +44,50 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 
 See `examples/fusion-bridge.env.example` for legacy environment-file mapping and `examples/mcp_config.example.json` for host `npx` setup.
 
+## Routing policy
+
+The cache-aware routing policy redirects retired model names set under `cloud_providers` and skips `claude-haiku-5-5` above an estimated `100,000` input tokens. The redirects include `gemini-4-argon` to `gemini-4-neon`; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` to `gpt-6-luna`; and `claude-opus-4-5` and `claude-opus-4-5-20251101` to `claude-opus-5-5`. A name must match in full, ignoring case, so other variants such as `gpt-4.1-nano` or `gpt-4o-2024-08-06` are not redirected. The policy is built into the package and is not a `config.json` setting. `config/routing_policy.v1.json` is a readable copy of it, so editing that file changes nothing.
+
+## `llama-server` slot and KV cache options
+
+These optional keys go on a `local_backends[]` entry and need a release newer than v2.3.0, which ignores them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
+
+```json
+{
+  "schema_version": 1,
+  "local_backends": [
+    {
+      "id": "llama-server",
+      "backend": "llama-server",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "auto_manage": true,
+      "llama_models_preset": "/path/to/llama-models.ini",
+      "fast_model": "gemma4-26b",
+      "deep_model": "qwen3.8-27b",
+      "slot_prompt_similarity": 0.005,
+      "no_kv_unified": true
+    }
+  ]
+}
+```
+
+`fast_model` and `deep_model` must match section names in the preset file; these two match `examples/llama-server/llama-models.ini.example`. A `local_backends` array replaces the default list, so keep your `ollama` entry in it if you use Ollama.
+
+| Key | Type | Effect |
+| :--- | :--- | :--- |
+| `slot_prompt_similarity` | number, `0` to `1` | Sets `--slot-prompt-similarity`. A low value above `0` lets large diffs reuse a cached prefix. `0` turns slot matching off. |
+| `no_kv_unified` | boolean | `true` adds `--no-kv-unified` and overrides `kv_unified`. Use it for Gemma 4 with several slots, where a shared KV buffer has been linked to end-of-sequence loops. |
+| `kv_unified` | boolean | `true` adds `--kv-unified`. `false` stops `parallel` from adding it, but only `no_kv_unified: true` forces separate buffers. |
+| `cache_ram_mib` | number, `0` or more, or `-1` | Sets `--cache-ram` in MiB, but only when `parallel` is `2` or more. `-1` means no limit. `0` adds no flag, so the `llama-server` default cache still applies. |
+| `parallel` | positive integer, or `-1` | Sets `--parallel`, but only when it is `2` or more and `cache_ram_mib` is set and not `0`. The pair also adds `--cache-idle-slots` and, unless `kv_unified` is `false` or `no_kv_unified` is `true`, `--kv-unified`. `-1` and `1` add no flag, so `llama-server` or your preset file picks the slot count. |
+| `hybrid_checkpoints` | boolean | `true` turns on the checkpoint and KV cache flags with their defaults. |
+| `ctx_checkpoints` | integer, `0` or more | Sets `--ctx-checkpoints` (default `16`). `0` turns checkpoints off. |
+| `checkpoint_min_step` | integer, `0` or more | Sets `--checkpoint-min-step` (default `1024`). `0` means no minimum spacing. |
+| `kv_quant_k`, `kv_quant_v` | string | Set `-ctk` and `-ctv` (default `q8_0`). The two must match unless `cpu_only` is `true`. |
+| `cpu_only` | boolean | `true` runs with `-ngl 0` instead of `-fa on`. |
+
+Setting any key other than `parallel` or `cpu_only` also adds the KV cache and checkpoint flags at their defaults. `parallel` and `cpu_only` do nothing on their own, and neither does `false` for `hybrid_checkpoints` or `no_kv_unified`. On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server`, an invalid value or a `kv_quant_k` and `kv_quant_v` mismatch is a configuration error that stops Fusion Bridge from starting. That covers `backend` set to `llama-server` or `llamacpp`, and any other `backend` except `ollama` when `base_url` is a loopback address on port `8080` or `9931`. On other entries, invalid values are ignored.
+
 ## Laptop and VRAM guards
 
 - `on_battery_policy`: `"allow" | "fast_only" | "prefer_cloud" | "block_local"`.

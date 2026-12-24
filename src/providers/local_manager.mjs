@@ -153,8 +153,11 @@ export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", slee
 
   const parallel = Number.isInteger(backendCfg.parallel) ? backendCfg.parallel : 1;
   const cacheRamMib = Number(backendCfg.cache_ram_mib) || 0;
-  if (parallel >= 2 && cacheRamMib > 0) {
-    args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib), "--kv-unified", "--cache-idle-slots");
+  // cache_ram_mib -1 means no limit in llama.cpp, so only 0 (or unset) skips the slot flags.
+  if (parallel >= 2 && cacheRamMib !== 0) {
+    args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib));
+    if (backendCfg.kv_unified !== false) args.push("--kv-unified");
+    args.push("--cache-idle-slots");
   } else if (backendCfg.kv_unified === true && backendCfg.no_kv_unified !== true) {
     args.push("--kv-unified");
   }

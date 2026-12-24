@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isLlamaServerBackend } from "../providers/local_manager.mjs";
 import { validateAdapterDefinition } from "./adapter_contract.mjs";
 
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -228,6 +229,70 @@ function validatePresetDefinition(presetName, def, errors) {
   return normalized;
 }
 
+// Optional llama-server slot, checkpoint, and KV cache fields read by buildLlamaServerSpawnArgs.
+const LLAMA_TUNING_FIELD_RULES = [
+  {
+    fields: ["hybrid_checkpoints", "kv_unified", "no_kv_unified", "cpu_only"],
+    isValid: (v) => typeof v === "boolean",
+    expected: "a boolean",
+  },
+  {
+    fields: ["parallel"],
+    isValid: (v) => Number.isInteger(v) && (v > 0 || v === -1),
+    expected: "a positive integer, or -1 for auto",
+  },
+  {
+    fields: ["ctx_checkpoints", "checkpoint_min_step"],
+    isValid: (v) => Number.isInteger(v) && v >= 0,
+    expected: "a non-negative integer",
+  },
+  {
+    fields: ["cache_ram_mib"],
+    isValid: (v) => Number.isFinite(v) && (v >= 0 || v === -1),
+    expected: "a finite non-negative number, or -1 for no limit",
+  },
+  {
+    fields: ["slot_prompt_similarity"],
+    isValid: (v) => Number.isFinite(v) && v >= 0 && v <= 1,
+    expected: "a number between 0 and 1",
+  },
+  {
+    fields: ["kv_quant_k", "kv_quant_v"],
+    isValid: (v) => typeof v === "string" && v.trim().length > 0,
+    expected: "a non-empty string",
+  },
+];
+
+/**
+ * Copies the optional llama-server tuning fields onto a normalized backend entry.
+ * Absent fields stay absent, so the default spawn arguments do not change.
+ * v2.3.0 ignored these keys, so a bad value is an error only on an entry that is started as llama-server.
+ * On any other entry the bad value is dropped and the config still loads.
+ */
+function applyLlamaTuningFields(item, entry, label, errors) {
+  const startsLlamaServer = entry.enabled === true && entry.auto_manage === true && isLlamaServerBackend(entry);
+
+  for (const { fields, isValid, expected } of LLAMA_TUNING_FIELD_RULES) {
+    for (const field of fields) {
+      const value = item[field];
+      if (value === undefined) continue;
+      if (!isValid(value)) {
+        if (startsLlamaServer) errors.push(`${label}.${field} must be ${expected}.`);
+        continue;
+      }
+      entry[field] = typeof value === "string" ? value.trim() : value;
+    }
+  }
+
+  const kvK = entry.kv_quant_k ?? "q8_0";
+  const kvV = entry.kv_quant_v ?? "q8_0";
+  if (startsLlamaServer && kvK !== kvV && entry.cpu_only !== true) {
+    errors.push(
+      `${label} has asymmetric KV quantization (kv_quant_k "${kvK}", kv_quant_v "${kvV}"); use matching values or set cpu_only to true.`
+    );
+  }
+}
+
 function validateLocalBackends(rawBackends, errors) {
   if (rawBackends === undefined) {
     return deepClone(DEFAULT_CONFIG.local_backends);
@@ -334,6 +399,8 @@ function validateLocalBackends(rawBackends, errors) {
         }
       }
     }
+
+    applyLlamaTuningFields(item, entry, label, errors);
 
     normalized.push(entry);
   }

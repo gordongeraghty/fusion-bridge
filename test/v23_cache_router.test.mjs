@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,6 +11,7 @@ import {
   timingSafeBearerEqual,
   validateLoopbackHttpRequest,
 } from "../src/safety/loopback_http.mjs";
+import { DEFAULT_CONFIG, validateConfig } from "../src/contracts/config_schema.mjs";
 import { TOOL_SCHEMAS } from "../src/contracts/tool_schemas.mjs";
 import { detectStaticTypingFromPaths } from "../src/router/difficulty.mjs";
 import { detectAdvisoryTestExploitWarnings } from "../src/tools/critique.mjs";
@@ -20,6 +22,7 @@ import { buildCandidateDescriptors, filterEligibleCandidates } from "../src/rout
 import { createRepoDifficultyEstimator, scoreZoneTUEscalation } from "../src/router/difficulty.mjs";
 import {
   applyModelPolicyRedirects,
+  DEFAULT_ROUTING_POLICY,
   isModelDisqualifiedByPolicy,
   loadRoutingPolicy,
 } from "../src/router/routing_policy.mjs";
@@ -606,4 +609,162 @@ test("Q1-12: fusion_critique raises Claude Code inline cap via _meta and other s
   assert.deepEqual(TOOL_SCHEMAS.fusion_critique._meta, { "anthropic/maxResultSizeChars": 200000 });
   assert.equal(TOOL_SCHEMAS.fusion_critique.annotations.readOnlyHint, true);
   assert.equal(TOOL_SCHEMAS.fusion_delegate._meta, undefined);
+});
+
+const LLAMA_BACKEND = Object.freeze({
+  id: "llama-server",
+  backend: "llama-server",
+  base_url: "http://127.0.0.1:8080/v1",
+  auto_manage: true,
+  llama_models_preset: "presets.ini",
+  fast_model: "gemma4-26b",
+});
+
+function validateLlamaBackend(extra = {}) {
+  return validateConfig({ schema_version: 1, local_backends: [{ ...LLAMA_BACKEND, ...extra }] });
+}
+
+function spawnArgsFromUserConfig(extra = {}) {
+  const res = validateLlamaBackend(extra);
+  assert.deepEqual(res.errors, []);
+  const [candidate] = buildCandidateDescriptors({ config: res.config, env: {} });
+  return buildLlamaServerSpawnArgs(candidate.backendConfig);
+}
+
+test("local_backends slot and KV options survive validateConfig and reach the llama-server spawn args", () => {
+  const args = spawnArgsFromUserConfig({ slot_prompt_similarity: 0.005, no_kv_unified: true });
+  assert.ok(args.includes("--slot-prompt-similarity"));
+  assert.equal(args[args.indexOf("--slot-prompt-similarity") + 1], "0.005");
+  assert.ok(args.includes("--no-kv-unified"));
+
+  const tuned = {
+    hybrid_checkpoints: true,
+    kv_unified: true,
+    no_kv_unified: false,
+    cpu_only: true,
+    parallel: 2,
+    ctx_checkpoints: 8,
+    checkpoint_min_step: 512,
+    cache_ram_mib: 2048,
+    slot_prompt_similarity: 0,
+    kv_quant_k: "q8_0",
+    kv_quant_v: "q4_0",
+  };
+  const res = validateLlamaBackend(tuned);
+  assert.deepEqual(res.errors, []);
+  for (const [key, value] of Object.entries(tuned)) {
+    assert.equal(res.config.local_backends[0][key], value, key);
+  }
+  assert.deepEqual(validateConfig(res.config).config, res.config, "validation is idempotent");
+
+  const tunedArgs = spawnArgsFromUserConfig(tuned);
+  assert.equal(tunedArgs[tunedArgs.indexOf("--ctx-checkpoints") + 1], "8");
+  assert.equal(tunedArgs[tunedArgs.indexOf("--checkpoint-min-step") + 1], "512");
+  assert.equal(tunedArgs[tunedArgs.indexOf("--parallel") + 1], "2");
+  assert.equal(tunedArgs[tunedArgs.indexOf("--cache-ram") + 1], "2048");
+  assert.equal(tunedArgs[tunedArgs.indexOf("-ctv") + 1], "q4_0");
+});
+
+test("local_backends slot and KV options reject bad values with a named field", () => {
+  const bad = [
+    ...["hybrid_checkpoints", "kv_unified", "no_kv_unified", "cpu_only"].flatMap((f) => [[f, "true"], [f, null]]),
+    ...["parallel", "ctx_checkpoints", "checkpoint_min_step"].flatMap((f) => [[f, -2], [f, 1.5], [f, "2"]]),
+    ["parallel", 0],
+    ["cache_ram_mib", -2],
+    ["cache_ram_mib", "2048"],
+    ["cache_ram_mib", Infinity],
+    ["slot_prompt_similarity", -0.1],
+    ["slot_prompt_similarity", 1.5],
+    ["slot_prompt_similarity", "0.1"],
+    ["slot_prompt_similarity", NaN],
+    ["kv_quant_k", "  "],
+    ["kv_quant_v", 8],
+  ];
+  for (const [field, value] of bad) {
+    const res = validateLlamaBackend({ [field]: value });
+    assert.equal(res.ok, false, `${field}=${String(value)} must be rejected`);
+    assert.ok(res.errors.some((e) => e.includes(`local_backends[0].${field}`)), `${field}: ${res.errors.join(" ")}`);
+    assert.equal(field in res.config.local_backends[0], false, `${field} must not be kept when invalid`);
+  }
+
+  // Same rule as buildLlamaServerSpawnArgs: a missing side defaults to q8_0.
+  for (const pair of [{ kv_quant_k: "q8_0", kv_quant_v: "q4_0" }, { kv_quant_v: "q4_0" }]) {
+    const res = validateLlamaBackend(pair);
+    assert.equal(res.ok, false);
+    assert.match(res.errors.join(" "), /local_backends\[0\].*kv_quant_k.*kv_quant_v.*cpu_only/);
+    assert.equal(validateLlamaBackend({ ...pair, cpu_only: true }).ok, true);
+  }
+  assert.equal(validateLlamaBackend({ kv_quant_k: "q4_0", kv_quant_v: "q4_0" }).ok, true);
+});
+
+test("local_backends slot and KV options accept the documented llama.cpp 0 and -1 values", () => {
+  const args = spawnArgsFromUserConfig({ ctx_checkpoints: 0, checkpoint_min_step: 0, parallel: 2, cache_ram_mib: -1 });
+  assert.equal(args[args.indexOf("--ctx-checkpoints") + 1], "0");
+  assert.equal(args[args.indexOf("--checkpoint-min-step") + 1], "0");
+  assert.equal(args[args.indexOf("--cache-ram") + 1], "-1", "-1 (no limit) must be passed on");
+
+  // -1 slots means auto, which is what llama-server does when the flag is absent.
+  assert.equal(spawnArgsFromUserConfig({ parallel: -1, cache_ram_mib: 2048 }).includes("--parallel"), false);
+  assert.equal(spawnArgsFromUserConfig({ parallel: 2, cache_ram_mib: 0 }).includes("--cache-ram"), false);
+});
+
+test("kv_unified: false keeps --kv-unified off when parallel and cache_ram_mib are set", () => {
+  const slots = { parallel: 4, cache_ram_mib: 2048 };
+  assert.ok(spawnArgsFromUserConfig(slots).includes("--kv-unified"));
+  const args = spawnArgsFromUserConfig({ ...slots, kv_unified: false });
+  assert.equal(args.includes("--kv-unified"), false);
+  assert.equal(args[args.indexOf("--parallel") + 1], "4");
+  assert.equal(args[args.indexOf("--cache-ram") + 1], "2048");
+});
+
+test("slot and KV option problems do not stop a config whose backend Fusion Bridge does not start as llama-server", () => {
+  const notStarted = [
+    { enabled: false },
+    { auto_manage: false },
+    { backend: "ollama" },
+    { backend: "openai-compatible", base_url: "http://127.0.0.1:9000/v1" },
+  ];
+  for (const entry of notStarted) {
+    const label = JSON.stringify(entry);
+    assert.deepEqual(validateLlamaBackend({ ...entry, kv_quant_k: "f16" }).errors, [], label);
+    const res = validateLlamaBackend({ ...entry, cpu_only: null, parallel: 0, cache_ram_mib: "2048", ctx_checkpoints: 8 });
+    assert.deepEqual(res.errors, [], label);
+    const [backend] = res.config.local_backends;
+    for (const field of ["cpu_only", "parallel", "cache_ram_mib"]) {
+      assert.equal(field in backend, false, `${label} must drop the bad ${field}`);
+    }
+    assert.equal(backend.ctx_checkpoints, 8, label);
+  }
+  // The launcher starts these as llama-server too, so the same problems are reported.
+  const started = [
+    { backend: "LlamaCpp", base_url: "http://127.0.0.1:9000/v1" },
+    { backend: "llama.cpp" },
+    { backend: "openai-compatible", base_url: "http://localhost:9931/v1" },
+  ];
+  for (const entry of started) {
+    const label = JSON.stringify(entry);
+    assert.match(validateLlamaBackend({ ...entry, kv_quant_k: "f16" }).errors.join(" "), /asymmetric KV quantization/, label);
+    assert.match(validateLlamaBackend({ ...entry, parallel: "4" }).errors.join(" "), /local_backends\[0\]\.parallel/, label);
+  }
+});
+
+test("default config output and llama-server spawn args are unchanged when no slot or KV option is set", () => {
+  assert.deepEqual(validateConfig({}).config.local_backends, DEFAULT_CONFIG.local_backends);
+  assert.deepEqual(spawnArgsFromUserConfig(), [
+    "--models-preset",
+    "presets.ini",
+    "--models-max",
+    "1",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "8080",
+    "--sleep-idle-seconds",
+    "900",
+  ]);
+});
+
+test("config/routing_policy.v1.json is an exact copy of the built-in routing policy", () => {
+  const copy = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config", "routing_policy.v1.json"), "utf8"));
+  assert.deepEqual(copy, DEFAULT_ROUTING_POLICY);
 });
