@@ -8,6 +8,8 @@ import { isOfflineMode } from "../safety/offline.mjs";
 import { buildCandidateDescriptors } from "../router/capability_router.mjs";
 
 const SERVER_VERSION = readPackageVersion();
+// Compact mode promises <= 4,096 bytes. This leaves 200 spare.
+const COMPACT_TARGET_BYTES = 3896;
 
 async function runOptionalUpdateCheck(config, deps, { env = process.env, offline = false } = {}) {
   if (offline || isOfflineMode({ config, env })) {
@@ -242,7 +244,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
           ? { skipped: true }
           : null;
 
-  return {
+  const result = {
     ok: true,
     compact: !verbose,
     server_version: SERVER_VERSION,
@@ -292,4 +294,15 @@ export async function runStatusTool(args = {}, runtime = {}) {
     ...(compactUpdateCheck ? { update_check: compactUpdateCheck } : {}),
     provenance,
   };
+
+  if (!verbose) {
+    // Drop the oldest tasks, then the least-used models, until the reply fits. Totals still count them.
+    const fits = () => Buffer.byteLength(JSON.stringify(result), "utf8") <= COMPACT_TARGET_BYTES;
+    for (const key of ["recent_tasks", "by_model"]) {
+      for (const rows of [telemetry?.[key], telemetryAll?.[key]]) {
+        while (rows?.length > 1 && !fits()) rows.pop();
+      }
+    }
+  }
+  return result;
 }

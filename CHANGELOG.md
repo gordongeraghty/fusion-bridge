@@ -13,6 +13,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 
 ### Fixed
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
+- The compact `fusion_status` reply now stays under 4 KB when memory is low, the PC is on battery, or model names are long. It leaves out the oldest `recent_tasks` rows, then the least-used `by_model` rows, until it fits, and keeps at least one of each. A very long list of backends or adapters can still go over. The totals still count them, and `verbose: true` replies are unchanged.
 
 ## [2.4.1] - 2026-12-24
 

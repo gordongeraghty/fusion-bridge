@@ -19,6 +19,22 @@ function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+// Fixed readings, so that fusion_status size tests do not depend on the PC they run on.
+const COMPACT_STATUS_HARDWARE = {
+  platform: "win32",
+  accelerator: "nvidia",
+  gpu_vendor: "nvidia",
+  gpu_count: 1,
+  total_vram_mib: 12231,
+  free_vram_mib: 8192,
+  total_ram_mib: 32768,
+  free_ram_mib: 16384,
+  power_source: "ac",
+  battery_percent: 100,
+  gpu_temp_c: 60,
+  gpus: [{ index: 0, name: "RTX 5070", vendor: "nvidia", total_vram_mib: 12231, free_vram_mib: 8192 }],
+};
+
 function makeMockCandidates() {
   return [
     {
@@ -1799,6 +1815,59 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     }
   });
 
+  it("trims the oldest compact fusion_status rows to fit, and keeps totals and verbose rows", async () => {
+    const dir = makeTempDir("fusion-status-trim-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      // Model 3 gets a second call, so it is the most used.
+      for (const i of [3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+        ledger.recordEvent({
+          session_id: "sess_trim",
+          tool: "fusion_critique",
+          backend_id: "llama-server",
+          model: `${"long-model-name-".repeat(14)}${i}`,
+          locality: "local",
+          tier: "deep",
+          ok: true,
+          prompt_tokens: 1500,
+          completion_tokens: 120,
+          latency_ms: 60340,
+          routing_reason: "explicit_tier:deep",
+          task_label: `task-${i} critique [correctness, security, hallucination, scope_drift]`,
+        });
+      }
+      const status = (sessionId, args = {}) =>
+        runStatusTool(args, {
+          config: validateConfig({ active_preset: "local-only" }).config,
+          ledger,
+          sessionId,
+          env: {},
+          deps: {
+            probeHardware: async () => ({ ...COMPACT_STATUS_HARDWARE, free_vram_mib: 1000, power_source: "battery" }),
+            probeLocalEndpoints: async () => [],
+          },
+        });
+
+      // A session with no calls of its own puts the rows in telemetry_all.
+      for (const [sessionId, key] of [["sess_trim", "telemetry"], ["sess_empty", "telemetry_all"]]) {
+        const res = await status(sessionId);
+        const bytes = Buffer.byteLength(JSON.stringify(res), "utf8");
+        assert.ok(bytes <= 3896, `${key}: expected <= 3896 bytes, got ${bytes}`);
+        assert.equal(res[key].total_calls, 11);
+        assert.equal(res[key].recent_tasks.length, 1);
+        assert.ok(res[key].by_model.length < 5);
+        assert.match(res[key].by_model[0].model, /-3$/);
+        assert.match(res[key].recent_tasks[0].task_label, /^task-9 /);
+      }
+
+      const verbose = await status("sess_trim", { verbose: true });
+      assert.equal(verbose.telemetry.by_model.length, 10);
+      assert.equal(verbose.telemetry.recent_tasks.length, 11);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("v2.1.5: negotiates protocolVersion, captures clientInfo, keeps compact fusion_status <= 4 KB, and prevents fanout/delegate bloat", async () => {
     const dir = makeTempDir("fusion-v215-");
     try {
@@ -1821,26 +1890,15 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         });
       }
 
+      let hardware = COMPACT_STATUS_HARDWARE;
       const server = createMcpServer({
         config: cfg,
         ledger,
         sessionId: "sess_compact_test",
         candidates: makeMockCandidates().filter((c) => c.locality === "local"),
-        hardware: {
-          platform: "win32",
-          arch: "x64",
-          accelerator: "nvidia",
-          gpu_vendor: "nvidia",
-          gpu_count: 1,
-          total_vram_mib: 12231,
-          free_vram_mib: 8192,
-          total_ram_mib: 32768,
-          free_ram_mib: 16384,
-          power_source: "ac",
-          gpus: [{ index: 0, name: "RTX 5070", vendor: "nvidia", total_vram_mib: 12231, free_vram_mib: 8192 }],
-        },
         send: () => {},
         deps: {
+          probeHardware: async () => hardware,
           probeLocalEndpoints: async () => [
             { id: "llama-server", backend: "llama-server", base_url: "http://127.0.0.1:8080/v1", reachable: true, models: [{ id: "gemma4-26b" }] },
           ],
@@ -1892,8 +1950,26 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         { emit: false }
       );
       assert.equal(compactRes.result.isError, false);
-      const compactBytes = Buffer.byteLength(compactRes.result.content[0].text, "utf8");
-      assert.ok(compactBytes <= 4096, `Expected compact fusion_status <= 4096 bytes, got ${compactBytes}`);
+      // A failed headroom check adds its reason, so low memory on battery is the largest reply.
+      const sizes = {};
+      for (const [name, reading, reason] of [
+        ["healthy", {}, undefined],
+        ["hot", { gpu_temp_c: 90 }, "GPU temperature (90°C) exceeds max_gpu_temp_c (85°C)."],
+        ["low VRAM", { free_vram_mib: 1000 }, "Insufficient free GPU/unified memory (1000 MiB free, need >= 4096 MiB)."],
+        ["low RAM", { free_ram_mib: 300 }, "Insufficient free system RAM on GPU host (300 MiB free, need >= 2048 MiB)."],
+      ]) {
+        for (const power_source of ["ac", "battery"]) {
+          hardware = { ...COMPACT_STATUS_HARDWARE, ...reading, power_source };
+          const res = await server.handleMessage(
+            { jsonrpc: "2.0", id: "status-size", method: "tools/call", params: { name: "fusion_status", arguments: {} } },
+            { emit: false }
+          );
+          sizes[`${name}, ${power_source}`] = Buffer.byteLength(res.result.content[0].text, "utf8");
+          assert.equal(res.result.structuredContent.headroom.reason, reason);
+        }
+      }
+      assert.ok(Math.max(...Object.values(sizes)) <= 3896, `Expected every size <= 3896 bytes: ${JSON.stringify(sizes)}`);
+      hardware = COMPACT_STATUS_HARDWARE;
       const scCompact = compactRes.result.structuredContent;
       assert.equal(scCompact.compact, true);
       assert.ok(scCompact.telemetry.by_model.length <= 5);
