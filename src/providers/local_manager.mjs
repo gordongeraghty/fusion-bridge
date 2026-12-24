@@ -2,7 +2,9 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { getConfigDir } from "../contracts/config_schema.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
+import { acquireStartLock } from "./start_lock.mjs";
 
 const execFileAsync = promisify(execFile);
 const EXCLUDED_LOCAL_MODEL_RE = /embed|mmproj|rerank|whisper|tts/i;
@@ -224,6 +226,13 @@ function isAbortLikeError(err, signal) {
       err?.name === "AbortError" ||
       err?.code === "ABORT_ERR"
   );
+}
+
+function startupCancelledError() {
+  const err = new Error("Cancelled during local server startup");
+  err.name = "AbortError";
+  err.aborted = true;
+  return err;
 }
 
 function parseTasklistPids(stdout) {
@@ -572,13 +581,14 @@ export function createLocalManager(deps = {}) {
     }
 
     if (entry.readyPromise) {
-      await entry.readyPromise;
-      return { startedByUs: true };
+      return { startedByUs: await entry.readyPromise };
     }
 
     installProcessCleanupHandlers();
     entry.lastStderr = "";
+    let startLock = null;
 
+    // Resolves to true when this manager started the server, or false when another session did.
     entry.readyPromise = (async () => {
       let exe;
       let spawnArgs;
@@ -597,6 +607,25 @@ export function createLocalManager(deps = {}) {
         const sleepSec = Math.max(60, Math.ceil(idleMs / 1000));
         exe = backendCfg.llama_server_exe || "llama-server";
         spawnArgs = buildLlamaServerSpawnArgs(backendCfg, { port, sleepSec });
+
+        // Sessions that use the same config folder share this lock. It is held from before the spawn until /models answers.
+        const lockPath = path.join(getConfigDir(env), `llama-server-${port}.lock`);
+        startLock = await acquireStartLock(lockPath, {
+          timeoutMs: startupTimeoutMs,
+          pollIntervalMs,
+          signal,
+          fsImpl,
+        });
+        if (signal?.aborted) throw startupCancelledError();
+        if (startLock.status !== "unavailable" && (await isHttpOk(`${baseUrl}/models`, 800, signal))) {
+          negativeCache.delete(baseUrl);
+          return false;
+        }
+        if (startLock.status === "timeout") {
+          throw new Error(
+            `Timed out waiting for another session to start the local server at ${baseUrl} (lock file: ${lockPath})`
+          );
+        }
       } else {
         exe = resolveOllamaExecutable(env, fsImpl, platform);
         spawnArgs = ["serve"];
@@ -637,10 +666,7 @@ export function createLocalManager(deps = {}) {
       while (Date.now() < deadline) {
         if (signal?.aborted) {
           await stopEntryAsync(entry);
-          const abortErr = new Error("Cancelled during local server startup");
-          abortErr.name = "AbortError";
-          abortErr.aborted = true;
-          throw abortErr;
+          throw startupCancelledError();
         }
         if (spawnError) {
           throw new Error(`Failed to launch local server (${exe}): ${spawnError.message}`);
@@ -651,7 +677,7 @@ export function createLocalManager(deps = {}) {
         }
         if (await isHttpOk(`${baseUrl}/models`, 700, signal)) {
           negativeCache.delete(baseUrl);
-          return;
+          return true;
         }
         await new Promise((r) => setTimeout(r, pollIntervalMs));
       }
@@ -661,10 +687,10 @@ export function createLocalManager(deps = {}) {
     })();
 
     try {
-      await entry.readyPromise;
-      return { startedByUs: true };
+      return { startedByUs: await entry.readyPromise };
     } finally {
       entry.readyPromise = null;
+      await startLock?.release();
     }
   }
 

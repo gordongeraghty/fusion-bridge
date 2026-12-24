@@ -28,6 +28,8 @@ Most thin-and-light laptops lack the memory bandwidth or VRAM to run 12B+ coding
 
 To run a fast daily model and a deep coding or critique model behind one `llama-server` process, copy `examples/llama-server/llama-models.ini.example` to `~/.config/fusion-bridge/llama-models.ini` and set your GGUF paths. Enable `auto_manage: true` in `config.json` to start and reap `llama-server` on demand.
 
+In releases newer than v2.3.0, sessions that share a config folder also share a startup lock (`llama-server-<port>.lock` in that folder), so sessions that start together use one `llama-server` per port. If one session is already starting the server, the others wait for it and then use it. A lock left by a crashed session is recovered automatically.
+
 ### Ollama
 
 1. Start Ollama locally (`ollama serve`).
