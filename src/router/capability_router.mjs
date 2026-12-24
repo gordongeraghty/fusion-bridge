@@ -57,7 +57,7 @@ export function isModelOverrideAuthorized(
       costRank(c.cost_tier) <= ceiling
   );
 }
-const VISION_MODEL_RE = /gemma4|llava|vision|vl|pixtral|minicpm-v|gpt-4|gpt-5|o[134]|claude-3|claude-4|claude-sonnet|claude-opus|gemini/i;
+const VISION_MODEL_RE = /gemma4|llava|vision|vl|pixtral|minicpm-v|gpt-4|gpt-5|gpt-6|o[134]|claude-3|claude-4|claude-haiku|claude-sonnet|claude-opus|gemini/i;
 
 function normalizeDiscoveredEndpoints(raw) {
   if (Array.isArray(raw)) return raw;

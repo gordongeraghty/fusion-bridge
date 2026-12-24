@@ -14,6 +14,18 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | `cloud-multi-model` | `"cloud"` | `true` | `2.0` | `false` |
 | `research-multicloud` | `"hybrid"` | `true` | `5.0` | `true` |
 
+## Default cloud models
+
+Cloud providers are off until you enable them. When you do, these models are used unless you set `model` or `frontier_model` for the provider. Prices are USD per million input / output tokens on the vendors' standard tier, checked on 2026-12-24.
+
+| Provider | `model` | `frontier_model` |
+| :--- | :--- | :--- |
+| `openai` | `gpt-6-luna` ($0.10 / $0.50) | `gpt-6.2-sol` ($2 / $10) |
+| `anthropic` | `claude-haiku-5-5` ($0.10 / $0.50) | `claude-sonnet-5-6` ($2 / $10) |
+| `gemini` | `gemini-3.5-flash-lite` ($0.30 / $2.50) | `gemini-3.8-flash` ($0.75 / $3.75, then $1.50 / $7.50 from 2027-01-01) |
+
+OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs more above 100,000 tokens, so routing skips it for larger prompts. A saved config that still names `claude-3-5-haiku-latest`, `claude-sonnet-4-20250514`, `gemini-2.5-flash` or `gemini-2.5-pro` is routed to the replacement in this table. A saved `gpt-4.1` or `gpt-4.1-mini` is routed to `gpt-6-luna`.
+
 ## Example `config.json`
 
 ```json

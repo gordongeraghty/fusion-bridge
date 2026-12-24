@@ -4,6 +4,7 @@ export const DEFAULT_ROUTING_POLICY = Object.freeze({
   schema_version: "1.0",
   // Q1 2027 deprecations: Google removed gemini-4-argon (2026-12-15); OpenAI shuts down GPT-4o/4.1 on 2027-01-14;
   // Anthropic retires claude-opus-4-5-20251101 on 2027-01-22. Matching is exact and case-insensitive.
+  // Already shut down: Claude Haiku 3.5 (2026-02-19), Claude Sonnet 4 (2026-06-15), Gemini 2.5 Flash and Pro (2026-12-01).
   deprecated_model_redirects: Object.freeze({
     "gemini-4-argon": "gemini-4-neon",
     "gpt-4o": "gpt-6-luna",
@@ -12,6 +13,11 @@ export const DEFAULT_ROUTING_POLICY = Object.freeze({
     "gpt-4.1-mini": "gpt-6-luna",
     "claude-opus-4-5": "claude-opus-5-5",
     "claude-opus-4-5-20251101": "claude-opus-5-5",
+    "claude-3-5-haiku-latest": "claude-haiku-5-5",
+    "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+    "claude-sonnet-4-20250514": "claude-sonnet-5-6",
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.8-flash",
   }),
   model_token_ceilings: Object.freeze({
     "claude-haiku-5-5": 100_000,

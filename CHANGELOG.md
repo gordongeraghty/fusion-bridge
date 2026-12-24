@@ -2,6 +2,16 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Default cloud models: OpenAI `gpt-6-luna` / `gpt-6.2-sol`, Anthropic `claude-haiku-5-5` / `claude-sonnet-5-6`, Gemini `gemini-3.5-flash-lite` / `gemini-3.8-flash`. The previous Anthropic and Gemini defaults have been shut down by their vendors, and the OpenAI ones shut down on 2027-01-14.
+- Redirects for `claude-3-5-haiku-latest`, `claude-3-5-haiku-20241022`, `claude-sonnet-4-20250514`, `gemini-2.5-flash`, and `gemini-2.5-pro`, so saved configs keep working.
+
+### Fixed
+- `temperature` is no longer sent to Claude 4.7+, which rejects it with HTTP 400, or to OpenAI reasoning models, whose guide says to leave it out.
+- `gpt-6` and `claude-haiku` models are recognised as accepting images.
+
 ## [2.3.1] - 2026-12-24
 
 ### Fixed
