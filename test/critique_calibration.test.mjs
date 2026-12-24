@@ -1154,3 +1154,71 @@ describe("P1 Security, Timeout, Headroom & Budget Hard-Cap Regression Tests", ()
     assert.equal(fallbackFetches, 1, "fallbackModel retry must not dispatch past maxCostUsd");
   });
 });
+
+describe("T04 Prose / Research Shortlist Critique Calibration", () => {
+  it("adds prose caveat checklist while preserving CALIBRATION_LINE and anchors item IDs", async () => {
+    const config = validateConfig({ active_preset: "local-only" }).config;
+    const shortlist = [
+      "# Research Shortlist",
+      "- c059: Local 19.4 GB video model baseline proposed for a 12 GB RTX 5070 laptop GPU.",
+      "- c061: Multi-repo tool suite claiming permissive reuse without per-repo license verification.",
+    ].join("\n");
+
+    let seenReq = null;
+    const res = await runCritiqueTool(
+      {
+        content: shortlist,
+        lenses: ["correctness", "hallucination", "scope_drift"],
+        target: "local",
+        tier: "deep",
+      },
+      {
+        config,
+        candidates: [makeLocalCandidate()],
+        hardware: { accelerator: "cpu-only", gpu_count: 0, gpus: [] },
+        deps: {
+          callLlm: async (req) => {
+            seenReq = req;
+            return {
+              ok: true,
+              model: req.model,
+              text: JSON.stringify({
+                verdict: "VERIFIED_WITH_CAVEATS",
+                summary: "Shortlist contains VRAM and license verification caveats.",
+                findings: [
+                  {
+                    severity: "P1",
+                    lens: "correctness",
+                    location: "c059",
+                    claim: "19.4 GB baseline exceeds 12 GB RTX 5070 VRAM without quantization.",
+                    evidence: "19.4 GB video model baseline proposed for a 12 GB RTX 5070",
+                    patch_guidance: "Specify quantized footprint or offload plan.",
+                  },
+                  {
+                    severity: "P2",
+                    lens: "hallucination",
+                    location: "c061",
+                    claim: "Per-repo license check is missing.",
+                    evidence: "without per-repo license verification",
+                    patch_guidance: "Verify LICENSE file in each repo.",
+                  },
+                ],
+              }),
+              usage: { promptTokens: 80, completionTokens: 60 },
+              estimatedCostUsd: 0,
+              latencyMs: 10,
+            };
+          },
+        },
+      }
+    );
+
+    assert.ok(seenReq.systemPrompt.includes(CALIBRATION_LINE));
+    assert.match(seenReq.systemPrompt, /Prose \/ Proposal \/ Research Shortlist Caveat Checklist/i);
+    assert.equal(seenReq.reasoningEffort, "medium");
+    assert.equal(res.verdict, "VERIFIED_WITH_CAVEATS");
+    assert.equal(res.findings.length, 2);
+    assert.equal(res.findings[0].anchored, true);
+    assert.equal(res.findings[1].anchored, true);
+  });
+});

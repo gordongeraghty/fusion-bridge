@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { isOfflineMode } from "../safety/offline.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
@@ -116,6 +118,92 @@ function getOpenAiV1BaseUrl(rawUrl) {
   }
 }
 
+/**
+ * Parses a llama.cpp `--models-preset` INI file, merging `[*]` defaults into each model section.
+ * Returns null if the path is empty or does not exist.
+ */
+export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
+  if (!presetPath || typeof presetPath !== "string" || !fsImpl.existsSync(presetPath)) {
+    return null;
+  }
+  let raw = "";
+  try {
+    raw = String(fsImpl.readFileSync(presetPath, "utf8") ?? "");
+  } catch {
+    return null;
+  }
+
+  const rawSections = new Map();
+  let current = null;
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(";") || line.startsWith("#")) {
+      continue;
+    }
+    const sectionMatch = /^\[([^\]]+)\]$/.exec(line);
+    if (sectionMatch) {
+      current = sectionMatch[1].trim();
+      if (!rawSections.has(current)) {
+        rawSections.set(current, {});
+      }
+      continue;
+    }
+    if (current === null) {
+      continue;
+    }
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) {
+      continue;
+    }
+    const key = line.slice(0, eqIdx).trim().toLowerCase();
+    const val = line.slice(eqIdx + 1).trim();
+    rawSections.get(current)[key] = val;
+  }
+
+  const defaults = rawSections.get("*") || {};
+  const presetDir = path.dirname(presetPath);
+  const sections = {};
+
+  for (const [sectionName, sectionVals] of rawSections.entries()) {
+    if (sectionName === "*") continue;
+    const vals = { ...defaults, ...sectionVals };
+    const model = String(vals.model ?? "").trim();
+    const mmproj = String(vals.mmproj ?? "").trim();
+    let mmprojExists = false;
+    if (mmproj) {
+      const resolvedMmproj = path.isAbsolute(mmproj) ? mmproj : path.resolve(presetDir, mmproj);
+      try {
+        mmprojExists = Boolean(fsImpl.existsSync(resolvedMmproj));
+      } catch {
+        mmprojExists = false;
+      }
+    }
+    const cpuMoe = /^(1|true|yes|on)$/i.test(String(vals["cpu-moe"] ?? ""));
+    const nGpuLayers = String(vals["n-gpu-layers"] ?? "").trim();
+    const cpuOffload = Boolean(
+      cpuMoe ||
+        /^auto$/i.test(nGpuLayers) ||
+        vals["n-cpu-moe"] !== undefined ||
+        vals["override-tensor"] !== undefined ||
+        nGpuLayers === "0"
+    );
+    const parsedCtx = Number(vals["ctx-size"]);
+    const ctxSize = Number.isInteger(parsedCtx) && parsedCtx > 0 ? parsedCtx : undefined;
+
+    sections[sectionName] = {
+      model,
+      mmproj,
+      mmproj_exists: mmprojExists,
+      cpu_moe: cpuMoe,
+      n_gpu_layers: nGpuLayers,
+      cpu_offload: cpuOffload,
+      ...(ctxSize !== undefined ? { ctx_size: ctxSize } : {}),
+    };
+  }
+
+  return { presetPath, sections };
+}
+
 function buildCandidateTargets(config, includeStandardDefaults = true) {
   const configured = Array.isArray(config?.local_backends) ? config.local_backends : [];
   const disabledIds = new Set();
@@ -145,6 +233,8 @@ function buildCandidateTargets(config, includeStandardDefaults = true) {
         typeof entry.num_ctx === "number" && Number.isInteger(entry.num_ctx) && entry.num_ctx > 0
           ? entry.num_ctx
           : 32768,
+      llama_models_preset:
+        typeof entry.llama_models_preset === "string" ? entry.llama_models_preset.trim() : "",
     });
   }
 
@@ -257,22 +347,46 @@ function extractOllamaShowCapabilities(modelId, showData, fallbackCtx) {
   };
 }
 
-function extractOpenAiModelDescriptor(rawModel, fallbackCtx) {
+function extractOpenAiModelDescriptor(
+  rawModel,
+  fallbackCtx,
+  { backend = "", presetSection = null, hasPreset = false } = {}
+) {
   const id = String(rawModel?.id ?? rawModel?.name ?? "").trim();
-  let hasVision = VISION_NAME_HINT_RE.test(id);
+  const normalizedBackend = String(backend || "").toLowerCase();
+  const isLlamaServer = normalizedBackend === "llama-server" || normalizedBackend === "llamacpp";
+
+  let explicitApiVision = false;
   let hasTools = Boolean(rawModel?.tools ?? rawModel?.capabilities?.tools ?? true);
 
   if (Array.isArray(rawModel?.modalities)) {
     const mods = rawModel.modalities.map((m) => String(m).toLowerCase());
     if (mods.includes("image") || mods.includes("vision")) {
-      hasVision = true;
+      explicitApiVision = true;
     }
   }
-  if (rawModel?.capabilities?.vision === true || rawModel?.architecture?.modality?.includes?.("image")) {
-    hasVision = true;
+  if (
+    rawModel?.capabilities?.vision === true ||
+    rawModel?.architecture?.modality?.includes?.("image") ||
+    rawModel?.meta?.multimodal === true
+  ) {
+    explicitApiVision = true;
   }
   if (rawModel?.capabilities?.tools === false) {
     hasTools = false;
+  }
+
+  let hasVision;
+  let visionNote;
+  if (isLlamaServer) {
+    hasVision = Boolean(explicitApiVision || (hasPreset && presetSection?.mmproj_exists));
+    if (!hasVision && VISION_NAME_HINT_RE.test(id)) {
+      visionNote = presetSection?.mmproj
+        ? "Configured mmproj file not found on disk."
+        : "No mmproj projector configured in llama_models_preset.";
+    }
+  } else {
+    hasVision = Boolean(explicitApiVision || VISION_NAME_HINT_RE.test(id));
   }
 
   const candidateCtx =
@@ -287,12 +401,15 @@ function extractOpenAiModelDescriptor(rawModel, fallbackCtx) {
       : fallbackCtx;
 
   const sizeBytes = Number(rawModel?.size ?? rawModel?.meta?.size ?? 0);
-  const vramMib =
+  const fileSizeMib =
+    Number.isFinite(sizeBytes) && sizeBytes > 0
+      ? Math.ceil(sizeBytes / (1024 * 1024))
+      : undefined;
+  const explicitVramMib =
     typeof rawModel?.vram_mib === "number" && Number.isFinite(rawModel.vram_mib) && rawModel.vram_mib > 0
       ? Math.round(rawModel.vram_mib)
-      : Number.isFinite(sizeBytes) && sizeBytes > 0
-        ? Math.ceil(sizeBytes / (1024 * 1024))
-        : undefined;
+      : undefined;
+  const vramMib = isLlamaServer ? explicitVramMib : (explicitVramMib ?? fileSizeMib);
   const residentInVram = rawModel?.status?.value === "loaded" || Boolean(rawModel?.resident_in_vram);
 
   return {
@@ -301,11 +418,14 @@ function extractOpenAiModelDescriptor(rawModel, fallbackCtx) {
     modalities: hasVision ? ["text", "image"] : ["text"],
     vision: hasVision,
     supports_vision: hasVision,
+    ...(visionNote ? { vision_note: visionNote } : {}),
     tools: hasTools,
     supports_tools: hasTools,
     context_window: contextWindow,
     num_ctx: contextWindow,
     ...(vramMib !== undefined ? { vram_mib: vramMib } : {}),
+    ...(fileSizeMib !== undefined ? { file_size_mib: fileSizeMib } : {}),
+    ...(presetSection?.cpu_offload ? { cpu_offload: true } : {}),
     resident_in_vram: residentInVram,
     locality: "local",
     cost_tier: "free",
@@ -367,6 +487,7 @@ async function probeSingleLocalTarget(target, options) {
     parentSignal,
     useNegativeCache = true,
     fetchImpl,
+    fsImpl = fs,
     timeoutMs = 1200,
     negativeCacheTtlMs = DEFAULT_NEGATIVE_CACHE_TTL_MS,
   } = options;
@@ -571,12 +692,23 @@ async function probeSingleLocalTarget(target, options) {
         ? data.models
         : [];
 
+    const preset = target.llama_models_preset
+      ? parseLlamaModelsPreset(target.llama_models_preset, { fsImpl })
+      : null;
+
     const models = rawModels
       .filter((item) => {
         const id = String(item?.id ?? item?.name ?? "").trim();
         return id.length > 0 && !EXCLUDED_LOCAL_MODEL_RE.test(id);
       })
-      .map((item) => extractOpenAiModelDescriptor(item, target.num_ctx));
+      .map((item) => {
+        const id = String(item?.id ?? item?.name ?? "").trim();
+        return extractOpenAiModelDescriptor(item, target.num_ctx, {
+          backend: target.backend,
+          presetSection: preset?.sections?.[id] ?? null,
+          hasPreset: Boolean(preset),
+        });
+      });
 
     return buildEndpointSummary(target, {
       reachable: true,

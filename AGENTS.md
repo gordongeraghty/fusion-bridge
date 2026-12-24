@@ -59,3 +59,4 @@ Layer 1 runs deterministically in code before any external request leaves the ma
 - **Use `/cross-critique` (`skills/cross-critique/SKILL.md`)** before finalizing risky diffs, security-sensitive changes, or design specs.
 - **Use `/fusion-stats` (`skills/fusion-stats/SKILL.md`)** to inspect session/all-time dollar savings, context avoided, and model attribution.
 - **Use `@repo-scout` and `@test-runner` (`agents/`)** for read-only codebase exploration and narrow verification runs without polluting the main context window.
+- **Coordinator-mediated `fusion_fanout`:** If a host's swarm workers do not inherit `fusion_*` MCP tool declarations, execute `fusion_fanout` directly from the coordinator (which owns the live plugin MCP connection) rather than spawning raw Node stdio bypass scripts.

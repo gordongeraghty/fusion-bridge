@@ -19,13 +19,33 @@ const LENS_INSTRUCTIONS = {
 
 const VALID_SEVERITIES = new Set(["P0", "P1", "P2"]);
 
-function buildCritiqueSystemPrompt(lenses) {
+const CODE_OR_DIFF_RE =
+  /^diff --git /m;
+const HUNK_HEADER_RE =
+  /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
+const PLUS_FILE_HEADER_RE =
+  /^\+\+\+ b\//m;
+const STRONG_CODE_SYNTAX_RE =
+  /\b(?:export\s+(?:async\s+)?(?:function|const|class|default)|import\s+.+\s+from\s+|function\s+\w+\s*\(|class\s+\w+\s*\{|def\s+\w+\s*\()/m;
+
+function isCodeOrDiffArtifact(content) {
+  const text = String(content || "");
+  if (!text.trim()) return false;
+  return (
+    CODE_OR_DIFF_RE.test(text) ||
+    HUNK_HEADER_RE.test(text) ||
+    PLUS_FILE_HEADER_RE.test(text) ||
+    STRONG_CODE_SYNTAX_RE.test(text)
+  );
+}
+
+function buildCritiqueSystemPrompt(lenses, { isProseArtifact = false } = {}) {
   const activeLenses =
     Array.isArray(lenses) && lenses.length > 0 ? lenses : ["correctness", "security"];
 
   const lensLines = activeLenses.map((l) => `- ${l}: ${LENS_INSTRUCTIONS[l] || l}`).join("\n");
 
-  return [
+  const lines = [
     "You are an adversarial staff-level refutation critic inside a multi-model verification harness.",
     "Try to refute the supplied artifact using ONLY the active lenses below and concrete evidence from the supplied text.",
     "Active Refutation Lenses:",
@@ -51,7 +71,21 @@ function buildCritiqueSystemPrompt(lenses) {
     "- Use REFUTED if any P0 critical defect, security vulnerability, or factual refutation is found.",
     "- Use VERIFIED_WITH_CAVEATS if only P1/P2 issues or unverified assumptions remain.",
     "- Use VERIFIED only when no defects are found under the active lenses.",
-  ].join("\n");
+  ];
+
+  if (isProseArtifact) {
+    lines.push(
+      "",
+      "Prose / Proposal / Research Shortlist Caveat Checklist:",
+      "1. Hardware, VRAM, quantization, or budget mismatches (e.g., baseline model size vs target GPU VRAM).",
+      "2. License, privacy, compliance, or per-repo verification gaps.",
+      "3. Unverified claims, social/reel hype, or missing benchmark/primary-source evidence.",
+      "4. Duplicate, superseded, or already-shipped items.",
+      "Cite the exact item ID, heading, or verbatim quoted phrase in `location` and `evidence`, and return VERIFIED_WITH_CAVEATS with concrete P1/P2 findings whenever such caveats exist in the artifact."
+    );
+  }
+
+  return lines.join("\n");
 }
 
 function extractJsonCandidate(rawText) {
@@ -617,7 +651,8 @@ async function runSinglePoolCritique({
   geminiCacheControlMode = null,
   runtime,
 }) {
-  const systemPrompt = buildCritiqueSystemPrompt(lenses);
+  const isProseArtifact = Boolean(content && !isCodeOrDiffArtifact(content));
+  const systemPrompt = buildCritiqueSystemPrompt(lenses, { isProseArtifact });
   const task = `Critique the artifact under lenses [${lenses.join(", ")}] and return strict JSON.`;
 
   const routed = await routeAndExecute(
@@ -633,6 +668,7 @@ async function runSinglePoolCritique({
       escalate: Boolean(escalate),
       targetLocality,
       responseFormat: "json",
+      ...(tier === "deep" && isProseArtifact ? { reasoningEffort: "medium" } : {}),
       ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
       filePathsCount,
       offloadedFileBytes,

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { DEFAULT_CONFIG } from "../src/contracts/config_schema.mjs";
@@ -506,4 +509,151 @@ test("Phase 2: probes cross-OS battery state, GPU temp, and enforces resident-aw
     ).ok,
     true
   );
+});
+
+test("T01: resident/cpu-offload MoE model passes headroom on 12 GB GPU and llama-server meta.size maps to file_size_mib", async () => {
+  const rtx5070Hot = {
+    accelerator: "nvidia",
+    gpu_count: 1,
+    unified_memory: false,
+    total_vram_mib: 12231,
+    free_vram_mib: 1925,
+    free_ram_mib: 16384,
+    gpu_utilization_pct: 12,
+  };
+
+  assert.equal(
+    checkHardwareHeadroom(rtx5070Hot, DEFAULT_CONFIG, {
+      requiredVramMib: 16283,
+      modelResident: true,
+      serverAlreadyHot: true,
+    }).ok,
+    true
+  );
+  assert.equal(
+    checkHardwareHeadroom(rtx5070Hot, DEFAULT_CONFIG, {
+      requiredVramMib: 16283,
+      cpuOffload: true,
+      serverAlreadyHot: true,
+    }).ok,
+    true
+  );
+
+  // llama-server /v1/models meta.size must NOT become required vram_mib
+  clearEndpointCache();
+  const cfg = {
+    local_backends: [
+      {
+        id: "llama-server",
+        backend: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        enabled: true,
+        num_ctx: 65536,
+      },
+    ],
+  };
+  const eps = await probeLocalEndpoints(cfg, {
+    includeStandardDefaults: false,
+    useNegativeCache: false,
+    fetchImpl: async () =>
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "gemma4-26b",
+              status: { value: "loaded" },
+              meta: { n_ctx_train: 65536, size: 16283 * 1024 * 1024 },
+            },
+          ],
+        }),
+        { status: 200 }
+      ),
+  });
+  const model = eps[0].models[0];
+  assert.equal(model.vram_mib, undefined);
+  assert.equal(model.file_size_mib, 16283);
+  assert.equal(model.resident_in_vram, true);
+});
+
+test("T02: llama-server vision capability requires real mmproj in llama_models_preset (no regex false positive)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-t02-"));
+  try {
+    const iniNoMmproj = path.join(dir, "no-mmproj.ini");
+    fs.writeFileSync(
+      iniNoMmproj,
+      [
+        "[*]",
+        "flash-attn = on",
+        "[gemma4-26b]",
+        "model = C:/models/gemma4-26b.gguf",
+        "cpu-moe = true",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const mmprojPath = path.join(dir, "mmproj.gguf");
+    fs.writeFileSync(mmprojPath, Buffer.from("gguf-stub"));
+    const iniWithMmproj = path.join(dir, "with-mmproj.ini");
+    fs.writeFileSync(
+      iniWithMmproj,
+      [
+        "[gemma4-26b]",
+        "model = C:/models/gemma4-26b.gguf",
+        `mmproj = ${mmprojPath.replace(/\\/g, "/")}`,
+        "cpu-moe = true",
+      ].join("\n"),
+      "utf8"
+    );
+
+    const mockFetch = async () =>
+      new Response(
+        JSON.stringify({ data: [{ id: "gemma4-26b", meta: { n_ctx_train: 65536 } }] }),
+        { status: 200 }
+      );
+
+    clearEndpointCache();
+    const withoutProj = await probeLocalEndpoints(
+      {
+        local_backends: [
+          {
+            id: "llama-server",
+            backend: "llama-server",
+            base_url: "http://127.0.0.1:8080/v1",
+            enabled: true,
+            num_ctx: 65536,
+            llama_models_preset: iniNoMmproj,
+          },
+        ],
+      },
+      { includeStandardDefaults: false, useNegativeCache: false, fetchImpl: mockFetch }
+    );
+    assert.equal(withoutProj[0].models[0].vision, false);
+    assert.equal(withoutProj[0].models[0].supports_vision, false);
+    assert.deepEqual(withoutProj[0].models[0].modalities, ["text"]);
+    assert.match(withoutProj[0].models[0].vision_note || "", /mmproj/i);
+    assert.equal(withoutProj[0].models[0].cpu_offload, true);
+
+    clearEndpointCache();
+    const withProj = await probeLocalEndpoints(
+      {
+        local_backends: [
+          {
+            id: "llama-server",
+            backend: "llama-server",
+            base_url: "http://127.0.0.1:8080/v1",
+            enabled: true,
+            num_ctx: 65536,
+            llama_models_preset: iniWithMmproj,
+          },
+        ],
+      },
+      { includeStandardDefaults: false, useNegativeCache: false, fetchImpl: mockFetch }
+    );
+    assert.equal(withProj[0].models[0].vision, true);
+    assert.equal(withProj[0].models[0].supports_vision, true);
+    assert.deepEqual(withProj[0].models[0].modalities, ["text", "image"]);
+    assert.equal(withProj[0].models[0].vision_note, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
