@@ -77,13 +77,12 @@ Use `fusion_delegate` and `fusion_fanout` to peel off bounded subtasks to `$0.00
   2. Confirm referenced file paths, symbols, and APIs against the real workspace.
   3. Before accepting any generated code or edits, run the narrowest real test, lint, or typecheck command and observe actual output.
 
-## 5. Single-GPU Vision Batching & Zero-Swap Phases (12 GB RTX 5070)
+## 5. Image Batches on a Single GPU
 
-- **Two-phase ordering (zero unexpected swaps):** Finish all `tier: "fast"` (`gemma4-26b`) calls in Phase A before invoking **one** `tier: "deep"` (`qwen3.8-27b`, no vision) `fusion_critique` in Phase B.
-- **Vision tool & batching:** `fusion_fanout` does not forward `images` arrays yet; call `fusion_delegate` directly with `modality: "image"`, `confidentiality: "local_only"`:
-  - `4-up` warm batches for broad sweeps (~`23s` median / `~5.9s`/image).
-  - `1-up` solo calls for dense charts, URL lists, or exact metric reads (~`11s`).
-  - Treat `gemma4-26b` as an **extractor**, not the final judge: verify dense numbers and portfolio priority in the coordinator/verifier.
-- **Avoid `gemma4-12b` for dense text/charts** (observed `ECONNRESET` on swap and garbled numbers). Never run Ollama concurrently with `llama-server`.
-- **Workspace image staging:** `path_guard` checks `mustExist` before `withinApprovedRoot`. Probe with an existing non-text file (e.g. `assets/logo.svg` → `BINARY_FILE_REJECTED`) before staging large image sets inside the server's `cwd`; delete temp staging immediately after Phase A.
-- **Private/client images:** Isolate solo with a redaction-only prompt and persist only a redacted stub before synthesis or critique.
+- With the default single-model `llama-server`, finish all `tier: "fast"` calls first, then make one `tier: "deep"` critique. Every change of model reloads it.
+- Pass `images` on `fusion_delegate`, or on each `fusion_fanout` item in delegate mode. On a host with one GPU, fanout runs local items one at a time.
+- Send about four images per item for a broad sweep. Send dense charts, URL lists, and exact numbers one image at a time.
+- Use a small vision model to extract text, not to judge. Check its numbers yourself.
+- Do not run Ollama and `llama-server` at the same time on one GPU.
+- Image paths must be inside an approved workspace folder. If you copy images in, delete the copies when you finish.
+- Send private images alone, with `confidentiality: "local_only"`, and keep only a redacted summary.

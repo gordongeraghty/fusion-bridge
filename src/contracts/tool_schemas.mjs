@@ -86,6 +86,39 @@ function toolOutputSchema(properties) {
   };
 }
 
+const IMAGES_SCHEMA = {
+  type: "array",
+  minItems: 0,
+  maxItems: 16,
+  description:
+    "Image inputs. Give each image as a local path inside the workspace, or as base64 data with mime_type. When images are present and modality is not set, modality becomes image.",
+  items: {
+    type: "object",
+    additionalProperties: false,
+    description: "Single image attachment specified by workspace path or base64 data.",
+    properties: {
+      path: {
+        type: "string",
+        minLength: 1,
+        maxLength: 4096,
+        description: "Local image file path inside the approved workspace roots.",
+      },
+      data: {
+        type: "string",
+        minLength: 1,
+        maxLength: 25000000,
+        description: "Base64 image data. Use it in place of path.",
+      },
+      mime_type: {
+        type: "string",
+        minLength: 3,
+        maxLength: 256,
+        description: "Image MIME type, for example image/png. It must match the image data.",
+      },
+    },
+  },
+};
+
 export const TOOLS = deepFreeze([
   {
     name: "fusion_status",
@@ -240,38 +273,7 @@ export const TOOLS = deepFreeze([
           description:
             "The continuation_id from an earlier call. It adds that session's prior turns as context. The session keeps the strictest confidentiality tier used so far. Handles stay in memory for 30 minutes and are lost when the server stops.",
         },
-        images: {
-          type: "array",
-          minItems: 0,
-          maxItems: 16,
-          description:
-            "Image inputs. Give each image as a local path inside the workspace, or as base64 data with mime_type. When images are present and modality is not set, modality becomes image.",
-          items: {
-            type: "object",
-            additionalProperties: false,
-            description: "Single image attachment specified by workspace path or base64 data.",
-            properties: {
-              path: {
-                type: "string",
-                minLength: 1,
-                maxLength: 4096,
-                description: "Local image file path inside the approved workspace roots.",
-              },
-              data: {
-                type: "string",
-                minLength: 1,
-                maxLength: 25000000,
-                description: "Base64 image data. Use it in place of path.",
-              },
-              mime_type: {
-                type: "string",
-                minLength: 3,
-                maxLength: 256,
-                description: "Image MIME type, for example image/png. It must match the image data.",
-              },
-            },
-          },
-        },
+        images: IMAGES_SCHEMA,
         modality: {
           type: "string",
           enum: [...DELEGATE_MODALITIES],
@@ -534,6 +536,11 @@ export const TOOLS = deepFreeze([
                 enum: [...ROUTING_TIERS],
                 description: "Capability tier for this item. Default: deep in critique mode, auto in delegate mode.",
               },
+              images: {
+                ...IMAGES_SCHEMA,
+                description:
+                  "Delegate mode only: image inputs for this item. Give each image as a local path inside the workspace, or as base64 data with mime_type. Use paths for large batches, because base64 images stay in memory for the whole call.",
+              },
             },
           },
         },
@@ -553,7 +560,7 @@ export const TOOLS = deepFreeze([
           minimum: 1,
           maximum: 32,
           description:
-            "Maximum items that run at the same time. Default 4. fusion-bridge lowers it to protect hardware: 8 for cloud, 1 for local on hosts with one GPU or no GPU, and the GPU count on multi-GPU hosts.",
+            "Maximum items that run at the same time. Default 4. fusion-bridge lowers it to protect hardware: 8 for cloud, 1 for local on hosts with one GPU or no GPU, and the GPU count on multi-GPU hosts. Calls with images use the local limit.",
         },
       },
     },

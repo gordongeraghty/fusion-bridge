@@ -67,7 +67,7 @@ Runs cross-family code or spec reviews with JSON arbitration (`VERIFIED`, `VERIF
 
 ### `fusion_fanout`
 
-Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs in parallel on cloud or multi-GPU hosts, and one by one (`effective_concurrency: 1`) on single-GPU hosts to prevent out-of-memory errors.
+Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs in parallel on cloud or multi-GPU hosts, and one by one (`effective_concurrency: 1`) on single-GPU hosts to prevent out-of-memory errors. Items accept `images` in `delegate` mode, up to 16 per item, and calls with images run at the local concurrency limit.
 
 - Required: `items` (array of `{ id, task }` or critique items).
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.

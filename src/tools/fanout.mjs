@@ -1,5 +1,6 @@
 import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
+import { normalizeImageAttachments } from "../providers/llm_client.mjs";
 import { computeSafeFanoutConcurrency, runBoundedFanout } from "../router/queue.mjs";
 import { arbitrateCritiques, runCritiqueTool } from "./critique.mjs";
 import { runDelegateTool } from "./delegate.mjs";
@@ -38,9 +39,11 @@ export async function runFanoutTool(args = {}, runtime = {}) {
   const probeHwImpl = deps.probeHardware || probeHardware;
   const hardware = providedHardware ?? (await probeHwImpl({ signal }));
   const effectiveLocality = inferFanoutLocality(config, runtime);
+  // Images are blocked from cloud by default, so they can all land on one local GPU.
+  const hasImageItems = mode === "delegate" && items.some((it) => it?.images?.length > 0);
   const effectiveConcurrency = computeSafeFanoutConcurrency({
     requestedConcurrency: max_concurrency,
-    locality: effectiveLocality,
+    locality: hasImageItems ? "local" : effectiveLocality,
     hardware,
   });
 
@@ -53,7 +56,11 @@ export async function runFanoutTool(args = {}, runtime = {}) {
 
   const runSingleItem = async (item, index, extraOpts = {}) => {
     const itemId = item.id || `item-${index + 1}`;
+    const hasImages = item.images?.length > 0;
     if (mode === "critique") {
+      if (hasImages) {
+        throw new Error("images need delegate mode");
+      }
       const res = await runCritiqueTool(
         {
           content: item.content || item.task || "",
@@ -68,6 +75,15 @@ export async function runFanoutTool(args = {}, runtime = {}) {
       return { id: itemId, ...res };
     }
 
+    if (hasImages) {
+      // Checked here because a rejection inside callLlm counts against the backend's circuit breaker.
+      const { deps = {}, pathGuardOptions } = itemRuntime;
+      normalizeImageAttachments(
+        item.images,
+        pathGuardOptions && !deps.pathGuardOptions ? { ...deps, pathGuardOptions } : deps
+      );
+    }
+
     const res = await runDelegateTool(
       {
         task: item.task || "Process the provided content.",
@@ -75,6 +91,7 @@ export async function runFanoutTool(args = {}, runtime = {}) {
         context,
         tier: item.tier || "auto",
         confidentiality,
+        ...(hasImages ? { images: item.images } : {}),
       },
       itemRuntime
     );

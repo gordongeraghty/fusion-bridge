@@ -8,11 +8,12 @@ import vm from "node:vm";
 import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { clearEndpointCache, probeLocalEndpoints } from "../src/discovery/endpoints.mjs";
 import { createMcpServer, startMcpServer } from "../src/mcp/server.mjs";
-import { validateToolOutput } from "../src/contracts/tool_schemas.mjs";
+import { TOOL_SCHEMAS, validateToolArguments, validateToolOutput } from "../src/contracts/tool_schemas.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
-import { callLlm } from "../src/providers/llm_client.mjs";
+import { callLlm, normalizeImageAttachments } from "../src/providers/llm_client.mjs";
 import { arbitrateCritiques, parseCritiqueVerdict, runCritiqueTool } from "../src/tools/critique.mjs";
 import { runDispatchTool } from "../src/tools/dispatch.mjs";
+import { runFanoutTool } from "../src/tools/fanout.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
 function makeTempDir(prefix) {
@@ -2119,4 +2120,189 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe("fusion_fanout image items", () => {
+  const png = (tail) =>
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, tail]).toString("base64");
+  const image = (tail) => ({ data: png(tail), mime_type: "image/png" });
+  const localCandidates = () => makeMockCandidates().filter((c) => c.locality === "local");
+
+  // The fake checks images as the real callLlm does, so a bad image reaching it counts as a backend failure.
+  function makeRuntime(dir, overrides = {}) {
+    const calls = [];
+    let inFlight = 0;
+    const state = { calls, peak: 0 };
+    state.runtime = {
+      config: validateConfig({ active_preset: "local-only" }).config,
+      candidates: localCandidates(),
+      ledger: createLedger({ configDir: dir }),
+      hardware: COMPACT_STATUS_HARDWARE,
+      pathGuardOptions: { allowedRoots: [dir], baseDir: dir },
+      deps: {
+        callLlm: async (req, deps) => {
+          normalizeImageAttachments(req.images, deps);
+          calls.push(req);
+          inFlight += 1;
+          state.peak = Math.max(state.peak, inFlight);
+          await new Promise((r) => setTimeout(r, 15));
+          inFlight -= 1;
+          return {
+            ok: true,
+            model: req.model,
+            text: JSON.stringify({ verdict: "VERIFIED", summary: "ok", findings: [] }),
+            usage: { promptTokens: 10, completionTokens: 5 },
+            estimatedCostUsd: 0,
+            latencyMs: 15,
+          };
+        },
+      },
+      ...overrides,
+    };
+    return state;
+  }
+
+  async function withDir(fn) {
+    const dir = makeTempDir("fusion-fanout-img-");
+    try {
+      await fn(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("accepts item images with the same shape as fusion_delegate and rejects unknown keys", () => {
+    const ok = validateToolArguments("fusion_fanout", { items: [{ task: "t", images: [image(1)] }] });
+    assert.equal(ok.ok, true, JSON.stringify(ok.errors));
+    const bad = validateToolArguments("fusion_fanout", {
+      items: [{ task: "t", images: [{ path: "a.png", extra: true }] }],
+    });
+    assert.equal(bad.ok, false);
+    assert.match(JSON.stringify(bad.errors), /extra/);
+
+    const { description: fanoutDesc, ...fanoutShape } =
+      TOOL_SCHEMAS.fusion_fanout.inputSchema.properties.items.items.properties.images;
+    const { description: delegateDesc, ...delegateShape } =
+      TOOL_SCHEMAS.fusion_delegate.inputSchema.properties.images;
+    assert.deepEqual(fanoutShape, delegateShape);
+    assert.match(fanoutDesc, /Delegate mode only/);
+    assert.notEqual(fanoutDesc, delegateDesc);
+  });
+
+  it("gives each delegate item only its own images", () =>
+    withDir(async (dir) => {
+      const state = makeRuntime(dir);
+      const res = await runFanoutTool(
+        {
+          items: [
+            { id: "a", task: "task-a", images: [image(1)] },
+            { id: "b", task: "task-b", images: [image(2)] },
+            { id: "c", task: "task-c" },
+          ],
+        },
+        state.runtime
+      );
+      assert.equal(res.succeeded, 3, JSON.stringify(res.items));
+      const imagesFor = (task) => state.calls.find((c) => c.userPrompt.includes(task)).images;
+      assert.deepEqual(imagesFor("task-a"), [image(1)]);
+      assert.deepEqual(imagesFor("task-b"), [image(2)]);
+      assert.deepEqual(imagesFor("task-c"), []);
+    }));
+
+  it("fails only the item whose image path is outside the workspace", () =>
+    withDir((dir) =>
+      withDir(async (outside) => {
+        const outsidePng = path.join(outside, "x.png");
+        fs.writeFileSync(outsidePng, Buffer.from(png(3), "base64"));
+        fs.writeFileSync(path.join(dir, "ok.png"), Buffer.from(png(1), "base64"));
+        const state = makeRuntime(dir);
+        const res = await runFanoutTool(
+          {
+            items: [
+              { id: "a", task: "task-a", images: [{ path: "ok.png" }] },
+              { id: "out", task: "task-out", images: [{ path: outsidePng }] },
+              { id: "c", task: "task-c" },
+            ],
+          },
+          state.runtime
+        );
+        assert.deepEqual(res.items.map((i) => i.ok), [true, false, true]);
+        assert.match(res.items[1].error, /Image path rejected/);
+      })
+    ));
+
+  it("keeps rejected images from opening the circuit breaker for later items", () =>
+    withDir(async (dir) => {
+      const state = makeRuntime(dir);
+      const bad = (id) => ({ id, task: id, images: [{ path: `${id}-missing.png` }] });
+      const res = await runFanoutTool(
+        { items: [bad("b1"), bad("b2"), bad("b3"), { id: "good", task: "good", images: [image(1)] }] },
+        state.runtime
+      );
+      assert.deepEqual(res.items.map((i) => i.ok), [false, false, false, true], JSON.stringify(res.items));
+      assert.equal(state.calls.length, 1);
+    }));
+
+  it("fails an image item in critique mode and still runs the others", () =>
+    withDir(async (dir) => {
+      const state = makeRuntime(dir);
+      const res = await runFanoutTool(
+        {
+          items: [
+            { id: "img", lens: "security", content: "const a = 1;", images: [image(1)] },
+            { id: "txt", lens: "correctness", content: "const b = 2;" },
+          ],
+        },
+        state.runtime
+      );
+      assert.equal(res.mode, "critique");
+      assert.deepEqual(res.items.map((i) => i.ok), [false, true]);
+      assert.match(res.items[0].error, /images need delegate mode/);
+      assert.equal(state.calls.length, 1);
+      assert.ok(state.calls[0].userPrompt.includes("const b = 2;"));
+    }));
+
+  it("applies confidentiality to every image item", () =>
+    withDir(async (dir) => {
+      const config = validateConfig({ active_preset: "budget-hybrid", allow_cloud_images: true }).config;
+      const run = async (confidentiality, candidates = makeMockCandidates()) => {
+        const state = makeRuntime(dir, { config, candidates });
+        const res = await runFanoutTool(
+          {
+            confidentiality,
+            items: [1, 2].map((n) => ({ id: `i${n}`, task: `t${n}`, tier: "deep", images: [image(n)] })),
+          },
+          state.runtime
+        );
+        return { res, localities: state.calls.map((c) => c.locality) };
+      };
+      for (const confidentiality of ["public", "internal"]) {
+        assert.deepEqual((await run(confidentiality)).localities, ["cloud", "cloud"]);
+      }
+      assert.deepEqual((await run("local_only")).localities, ["local", "local"]);
+
+      const cloudOnly = makeMockCandidates().filter((c) => c.locality === "cloud");
+      const blocked = await run("local_only", cloudOnly);
+      assert.equal(blocked.res.failed, 2);
+      assert.deepEqual(blocked.localities, []);
+    }));
+
+  it("runs image calls at the local concurrency limit in cloud privacy mode", () =>
+    withDir(async (dir) => {
+      const config = validateConfig({ active_preset: "cloud-multi-model" }).config;
+      const run = async (extra) => {
+        const state = makeRuntime(dir, { config, candidates: makeMockCandidates() });
+        const res = await runFanoutTool(
+          { items: [1, 2, 3].map((n) => ({ id: `i${n}`, task: `t${n}`, ...extra })) },
+          state.runtime
+        );
+        assert.equal(res.succeeded, 3, JSON.stringify(res.items));
+        return { res, peak: state.peak };
+      };
+      const withImages = await run({ images: [image(1)] });
+      assert.equal(withImages.res.effective_concurrency, 1);
+      assert.equal(withImages.peak, 1);
+      assert.equal(withImages.res.provenance.locality, "cloud");
+      assert.equal((await run({})).res.effective_concurrency, 4);
+    }));
 });
