@@ -21,6 +21,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `services enable openrouter-free`, `groq-free`, and `nvidia-nim` now refuse to run over an entry whose model is not marked free. Before, they labelled the entry free but kept the paid model, which got past the $0 spend lock. `services disable` now changes only `enabled` in a cloud provider's entry; the $0 spend lock still applies when no paid provider is left. This fault was also only on `main`. If you ran these commands from `main`, check `cost_tier` and `frontier_cost_tier` too.
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
 - The compact `fusion_status` reply now stays under 4 KB when memory is low, the PC is on battery, or model names are long. It leaves out the oldest `recent_tasks` rows, then the least-used `by_model` rows, until it fits, and keeps at least one of each. A very long list of backends or adapters can still go over. The totals still count them, and `verbose: true` replies are unchanged.
+- The privacy page now lists the short-lived `llama-server-<port>.lock` file, which Fusion Bridge has written since v2.4.0.
 
 ## [2.4.1] - 2026-12-24
 

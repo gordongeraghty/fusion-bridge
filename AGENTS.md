@@ -74,4 +74,3 @@ Default five-state triage vocabulary (`needs-triage`, `needs-info`, `ready-for-a
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` at repo root and `docs/adr/`). See `docs/agents/domain.md`.
-a01bb3f (chore(agents): configure Matt Pocock engineering skills)
