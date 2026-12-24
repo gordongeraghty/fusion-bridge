@@ -508,29 +508,44 @@ export function createLocalManager(deps = {}) {
     });
   }
 
-  async function isServerExternallyBusy(entry, timeoutMs = 1000) {
-    if (!entry?.isLlamaRouter || !entry?.baseUrl) return false;
+  // Returns the parsed body, or null when there is no usable answer.
+  async function fetchProbeJson(url, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("Slots probe timeout")), timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
-      const res = await safeFetchImpl(`${getRootUrl(entry.baseUrl)}/slots`, {
-        method: "GET",
-        signal: controller.signal,
-      });
-      if (!res?.ok) return false;
-      const data = await res.json();
-      if (!Array.isArray(data)) return false;
-      return data.some(
+      const res = await safeFetchImpl(url, { method: "GET", signal: controller.signal });
+      return res?.ok ? await res.json() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function isServerExternallyBusy(entry, timeoutMs = 1000) {
+    if (!entry?.isLlamaRouter || !entry?.baseUrl) return false;
+    const rootUrl = getRootUrl(entry.baseUrl);
+    const list = await fetchProbeJson(`${rootUrl}/models`, timeoutMs);
+    if (!Array.isArray(list?.data)) return false;
+    if (list.data.some((model) => model?.status?.value === "loading")) return true;
+    for (const model of list.data) {
+      if (model?.status?.value !== "loaded") continue;
+      // Router mode needs the model name on /slots; autoload=false stops the probe from loading it.
+      const slots = await fetchProbeJson(
+        `${rootUrl}/slots?model=${encodeURIComponent(model.id)}&autoload=false`,
+        timeoutMs
+      );
+      // No answer counts as busy: a loaded model that stays silent is most likely working.
+      if (!Array.isArray(slots)) return true;
+      const processing = slots.some(
         (slot) =>
           slot?.is_processing === true ||
           (typeof slot?.state === "number" && slot.state > 0)
       );
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
+      if (processing) return true;
     }
+    return false;
   }
 
   function scheduleIdleStop(entry, idleStopMs) {
@@ -548,6 +563,8 @@ export function createLocalManager(deps = {}) {
           scheduleIdleStop(entry, delay);
           return;
         }
+        // A call may have started while the probe was waiting; it schedules its own idle stop.
+        if (entry.activeCalls > 0 || !entry.proc || entry.idleTimer) return;
         await stopEntryAsync(entry);
       }
     }, delay);

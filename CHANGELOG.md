@@ -16,6 +16,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 ### Fixed
 - `fusion-bridge services enable` and `services disable` now keep a cloud provider's `data_retention` and `enforce_zdr` settings, and no longer open a provider that was limited to public requests. This fault was only on `main`, never in an npm release. If you ran either command from `main`, check `data_retention`, `enforce_zdr`, and `public_only` in your `config.json`, because updating does not restore them.
 - `services enable openrouter-free`, `groq-free`, and `nvidia-nim` now refuse to run over an entry whose model is not marked free. Before, they labelled the entry free but kept the paid model, which got past the $0 spend lock. `services disable` now changes only `enabled` in a cloud provider's entry; the $0 spend lock still applies when no paid provider is left. This fault was also only on `main`. If you ran these commands from `main`, check `cost_tier` and `frontier_cost_tier` too.
+- Fusion Bridge no longer stops a shared local `llama-server` while another session is using it. Before, its check always failed when the server ran with a models preset.
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
 
 ## [2.4.1] - 2026-12-24
