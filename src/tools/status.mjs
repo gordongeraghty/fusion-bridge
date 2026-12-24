@@ -273,7 +273,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
         : {
             backend_id: c.backend_id,
             model: c.model,
-            vision: Array.isArray(c.modalities) && c.modalities.includes("image"),
+            ...(Array.isArray(c.modalities) && c.modalities.includes("image") ? { vision: true } : {}),
             locality: c.locality,
             tier: c.tier,
             reachable: c.reachable,
