@@ -11,6 +11,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 ### Fixed
 - `temperature` is no longer sent to Claude 4.7+, which rejects it with HTTP 400, or to OpenAI reasoning models, whose guide says to leave it out.
 - `gpt-6` and `claude-haiku` models are recognised as accepting images.
+- Sessions that start at the same time and use the same config folder now start one `llama-server` per port between them, not one each. A lock file in the config folder covers only the startup, and a lock left by a crashed session is recovered automatically.
 
 ## [2.3.1] - 2026-12-24
 
