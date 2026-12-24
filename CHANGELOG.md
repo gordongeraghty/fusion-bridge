@@ -12,6 +12,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server` (including any `backend` name except `ollama` on loopback port `8080` or `9931`), a wrong type, an out-of-range value, or a `kv_quant_k` and `kv_quant_v` mismatch without `cpu_only: true` now stops the config from loading. On other entries, bad values for these keys are still ignored.
 
 ### Fixed
+- `fusion-bridge services enable` and `services disable` now keep a cloud provider's `data_retention` and `enforce_zdr` settings, and no longer open a provider that was limited to public requests. This fault was only on `main`, never in an npm release. If you ran either command from `main`, check `data_retention`, `enforce_zdr`, and `public_only` in your `config.json`, because updating does not restore them.
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
 
 ## [2.4.1] - 2026-12-24

@@ -356,6 +356,8 @@ export function applyServiceBrickToggle(
     const isFree = brick.cost_tier === "free";
 
     next.cloud_providers[providerKey] = {
+      // Start from the user's entry, then apply the service's own rules.
+      ...prev,
       enabled: Boolean(enable),
       base_url: prev.base_url || brick.base_url,
       model: prev.model || brick.model,
@@ -366,15 +368,8 @@ export function applyServiceBrickToggle(
         ? "free"
         : prev.frontier_cost_tier || brick.frontier_cost_tier,
       // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
-      public_only: isFree
-        ? true
-        : prev.public_only !== undefined
-          ? Boolean(prev.public_only)
-          : brick.public_only,
-      ...(prev.context_window !== undefined ? { context_window: prev.context_window } : {}),
-      ...(prev.frontier_context_window !== undefined
-        ? { frontier_context_window: prev.frontier_context_window }
-        : {}),
+      // For the others, validateConfig works it out from data_retention and cost_tier if it is not set.
+      ...(isFree ? { public_only: true } : {}),
     };
 
     if (enable) {

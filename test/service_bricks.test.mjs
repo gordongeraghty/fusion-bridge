@@ -139,6 +139,65 @@ test("applyServiceBrickToggle enforces billing-tier isolation, public_only lock,
   assert.equal(afterDisablePaid.config.max_cost_usd, 0);
 });
 
+test("enabling or disabling a service keeps its data-retention settings", () => {
+  const toggle = (id, key, entry, enable) => {
+    const result = applyServiceBrickToggle({ cloud_providers: { [key]: entry } }, [id], {
+      enable,
+      allowCloud: true,
+    });
+    assert.deepEqual(result.errors, []);
+    return result.config.cloud_providers[key];
+  };
+
+  for (const enable of [true, false]) {
+    // public_only is not set here, so it has to follow the data_retention mark.
+    const logged = toggle("gemini", "gemini", { data_retention: "trains_or_logs" }, enable);
+    assert.equal(logged.enabled, enable);
+    assert.equal(logged.data_retention, "trains_or_logs");
+    assert.equal(logged.public_only, true);
+
+    const noTraining = toggle("openai", "openai", { data_retention: "no_training" }, enable);
+    assert.equal(noTraining.data_retention, "no_training");
+    assert.equal(noTraining.public_only, false);
+
+    const locked = toggle(
+      "openai",
+      "openai",
+      { data_retention: "zdr", public_only: true },
+      enable
+    );
+    assert.equal(locked.data_retention, "zdr");
+    assert.equal(locked.public_only, true);
+
+    // Free services keep their marks but stay locked to public requests.
+    const router = toggle(
+      "openrouter-free",
+      "openrouter",
+      { data_retention: "zdr", enforce_zdr: true },
+      enable
+    );
+    assert.equal(router.data_retention, "zdr");
+    assert.equal(router.enforce_zdr, true);
+    assert.equal(router.public_only, true);
+
+    // A free tier is public only until the user marks it, even on a paid service.
+    const freeTier = toggle("gemini", "gemini", { cost_tier: "free" }, enable);
+    assert.equal(freeTier.public_only, true);
+
+    // The service's own rules win over old values, and other settings stay.
+    const relocked = toggle(
+      "openrouter-free",
+      "openrouter",
+      { enabled: !enable, public_only: false, context_window: 1000, frontier_context_window: 2000 },
+      enable
+    );
+    assert.equal(relocked.enabled, enable);
+    assert.equal(relocked.public_only, true);
+    assert.equal(relocked.context_window, 1000);
+    assert.equal(relocked.frontier_context_window, 2000);
+  }
+});
+
 test("validateConfig supports optional roles on schema_version 1 with strict validation", () => {
   const withoutRoles = validateConfig({});
   assert.equal(withoutRoles.ok, true);
