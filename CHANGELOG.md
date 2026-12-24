@@ -11,6 +11,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion-bridge services list`, `services enable`, and `services disable` show the known model services and turn them on or off in `config.json`. `--dry-run` shows the change without saving it, and a saved change keeps a backup of the old file. Cloud services stay blocked in local-only mode unless you pass `--allow-cloud`, and paid ones also need `--opt-in-spend`.
 - Optional `roles` in `config.json` (`fast`, `deep`, `critique`, `fallback`) choose the preferred backend or model for each kind of work. They apply after the safety and budget checks, and a `backend_id` or `model` in the call still wins.
 - `fusion-bridge init --host opencode --offline` adds an offline OpenCode entry, and `fusion-bridge doctor` checks an existing OpenCode config for common mistakes.
+- `fusion_fanout` items accept `images` in `delegate` mode, with the same limits and safety checks as `fusion_delegate`.
 
 ### Changed
 - If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
