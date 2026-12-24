@@ -152,6 +152,59 @@ html {
   display: block;
 }
 
+.fb-hero-band {
+  background: var(--fb-card-bg);
+  border: 1px solid var(--fb-border);
+  border-inline-start: 4px solid var(--sl-color-accent);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-block: 0.75rem 1.25rem;
+}
+
+.fb-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.fb-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--fb-border);
+  background: var(--fb-code-bg);
+  color: var(--sl-color-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.fb-prompt-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 780px) {
+  .fb-prompt-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.fb-prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fb-prompt-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--sl-color-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     transition-duration: 0.01ms !important;

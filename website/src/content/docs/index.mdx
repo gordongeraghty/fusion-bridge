@@ -7,8 +7,20 @@ import WalkthroughChecklist from "../../components/WalkthroughChecklist.astro";
 import SetupAndPresetBuilder from "../../components/SetupAndPresetBuilder.astro";
 import SafetySimulator from "../../components/SafetySimulator.astro";
 import DiagramPicture from "../../components/DiagramPicture.astro";
+import PromptStarterPack from "../../components/PromptStarterPack.astro";
 
-Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, and Codex to local GPUs (`llama-server`, Ollama, LM Studio, vLLM), opt-in cloud APIs, and compute adapters. Every safety gate runs in deterministic Node.js code with `dependencies: {}` and a `$0.00` `local-only` default.
+<div class="fb-hero-band">
+  <p style="margin:0;font-size:1rem;"><strong>Fusion Bridge</strong> keeps your main coding agent focused on planning while offloading bulk file reads, build logs, and second-opinion code reviews to your local GPU or <strong>$0.00 BYOK ZDR</strong> cloud keys.</p>
+  <div class="fb-pill-row">
+    <span class="fb-pill">dependencies: {}</span>
+    <span class="fb-pill">$0.00 local-only default</span>
+    <span class="fb-pill">BYOK ZDR &amp; secret airlock</span>
+    <span class="fb-pill">Cross-model cache protection</span>
+    <span class="fb-pill">Live 10s telemetry UI</span>
+  </div>
+</div>
+
+Fusion Bridge connects Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex, and OpenCode to local GPUs (`llama-server`, Ollama, LM Studio, vLLM), opt-in cloud APIs, and compute adapters. Every safety gate runs in deterministic Node.js code.
 
 :::note[Plain-language guide]
 
@@ -35,6 +47,18 @@ Most laptops with 8 GB RAM and integrated graphics cannot run local 12B+ coding 
 - **Security & architecture reviewer:** Inspect [Architecture & Routing](/fusion-bridge/explanation/architecture/) and [Security & Portability](/fusion-bridge/explanation/security-and-portability/).
 
 <WalkthroughChecklist />
+
+## Easy starter prompts (copy into your agent)
+
+<PromptStarterPack />
+
+## How Fusion Bridge helps with cross-model caching
+
+When a frontier coding agent reads huge logs or whole folders, those bytes stay inside its prompt window and get replayed on every later turn. Fusion Bridge protects caches across both local and cloud models:
+
+- **Warm frontier prefix cache:** Pass `file_paths` to `fusion_delegate` or `fusion_critique` so raw files are read, packed, and summarized locally before returning a short result to your main agent.
+- **Local `llama-server` KV-cache reuse:** Configure `slot_prompt_similarity`, `cache_ram_mib`, `no_kv_unified`, and symmetric `q8_0` KV quantization directly in `config.json`, plus a multi-session `start_lock` so parallel sessions share one warm server.
+- **Cloud cache & cost hygiene:** Sends `cacheControl: "OFF"` on secondary Gemini fanout tails, blocks `claude-haiku-5-5` above `100,000` input tokens, redirects retired Q1 2027 model names, and enforces BYOK `data_retention` (`zdr` / `no_training` / `trains_or_logs`).
 
 ## Interactive host setup and preset builder
 

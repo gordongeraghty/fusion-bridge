@@ -148,6 +148,26 @@
       border-radius: 8px; padding: 8px 10px; font-size: 12px;
     }
     .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .backend-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+    .backend-chip {
+      display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--bg); font-size: 12px;
+    }
+    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 640px) { .prompt-grid { grid-template-columns: 1fr; } }
+    .prompt-card {
+      display: flex; flex-direction: column; gap: 6px; padding: 9px 10px;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--bg); min-width: 0;
+    }
+    .prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .prompt-title { font-weight: 600; font-size: 12px; }
+    .prompt-text { font-size: 12px; color: var(--fg-muted); margin: 0; word-break: break-word; }
+    @keyframes fb-pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+    .live-dot { animation: fb-pulse 2.2s ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         transition-duration: 0.01ms !important;
@@ -180,6 +200,10 @@
         </span>
       </div>
       <div class="controls-left">
+        <span id="live-pill" class="pill mono">
+          <span id="live-dot" class="dot live-dot" aria-hidden="true" style="background:var(--success)"></span>
+          <span id="live-age">Live · 10s</span>
+        </span>
         <span id="session-badge" class="pill mono">session: —</span>
       </div>
     </header>
@@ -204,6 +228,14 @@
             <option value="5,25">Flagship Frontier ($5 / $25 per 1M)</option>
             <option value="15,75">Deep Reasoning / Opus ($15 / $75 per 1M)</option>
             <option value="0.4,1.6">Low-Cost Cloud ($0.40 / $1.60 per 1M)</option>
+          </select>
+        </label>
+        <label class="muted">Auto-Refresh
+          <select id="poll-select">
+            <option value="0">Off</option>
+            <option value="5000">Every 5s</option>
+            <option value="10000" selected>Every 10s</option>
+            <option value="30000">Every 30s</option>
           </select>
         </label>
       </div>
@@ -245,6 +277,14 @@
       </div>
     </div>
 
+    <section class="card card-pad" aria-label="Active backends and data policies">
+      <div class="sec-head">
+        <h2>Active Backends &amp; ZDR Guard</h2>
+        <span id="backend-count" class="muted mono">0 ready</span>
+      </div>
+      <div id="backend-strip" class="backend-strip"></div>
+    </section>
+
     <div class="grid-2">
       <div class="card card-pad">
         <div class="sec-head">
@@ -278,12 +318,39 @@
         <div id="inspector"></div>
       </div>
     </div>
+
+    <details id="prompt-drawer" class="card card-pad">
+      <summary style="cursor:pointer;font-size:13px;font-weight:600;list-style-position:inside;">Starter Prompts (Copy into Chat)</summary>
+      <div id="prompt-list" class="prompt-grid" style="margin-top:10px;"></div>
+    </details>
     </main>
   </div>
 
   <script>
     (function () {
       const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
+      const STARTER_PROMPTS = [
+        {
+          id: "status",
+          title: "1. Check Hardware & ZDR",
+          text: "Check my bridge status and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.",
+        },
+        {
+          id: "offload",
+          title: "2. Protect Frontier Cache",
+          text: "Offload reading and summarizing these large files by path so raw file text stays out of my main frontier prompt cache.",
+        },
+        {
+          id: "critique",
+          title: "3. Cross-Family Critique",
+          text: "Run a cross-family adversarial review on this diff across correctness and security lenses, then verify any cited lines directly.",
+        },
+        {
+          id: "savings",
+          title: "4. 7-Day Savings Report",
+          text: "Show my last 7 days of offload savings, local share, context avoided, and any blocked secrets or 429 failovers.",
+        },
+      ];
       let statusPayload = null;
       let hostCapabilities = {};
       let updateDismissed = false;
@@ -293,6 +360,10 @@
       let filterValue = "All";
       let selectedIdx = 0;
       let reqCounter = 1;
+      let pollIntervalMs = 10000;
+      let pollTimer = null;
+      let refreshInFlight = false;
+      let lastUpdatedAt = 0;
       const pending = new Map();
 
       function postRpc(msg) {
@@ -688,6 +759,8 @@
         } else {
           document.getElementById("model-list").replaceChildren(...modelNodes);
         }
+        renderBackendStrip();
+        renderLiveBadge();
 
         const filters = ["All", "Delegate", "Critique", "Safety", "Escalated"];
         const filterNodes = filters.map((f) => {
@@ -780,34 +853,138 @@
         }
       }
 
+      function renderStarterPrompts() {
+        const listEl = document.getElementById("prompt-list");
+        if (!listEl) return;
+        const nodes = STARTER_PROMPTS.map((item) => {
+          const card = mk("div", "prompt-card");
+          const head = mk("div", "prompt-head");
+          head.append(mk("span", "prompt-title", item.title));
+          const btn = mk("button", "", "Copy");
+          btn.type = "button";
+          btn.dataset.promptId = item.id;
+          btn.setAttribute("aria-label", `Copy prompt: ${item.title}`);
+          head.append(btn);
+          card.append(head, mk("p", "prompt-text", item.text));
+          return card;
+        });
+        listEl.replaceChildren(...nodes);
+      }
+
+      function renderLiveBadge() {
+        const ageEl = document.getElementById("live-age");
+        const dotEl = document.getElementById("live-dot");
+        if (!ageEl || !dotEl) return;
+        if (pollIntervalMs <= 0) {
+          dotEl.className = "dot";
+          dotEl.style.background = "var(--fg-muted)";
+          ageEl.textContent = "Live: Off";
+          return;
+        }
+        dotEl.className = "dot live-dot";
+        dotEl.style.background = "var(--success)";
+        const secLabel = `${Math.round(pollIntervalMs / 1000)}s`;
+        if (lastUpdatedAt > 0) {
+          const d = new Date(lastUpdatedAt);
+          const hh = String(d.getHours()).padStart(2, "0");
+          const mm = String(d.getMinutes()).padStart(2, "0");
+          const ss = String(d.getSeconds()).padStart(2, "0");
+          ageEl.textContent = `Live ${secLabel} · ${hh}:${mm}:${ss}`;
+        } else {
+          ageEl.textContent = `Live · ${secLabel}`;
+        }
+      }
+
+      function renderBackendStrip() {
+        const stripEl = document.getElementById("backend-strip");
+        const countEl = document.getElementById("backend-count");
+        if (!stripEl || !countEl) return;
+        const caps = Array.isArray(statusPayload?.capabilities) ? statusPayload.capabilities : [];
+        const seen = new Set();
+        const unique = [];
+        for (const c of caps) {
+          const key = `${c.backend_id || ""}|${c.model || ""}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          unique.push(c);
+        }
+        const readyCount = unique.filter((c) => Boolean(c.reachable)).length;
+        countEl.textContent = `${readyCount}/${unique.length} ready`;
+        if (unique.length === 0) {
+          stripEl.replaceChildren(mk("span", "muted", "No backends discovered yet."));
+          return;
+        }
+        const chips = unique.map((c) => {
+          const chip = mk("span", "backend-chip");
+          const dot = mk("span", "dot");
+          dot.setAttribute("aria-hidden", "true");
+          dot.style.background = c.reachable ? "var(--success)" : "var(--warning)";
+          const label = mk("span", "mono", `${c.backend_id || ""} · ${c.model || ""}`);
+          label.style.fontWeight = "600";
+          const policy =
+            c.locality === "local"
+              ? "local"
+              : c.enforce_zdr
+                ? "ZDR wire"
+                : c.data_retention || "public_only";
+          chip.append(dot, label, mk("span", "chip mono", policy));
+          return chip;
+        });
+        stripEl.replaceChildren(...chips);
+      }
+
+      function scheduleNextPoll() {
+        if (pollTimer !== null) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        renderLiveBadge();
+        if (pollIntervalMs <= 0) return;
+        if (typeof document !== "undefined" && document.hidden) return;
+        pollTimer = setTimeout(() => {
+          pollTimer = null;
+          void refreshStatus({ probe: false }).finally(scheduleNextPoll);
+        }, pollIntervalMs);
+      }
+
       function announceStatus(msg) {
         const liveEl = document.getElementById("live-status");
         if (liveEl) liveEl.textContent = msg;
       }
 
-      async function refreshStatus() {
+      async function refreshStatus(options = {}) {
+        if (refreshInFlight) return;
+        refreshInFlight = true;
+        const probe = Boolean(options && options.probe);
         const btn = document.getElementById("refresh-btn");
-        btn.textContent = "Refreshing...";
-        btn.disabled = true;
-        announceStatus("Refreshing Fusion Bridge telemetry.");
+        if (probe) {
+          btn.textContent = "Refreshing...";
+          btn.disabled = true;
+          announceStatus("Refreshing Fusion Bridge telemetry.");
+        }
         try {
           const res = await sendRequest("tools/call", {
             name: "fusion_status",
-            arguments: { refresh: true, include_hints: true, verbose: true },
+            arguments: { refresh: probe, include_hints: true, verbose: true },
           });
           if (res && res.structuredContent) {
+            lastUpdatedAt = Date.now();
             applyStatusPayload(res.structuredContent);
-            announceStatus("Telemetry refreshed.");
+            renderLiveBadge();
+            if (probe) announceStatus("Telemetry refreshed.");
           }
-          btn.textContent = "Refresh Live Data";
+          if (probe) btn.textContent = "Refresh Live Data";
         } catch {
-          btn.textContent = "Refresh unavailable";
-          announceStatus("Telemetry refresh unavailable.");
-          setTimeout(() => {
-            btn.textContent = "Refresh Live Data";
-          }, 2000);
+          if (probe) {
+            btn.textContent = "Refresh unavailable";
+            announceStatus("Telemetry refresh unavailable.");
+            setTimeout(() => {
+              btn.textContent = "Refresh Live Data";
+            }, 2000);
+          }
         } finally {
-          btn.disabled = false;
+          refreshInFlight = false;
+          if (probe) btn.disabled = false;
         }
       }
 
@@ -834,8 +1011,40 @@
         }
       });
       document.getElementById("refresh-btn").addEventListener("click", () => {
-        void refreshStatus();
+        void refreshStatus({ probe: true });
       });
+      document.getElementById("poll-select").addEventListener("change", (e) => {
+        const next = Number(e.target.value);
+        pollIntervalMs = Number.isFinite(next) && next >= 0 ? next : 10000;
+        scheduleNextPoll();
+      });
+      document.getElementById("prompt-list").addEventListener("click", async (e) => {
+        const btn = e.target && e.target.closest("[data-prompt-id]");
+        if (!btn) return;
+        const found = STARTER_PROMPTS.find((p) => p.id === btn.getAttribute("data-prompt-id"));
+        if (!found) return;
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            throw new Error("Clipboard unavailable");
+          }
+          await navigator.clipboard.writeText(found.text);
+          btn.textContent = "Copied!";
+          announceStatus(`Copied prompt: ${found.title}`);
+          setTimeout(() => {
+            btn.textContent = "Copy";
+          }, 1600);
+        } catch {
+          btn.textContent = "Select text";
+          announceStatus("Clipboard unavailable. Select and copy the prompt manually.");
+        }
+      });
+      if (typeof document.addEventListener === "function") {
+        document.addEventListener("visibilitychange", () => {
+          scheduleNextPoll();
+        });
+      }
+      renderStarterPrompts();
+      renderLiveBadge();
       document.getElementById("update-banner").addEventListener("click", async (e) => {
         const btn = e.target && e.target.closest("[data-upd-action]");
         if (!btn) return;
@@ -946,8 +1155,9 @@
           if (res && res.hostContext) applyHostContext(res.hostContext);
           sendNotification("ui/notifications/initialized", {});
           setTimeout(() => {
-            if (!initialResultReceived) void refreshStatus();
+            if (!initialResultReceived) void refreshStatus({ probe: false });
           }, 300);
+          scheduleNextPoll();
         })
         .catch(() => {
           // Standalone browser preview fallback

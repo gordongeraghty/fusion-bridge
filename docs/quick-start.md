@@ -122,6 +122,21 @@ Restart your MCP host and ask your agent:
 
 You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cost_usd: 0`, and your discovered hardware. After you run a few tasks, run `npx -y fusion-bridge@latest stats --all` to check your estimated savings.
 
+## Step 5: Copy-paste starter prompts
+
+Try these right away in your agent:
+
+1. **Check hardware and ZDR policies:**
+   > Check `fusion_status` and explain my GPU headroom, active preset, local models, and which cloud providers allow internal vs public repos.
+2. **Protect your frontier prompt cache:**
+   > Use `fusion_delegate` with `file_paths` to summarize `src/` and list risks without pasting raw file contents into my main prompt cache.
+3. **Cross-family diff review:**
+   > Run `fusion_critique` on my staged diff across correctness and security lenses, then verify every cited file and line number directly.
+4. **Enable `$0.00` BYOK free cloud tiers:**
+   > Run `fusion-bridge services list` and show me how to enable Groq ZDR and OpenRouter ZDR in `config.json` while keeping `max_cost_usd` at `0.0`.
+
+The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) using cached `refresh: false` reads so there is zero GPU or subprocess overhead while you work.
+
 ## Next steps
 
 - Add local or cloud models in [Provider cookbook](providers.md).

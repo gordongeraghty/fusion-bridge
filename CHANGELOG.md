@@ -5,6 +5,8 @@ All notable changes to `fusion-bridge` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Zero-overhead auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` using cached `refresh: false` reads (auto-pauses when hidden), an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
+- Interactive `PromptStarterPack` widget and OpenCode tab on the GitHub Pages workbench (`website/`), plus plain-English cross-model caching guides and copy-paste onboarding prompts across `README.md`, `docs/`, and `website/`.
 - `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. v2.3.0 ignored these keys. See `docs/configuration.md`.
 
 ### Changed

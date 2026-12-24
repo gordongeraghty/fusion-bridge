@@ -1215,6 +1215,9 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       ).version;
       assert.ok(html.includes(`version: "${pkgVersion}"`), `dashboard.html must declare version: "${pkgVersion}"`);
       assert.match(html, /compact-note/);
+      assert.match(html, /poll-select/);
+      assert.match(html, /backend-strip/);
+      assert.match(html, /prompt-drawer/);
       // Strict default-src 'none' CSP compliance: zero external script/stylesheet CDN URLs
       assert.equal(/https?:\/\/[^\s"'<>]+/i.test(html), false);
       // Zero HTML-parsing DOM XSS sinks

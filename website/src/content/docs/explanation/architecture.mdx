@@ -22,3 +22,12 @@ Fusion Bridge sits between your frontier coding agent and local or opt-in cloud 
   alt="Flowchart from Task or Code Diff through Context-Floor Check and Local Fast Tier to Verified Claim"
   label="Smart routing and cross-family critique diagram"
 />
+
+## Cross-model caching and context economy
+
+Fusion Bridge reduces token replay across both cloud and local tiers:
+
+- **Keep frontier caches small and warm:** Passing `file_paths` reads and packs large diffs or logs inside the worker, returning only a compact summary or structured critique to your primary agent.
+- **Local `llama-server` KV-cache controls:** Set `slot_prompt_similarity`, `cache_ram_mib`, `kv_unified` / `no_kv_unified`, and symmetric `q8_0` KV flags in `config.json`. A per-port `start_lock` lets concurrent sessions share one warm server process.
+- **Cloud cache hygiene:** Sends `cacheControl: "OFF"` on secondary Gemini fanout tails so short one-off critiques do not pollute cache storage, guards `claude-haiku-5-5` against inputs above `100,000` tokens, and tracks accurate savings using the KV-cache token floor (`Math.max(prompt_tokens, Math.ceil(offloaded_file_bytes / 4))`).
+- **BYOK data-retention airlock:** `data_retention` (`zdr` / `no_training` / `trains_or_logs`) lets non-training and ZDR keys assist on `internal` repos while keeping `confidential`, `local_only`, secrets, and uninspected images off every cloud backend.
