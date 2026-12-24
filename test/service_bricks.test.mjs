@@ -56,6 +56,16 @@ test("SERVICE_BRICKS is frozen, secret-free, and exposes deterministic lookup he
   }
 });
 
+test("paid SERVICE_BRICKS use the same models as the config defaults", () => {
+  for (const id of ["openai", "anthropic", "gemini"]) {
+    const brick = getServiceBrick(id);
+    const defaults = DEFAULT_CONFIG.cloud_providers[id];
+    assert.ok(brick.model && brick.frontier_model, `Brick ${id} must name both models`);
+    assert.equal(brick.model, defaults.model);
+    assert.equal(brick.frontier_model, defaults.frontier_model);
+  }
+});
+
 test("resolveEnabledServices reports boolean env presence without leaking values", () => {
   const secretVal = ["sk-or-v1", "syntheticDoNotLeak0123456789"].join("-");
   const services = resolveEnabledServices(DEFAULT_CONFIG, {
