@@ -60,3 +60,18 @@ Layer 1 runs deterministically in code before any external request leaves the ma
 - **Use `/fusion-stats` (`skills/fusion-stats/SKILL.md`)** to inspect session/all-time dollar savings, context avoided, and model attribution.
 - **Use `@repo-scout` and `@test-runner` (`agents/`)** for read-only codebase exploration and narrow verification runs without polluting the main context window.
 - **Coordinator-mediated `fusion_fanout`:** If a host's swarm workers do not inherit `fusion_*` MCP tool declarations, execute `fusion_fanout` directly from the coordinator (which owns the live plugin MCP connection) rather than spawning raw Node stdio bypass scripts.
+
+## Agent skills
+
+### Issue tracker
+
+GitHub Issues on `gordongeraghty/fusion-bridge` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-state triage vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` at repo root and `docs/adr/`). See `docs/agents/domain.md`.
+a01bb3f (chore(agents): configure Matt Pocock engineering skills)
