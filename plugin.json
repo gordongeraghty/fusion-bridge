@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "fusion-bridge",
   "displayName": "Fusion Bridge",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "logo": "assets/logo.svg",
   "description": "Zero-dependency cross-OS task offload, cross-model critique, and compute routing MCP bridge (/cross-critique, /fusion-offload, /fusion-stats) with cross-platform leaf subagents (@repo-scout, @test-runner).",
   "suggestedPrompts": [
