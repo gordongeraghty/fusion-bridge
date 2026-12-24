@@ -21,6 +21,6 @@ export function readPackageVersion() {
   } catch {
     // Fallback to current release version if package.json cannot be read
   }
-  cachedVersion = "2.3.0";
+  cachedVersion = "2.3.1";
   return cachedVersion;
 }

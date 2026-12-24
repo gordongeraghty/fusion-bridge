@@ -2,6 +2,15 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.3.1] - 2026-12-24
+
+### Fixed
+- Resident MoE VRAM headroom, `mmproj` vision probing, slot-safe idle stop, and prose critique hardening (PR #23).
+- Kept compact `fusion_status` responses under `4,096` bytes by omitting `vision: false` on text-only candidates in compact mode (`src/tools/status.mjs`).
+
+### Added
+- `skills/fusion-offload/SKILL.md` Section 5 documenting 12 GB RTX 5070 two-phase vision batching (`4-up` sweeps, `1-up` dense charts), zero-swap phase ordering, and `path_guard` probe guidance.
+
 ## [2.3.0] - 2026-12-23
 
 ### Added

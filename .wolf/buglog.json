@@ -42,5 +42,37 @@
     "summary": "Okay, I see what you've done with the PDF. You need to use whatever font family Arial is because that works best on displays and that's best for UX/UI. Also, please research what viral LinkedIn posts look like. This actually needs to be clean and easy to understand by the layman. At the moment, it's",
     "changed_files": [],
     "explicit_user_correction": false
+  },
+  {
+    "card_id": "f8e38976-832b-4e2b-8246-e77d100e70c2",
+    "captured_at_utc": "2026-12-16T11:31:25Z",
+    "signature_hash": "7c091ab241bd84b064d924a1",
+    "status": "provisional",
+    "summary": "In GitHub, it still says that the latest release is the previous one, so make a new release. And then if you need to update any other places where this would go, do so, but I'm assuming that once you upgrade the release, it'll be fine.",
+    "changed_files": [],
+    "explicit_user_correction": false
+  },
+  {
+    "card_id": "400ab190-7404-4005-8e7e-8b33e65268f7",
+    "captured_at_utc": "2026-12-16T11:32:40Z",
+    "signature_hash": "ed5cd2a943750ea819821102",
+    "status": "provisional",
+    "summary": "In GitHub, it still says that the latest release is the previous one, so make a new release. And then if you need to update any other places where this would go, do so, but I'm assuming that once you upgrade the release, it'll be fine.",
+    "changed_files": [
+      ".wolf/buglog.json"
+    ],
+    "explicit_user_correction": false
+  },
+  {
+    "card_id": "2b6f2eea-373d-4174-bbdf-07c15a75d385",
+    "captured_at_utc": "2026-12-24T03:07:17Z",
+    "signature_hash": "ed0ad3444d490b6e08d21960",
+    "status": "provisional",
+    "summary": "If you need to do that PR for the handoff to work, do all that now.",
+    "changed_files": [
+      ".wolf/buglog.json",
+      ".wolf/cerebrum.md"
+    ],
+    "explicit_user_correction": false
   }
 ]
