@@ -351,144 +351,102 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
     assert.equal(manager.getManagedState()["llama-server"].running, false);
   });
 
-  it("spares pre-existing llama-server.exe PIDs while killing detached child PIDs on win32 stopAllSync", async () => {
+  // Starts a llama-server router on a fake Windows and stops it. tasklist follows the state: 1111 runs
+  // before the spawn, the others appear with it, and 7777 is another program's server.
+  async function stopWin32Router(mode, { treeKillFails = false } = {}) {
     const fakeProc = new EventEmitter();
     fakeProc.pid = 4000;
     fakeProc.stderr = new EventEmitter();
-    fakeProc.kill = () => {};
-
+    let spawned = false;
     let healthChecks = 0;
-    let tasklistCalls = 0;
-    const killedPids = [];
+    let stopPolls = 0;
+    const ended = new Set();
+    const kills = [];
+    const sleeps = [];
+    const line = (pid, parent, result = "has been terminated") =>
+      `The process with PID ${pid} (child process of PID ${parent}) ${result}.\r\n`;
+    const run = (cmd, args, piped) => {
+      if (cmd === "tasklist") {
+        stopPolls += 1;
+        return (spawned ? [1111, 4000, 5001, 5002, 5003, 7777] : [1111])
+          .filter((pid) => !ended.has(pid))
+          .map((pid) => `"llama-server.exe","${pid}","Console","1","900,000 K"`)
+          .join("\r\n");
+      }
+      assert.equal(cmd, "taskkill");
+      kills.push(args.join(" "));
+      const pid = Number(args[1]);
+      ended.add(pid);
+      let stdout = line(pid, 1);
+      let stderr = "";
+      // The tree kill names two workers that are still dying; 5003 is only named when 5001 is killed again.
+      if (pid === 4000) {
+        stdout += line(5001, 4000);
+        if (treeKillFails) stderr = line(5002, 4000, "could not be terminated");
+        else stdout += line(5002, 4000);
+      }
+      if (pid === 5001) stdout += line(5003, 5001);
+      stdout = piped(1) ? stdout : "";
+      if (pid === 4000 && treeKillFails) {
+        throw Object.assign(new Error("Command failed"), { stdout, stderr: piped(2) ? stderr : "" });
+      }
+      return stdout;
+    };
 
     const manager = createLocalManager({
       registerProcessHooks: false,
       platform: "win32",
       pollIntervalMs: 5,
+      reapTimeoutMs: 2000,
+      sleepSync: (ms) => sleeps.push(ms),
       fs: { existsSync: () => true },
-      spawn: () => fakeProc,
-      execFileSync: (cmd, args) => {
-        if (cmd === "tasklist") {
-          tasklistCalls += 1;
-          if (tasklistCalls === 1) {
-            return '"llama-server.exe","1111","Console","1","500,000 K"\r\n';
-          }
-          return [
-            '"llama-server.exe","1111","Console","1","500,000 K"',
-            '"llama-server.exe","4000","Console","1","120,000 K"',
-            '"llama-server.exe","5001","Console","1","900,000 K"',
-            '"llama-server.exe","5002","Console","1","900,000 K"',
-          ].join("\r\n");
-        }
-        if (cmd === "taskkill") {
-          assert.equal(args[0], "/PID");
-          assert.equal(args[2], "/T");
-          assert.equal(args[3], "/F");
-          killedPids.push(args[1]);
-          return "";
-        }
-        throw new Error(`Unexpected command: ${cmd}`);
+      spawn: () => {
+        spawned = true;
+        return fakeProc;
       },
+      execFileSync: (cmd, args, opts) => run(cmd, args, (fd) => opts.stdio !== "ignore" && opts.stdio?.[fd] !== "ignore"),
+      execFileAsync: async (cmd, args) => ({ stdout: run(cmd, args, () => true), stderr: "" }),
       safeFetch: async () => {
         healthChecks += 1;
-        return {
-          ok: healthChecks >= 2,
-          json: async () => ({ data: [{ id: "gemma4-26b" }] }),
-        };
+        return { ok: healthChecks >= 2 };
       },
     });
-
-    const backendCfg = {
-      id: "llama-server",
-      backend: "llama-server",
-      base_url: "http://127.0.0.1:8080/v1",
-      auto_manage: true,
-      idle_stop_ms: 5000,
-      llama_server_exe: "llama-server.exe",
-      llama_models_preset: "C:\\models\\models.ini",
-      llama_models_max: 1,
-    };
-
-    await manager.withManagedBackend(backendCfg, async () => "ok");
+    await manager.withManagedBackend(
+      {
+        id: "llama-server",
+        backend: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        auto_manage: true,
+        idle_stop_ms: 5000,
+        llama_server_exe: "llama-server.exe",
+        llama_models_preset: "C:\\models\\models.ini",
+        llama_models_max: 1,
+      },
+      async () => "ok"
+    );
     assert.equal(manager.getManagedState()["llama-server"].running, true);
 
-    manager.stopAllSync();
-    assert.equal(tasklistCalls, 2);
-    assert.deepEqual(killedPids, ["4000", "5001", "5002"]);
-    assert.equal(killedPids.includes("1111"), false);
+    stopPolls = 0;
+    if (mode === "stopAllSync") manager.stopAllSync();
+    else await manager.stopAllAsync();
     assert.equal(manager.getManagedState()["llama-server"].running, false);
-  });
+    return { kills, sleeps, stopPolls };
+  }
 
-  it("polls tasklist during win32 stopAllSync until dying llama-server.exe child is reaped", async () => {
-    const fakeProc = new EventEmitter();
-    fakeProc.pid = 4000;
-    fakeProc.stderr = new EventEmitter();
-    fakeProc.kill = () => {};
-
-    let healthChecks = 0;
-    let tasklistCalls = 0;
-    const killedPids = [];
-    const sleepCalls = [];
-
-    const manager = createLocalManager({
-      registerProcessHooks: false,
-      platform: "win32",
-      pollIntervalMs: 5,
-      reapTimeoutMs: 300,
-      sleepSync: (ms) => {
-        sleepCalls.push(ms);
-      },
-      fs: { existsSync: () => true },
-      spawn: () => fakeProc,
-      execFileSync: (cmd, args) => {
-        if (cmd === "tasklist") {
-          tasklistCalls += 1;
-          if (tasklistCalls === 1) {
-            return "";
-          }
-          if (tasklistCalls === 2 || tasklistCalls === 3) {
-            return '"llama-server.exe","5001","Console","1","900,000 K"\r\n';
-          }
-          return "";
-        }
-        if (cmd === "taskkill") {
-          assert.equal(args[0], "/PID");
-          assert.equal(args[2], "/T");
-          assert.equal(args[3], "/F");
-          killedPids.push(args[1]);
-          return "";
-        }
-        throw new Error(`Unexpected command: ${cmd}`);
-      },
-      safeFetch: async () => {
-        healthChecks += 1;
-        return {
-          ok: healthChecks >= 2,
-          json: async () => ({ data: [{ id: "gemma4-26b" }] }),
-        };
-      },
-    });
-
-    const backendCfg = {
-      id: "llama-server",
-      backend: "llama-server",
-      base_url: "http://127.0.0.1:8080/v1",
-      auto_manage: true,
-      idle_stop_ms: 5000,
-      llama_server_exe: "llama-server.exe",
-      llama_models_preset: "C:\\models\\models.ini",
-      llama_models_max: 1,
-    };
-
-    await manager.withManagedBackend(backendCfg, async () => "ok");
-    assert.equal(manager.getManagedState()["llama-server"].running, true);
-
-    manager.stopAllSync();
-    assert.equal(tasklistCalls, 4);
-    assert.deepEqual(killedPids, ["4000", "5001", "5001"]);
-    assert.deepEqual(sleepCalls, [100]);
-    assert.equal(manager.getManagedState()["llama-server"].running, false);
-  });
+  for (const mode of ["stopAllSync", "stopAllAsync"]) {
+    for (const treeKillFails of [false, true]) {
+      const when = treeKillFails ? " when the tree kill fails" : "";
+      it(`win32 ${mode} ends and waits for only its own llama-server.exe tree${when}`, async () => {
+        const { kills, sleeps, stopPolls } = await stopWin32Router(mode, { treeKillFails });
+        assert.deepEqual(
+          kills,
+          [4000, 5001, 5002, 5003].map((pid) => `/PID ${pid} /T /F`)
+        );
+        assert.equal(stopPolls, 3, "Must stop waiting as soon as its own processes are gone");
+        if (mode === "stopAllSync") assert.deepEqual(sleeps, [100, 100]);
+      });
+    }
+  }
 
   it("handles reasoning-token exhaustion retry, 404 fallback, Anthropic/Gemini/Ollama, and image payloads", async () => {
     // 1. Reasoning-token exhaustion recovery (G5)
@@ -2028,17 +1986,22 @@ describe("T01/T03: Fast-Tier Stability & External Slot Idle Guard", () => {
     }
   });
 
-  it("T03: idle stop defers while llama-server /slots reports active processing", async () => {
-    let killed = false;
-    let slotBusy = true;
-    let slotProbes = 0;
+  // Behaves like llama-server in router mode, which is how Fusion Bridge starts it.
+  function idleStopHarness() {
+    const state = {
+      status: "loaded",
+      slots: () => ({ ok: true, json: async () => [{ id: 0, is_processing: false }] }),
+      listProbes: 0,
+      moreModels: [],
+      slotUrls: [],
+      killed: false,
+    };
     const fakeProc = new EventEmitter();
     fakeProc.pid = 7777;
     fakeProc.stderr = new EventEmitter();
     fakeProc.kill = () => {
-      killed = true;
+      state.killed = true;
     };
-
     let healthChecks = 0;
     const manager = createLocalManager({
       registerProcessHooks: false,
@@ -2046,40 +2009,203 @@ describe("T01/T03: Fast-Tier Stability & External Slot Idle Guard", () => {
       pollIntervalMs: 5,
       fs: { existsSync: () => true },
       spawn: () => fakeProc,
-      safeFetch: async (url) => {
-        if (String(url).endsWith("/slots")) {
-          slotProbes += 1;
+      safeFetch: async (url, opts) => {
+        const { pathname, search } = new URL(url);
+        if (pathname === "/slots") {
+          state.slotUrls.push(pathname + search);
+          const query = new URLSearchParams(search);
+          const ids = ["gemma4-26b", ...state.moreModels.map((model) => model.id)];
+          if (!ids.includes(query.get("model")) || query.get("autoload") !== "false") {
+            return { ok: false, status: 400 };
+          }
+          return state.slots(opts, query.get("model"));
+        }
+        if (pathname === "/models") {
+          state.listProbes += 1;
           return {
             ok: true,
-            json: async () => [{ id: 0, is_processing: slotBusy }],
+            json: async () => ({
+              data: [{ id: "gemma4-26b", status: { value: state.status } }, ...state.moreModels],
+            }),
           };
         }
         healthChecks += 1;
-        return {
-          ok: healthChecks >= 2,
-          json: async () => ({ data: [{ id: "gemma4-26b" }] }),
-        };
+        return { ok: healthChecks >= 2 };
       },
     });
-
     const backendCfg = {
       id: "llama-server",
       backend: "llama-server",
       base_url: "http://127.0.0.1:8080/v1",
       auto_manage: true,
-      idle_stop_ms: 40,
       llama_server_exe: "llama-server",
       llama_models_preset: "/tmp/models.ini",
       llama_models_max: 1,
     };
+    const call = (fn = async () => "ok") =>
+      manager.withManagedBackend(backendCfg, fn, { idleStopMs: 40 });
+    const until = async (cond, ms = 1000) => {
+      const deadline = Date.now() + ms;
+      while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
+    };
+    return { state, manager, call, until };
+  }
 
-    await manager.withManagedBackend(backendCfg, async () => "ok", { idleStopMs: 40 });
-    await new Promise((r) => setTimeout(r, 70));
-    assert.ok(slotProbes >= 1, "Expected /slots probe before idle shutdown");
-    assert.equal(killed, false, "Must not kill llama-server while /slots reports is_processing: true");
+  it("T03: idle stop defers while a llama-server slot is processing", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    let slotBusy = true;
+    state.slots = () => ({ ok: true, json: async () => [{ id: 0, is_processing: slotBusy }] });
+    try {
+      await call();
+      await until(() => state.killed || state.slotUrls.length >= 2);
+      assert.equal(state.killed, false, "Must not kill llama-server while a slot is processing");
+      assert.equal(state.slotUrls[0], "/slots?model=gemma4-26b&autoload=false");
 
-    slotBusy = false;
-    await new Promise((r) => setTimeout(r, 120));
-    assert.equal(killed, true, "Should stop llama-server once /slots reports idle");
+      slotBusy = false;
+      await until(() => state.killed);
+      assert.equal(state.killed, true, "Should stop llama-server once the slot is idle");
+    } finally {
+      await manager.stopAllAsync();
+    }
+  });
+
+  it("T03: idle stop checks every loaded model, by its full id", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    const busyId = "org/m&x:Q4";
+    state.moreModels = [{ id: busyId, status: { value: "loaded" } }];
+    state.slots = (_, id) => ({ ok: true, json: async () => [{ id: 0, is_processing: id === busyId }] });
+    try {
+      await call();
+      await until(() => state.killed || state.slotUrls.length >= 4);
+      assert.equal(state.killed, false, "Must not kill llama-server while the second model is busy");
+      const second = new URLSearchParams(state.slotUrls[1]?.split("?")[1]);
+      assert.equal(second.get("model"), busyId);
+    } finally {
+      await manager.stopAllAsync();
+    }
+  });
+
+  it("T03: idle stop defers while a model is loading", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    state.status = "loading";
+    try {
+      await call();
+      await until(() => state.killed || state.listProbes >= 2);
+      assert.equal(state.killed, false, "Must not kill llama-server while a model is loading");
+      assert.ok(state.listProbes >= 2, "Expected the idle timer to check again");
+    } finally {
+      await manager.stopAllAsync();
+    }
+  });
+
+  it("T03: idle stop defers while a loaded model does not answer /slots", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    state.slots = (opts) =>
+      new Promise((_, reject) => {
+        opts.signal.addEventListener("abort", () => reject(opts.signal.reason), { once: true });
+      });
+    try {
+      await call();
+      await until(() => state.killed || state.slotUrls.length >= 2, 5000);
+      assert.equal(state.killed, false, "Must not kill llama-server when /slots times out");
+      assert.equal(state.slotUrls.length, 2, "Expected a second probe after the timeout");
+    } finally {
+      await manager.stopAllAsync();
+    }
+  });
+
+  it("T03: idle stop defers when a loaded model gives an unusable /slots answer", async () => {
+    const answers = {
+      "error status": { ok: false, status: 500 },
+      "bad JSON": {
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("Unexpected token");
+        },
+      },
+      "not an array": { ok: true, json: async () => ({}) },
+    };
+    for (const [label, answer] of Object.entries(answers)) {
+      const { state, manager, call, until } = idleStopHarness();
+      state.slots = () => answer;
+      try {
+        await call();
+        await until(() => state.killed || state.slotUrls.length >= 2);
+        assert.equal(state.killed, false, `Must not kill llama-server on ${label}`);
+      } finally {
+        await manager.stopAllAsync();
+      }
+    }
+  });
+
+  it("T03: idle stop stops a server whose model is sleeping or unloaded, without /slots", async () => {
+    for (const status of ["sleeping", "unloaded"]) {
+      const { state, manager, call, until } = idleStopHarness();
+      state.status = status;
+      try {
+        await call();
+        await until(() => state.killed);
+        assert.equal(state.killed, true, `Should stop llama-server when the model is ${status}`);
+        assert.deepEqual(state.slotUrls, [], `Must not request /slots for a ${status} model`);
+      } finally {
+        await manager.stopAllAsync();
+      }
+    }
+  });
+
+  it("T03: idle stop spares a call that starts while the busy check is waiting", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    const idle = { ok: true, json: async () => [{ id: 0, is_processing: false }] };
+    let answerProbe;
+    let finishCall;
+    state.slots = () =>
+      new Promise((resolve) => {
+        answerProbe = resolve;
+      });
+    try {
+      await call();
+      await until(() => state.killed || answerProbe);
+      assert.ok(answerProbe, "Expected a /slots probe for the loaded model");
+      const second = call(
+        () =>
+          new Promise((resolve) => {
+            finishCall = resolve;
+          })
+      );
+      await until(() => finishCall);
+      answerProbe(idle);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(state.killed, false, "Must not kill llama-server under a running call");
+
+      state.slots = () => idle;
+      finishCall();
+      await second;
+      await until(() => state.killed);
+      assert.equal(state.killed, true, "Should stop llama-server after the second call ends");
+    } finally {
+      await manager.stopAllAsync();
+    }
+  });
+
+  it("T03: idle stop leaves it to the new timer after a call that ran during the busy check", async () => {
+    const { state, manager, call, until } = idleStopHarness();
+    let answerProbe;
+    state.slots = () =>
+      new Promise((resolve) => {
+        answerProbe = resolve;
+      });
+    try {
+      await call();
+      await until(() => state.killed || answerProbe);
+      assert.ok(answerProbe, "Expected a /slots probe for the loaded model");
+      await call();
+      // The new timer sees a busy slot, so only the old timer's callback could stop the server.
+      state.slots = () => ({ ok: true, json: async () => [{ id: 0, is_processing: true }] });
+      answerProbe({ ok: true, json: async () => [{ id: 0, is_processing: false }] });
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(state.killed, false, "The old timer must not stop the server");
+    } finally {
+      await manager.stopAllAsync();
+    }
   });
 });

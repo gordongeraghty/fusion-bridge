@@ -255,6 +255,14 @@ function parseTasklistPids(stdout) {
   return pids;
 }
 
+// taskkill names each process it ended (stdout) or could not end (stderr). Only the numbers are read
+// because the words are translated.
+function addTaskkillPids(pids, output) {
+  for (const text of [output?.stdout, output?.stderr]) {
+    for (const match of String(text || "").match(/\d+/g) || []) pids.add(Number(match));
+  }
+}
+
 /**
  * Factory for local inference server lifecycle management (llama-server Router Mode + Ollama).
  * Supports dependency injection for deterministic unit testing with zero real processes.
@@ -295,7 +303,6 @@ export function createLocalManager(deps = {}) {
         activeCalls: 0,
         lastStderr: "",
         isLlamaRouter: false,
-        preExistingPids: null,
       };
       managed.set(key, entry);
     }
@@ -362,6 +369,31 @@ export function createLocalManager(deps = {}) {
     }
   }
 
+  function killTreeSync(pid, ownPids) {
+    try {
+      const stdout = execFileSyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+      addTaskkillPids(ownPids, { stdout });
+    } catch (err) {
+      addTaskkillPids(ownPids, err); // Already exited, or part of the tree could not be ended.
+    }
+  }
+
+  async function killTreeAsync(pid, ownPids) {
+    try {
+      const output = await execFileAsyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        windowsHide: true,
+        timeout: 5000,
+      });
+      addTaskkillPids(ownPids, output);
+    } catch (err) {
+      addTaskkillPids(ownPids, err);
+    }
+  }
+
   function stopEntrySync(entry) {
     if (!entry) return;
     clearIdleTimer(entry);
@@ -369,55 +401,25 @@ export function createLocalManager(deps = {}) {
     if (!proc) return;
     entry.proc = null;
     const pid = proc.pid;
-    const preExistingPids = entry.preExistingPids;
-    entry.preExistingPids = null;
-    try {
-      if (platform === "win32" && pid) {
-        execFileSyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
-          stdio: "ignore",
-          windowsHide: true,
-        });
-      } else if (typeof proc.kill === "function") {
+    // Only our own tree: any other llama-server.exe can belong to Ollama or to another session.
+    const ownPids = new Set([pid]);
+    if (platform === "win32" && pid) {
+      killTreeSync(pid, ownPids);
+    } else if (typeof proc.kill === "function") {
+      try {
         proc.kill("SIGTERM");
-      }
-    } catch {
-      // Already exited
-    }
-    if (platform === "win32" && entry.isLlamaRouter && preExistingPids) {
-      const currentPids = listLlamaServerPidsSync();
-      for (const childPid of currentPids) {
-        if (childPid === pid || preExistingPids.has(childPid)) continue;
-        try {
-          execFileSyncImpl("taskkill", ["/PID", String(childPid), "/T", "/F"], {
-            stdio: "ignore",
-            windowsHide: true,
-          });
-        } catch {
-          // Already exited
-        }
+      } catch {
+        // Already exited
       }
     }
-    if (
-      platform === "win32" &&
-      reapTimeoutMs > 0 &&
-      (pid || (entry.isLlamaRouter && preExistingPids))
-    ) {
+    if (platform === "win32" && pid && reapTimeoutMs > 0) {
       const reapDeadline = Date.now() + reapTimeoutMs;
       while (Date.now() < reapDeadline) {
         const remaining = listLlamaServerPidsSync().filter(
-          (p) => p === pid || (entry.isLlamaRouter && preExistingPids && !preExistingPids.has(p))
+          (p) => p === pid || (entry.isLlamaRouter && ownPids.has(p))
         );
         if (remaining.length === 0) break;
-        for (const p of remaining) {
-          try {
-            execFileSyncImpl("taskkill", ["/PID", String(p), "/T", "/F"], {
-              stdio: "ignore",
-              windowsHide: true,
-            });
-          } catch {
-            // Already exited
-          }
-        }
+        for (const p of remaining) killTreeSync(p, ownPids);
         sleepSync(100);
       }
     }
@@ -430,55 +432,24 @@ export function createLocalManager(deps = {}) {
     if (!proc) return;
     entry.proc = null;
     const pid = proc.pid;
-    const preExistingPids = entry.preExistingPids;
-    entry.preExistingPids = null;
-    try {
-      if (platform === "win32" && pid) {
-        await execFileAsyncImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
-          windowsHide: true,
-          timeout: 5000,
-        });
-      } else if (typeof proc.kill === "function") {
+    const ownPids = new Set([pid]);
+    if (platform === "win32" && pid) {
+      await killTreeAsync(pid, ownPids);
+    } else if (typeof proc.kill === "function") {
+      try {
         proc.kill("SIGTERM");
-      }
-    } catch {
-      // Already exited
-    }
-    if (platform === "win32" && entry.isLlamaRouter && preExistingPids) {
-      const currentPids = await listLlamaServerPidsAsync();
-      for (const childPid of currentPids) {
-        if (childPid === pid || preExistingPids.has(childPid)) continue;
-        try {
-          await execFileAsyncImpl("taskkill", ["/PID", String(childPid), "/T", "/F"], {
-            windowsHide: true,
-            timeout: 5000,
-          });
-        } catch {
-          // Already exited
-        }
+      } catch {
+        // Already exited
       }
     }
-    if (
-      platform === "win32" &&
-      reapTimeoutMs > 0 &&
-      (pid || (entry.isLlamaRouter && preExistingPids))
-    ) {
+    if (platform === "win32" && pid && reapTimeoutMs > 0) {
       const reapDeadline = Date.now() + reapTimeoutMs;
       while (Date.now() < reapDeadline) {
         const remaining = (await listLlamaServerPidsAsync()).filter(
-          (p) => p === pid || (entry.isLlamaRouter && preExistingPids && !preExistingPids.has(p))
+          (p) => p === pid || (entry.isLlamaRouter && ownPids.has(p))
         );
         if (remaining.length === 0) break;
-        for (const p of remaining) {
-          try {
-            await execFileAsyncImpl("taskkill", ["/PID", String(p), "/T", "/F"], {
-              windowsHide: true,
-              timeout: 5000,
-            });
-          } catch {
-            // Already exited
-          }
-        }
+        for (const p of remaining) await killTreeAsync(p, ownPids);
         await new Promise((r) => setTimeout(r, 100));
       }
     }
@@ -508,29 +479,44 @@ export function createLocalManager(deps = {}) {
     });
   }
 
-  async function isServerExternallyBusy(entry, timeoutMs = 1000) {
-    if (!entry?.isLlamaRouter || !entry?.baseUrl) return false;
+  // Returns the parsed body, or null when there is no usable answer.
+  async function fetchProbeJson(url, timeoutMs) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("Slots probe timeout")), timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     try {
-      const res = await safeFetchImpl(`${getRootUrl(entry.baseUrl)}/slots`, {
-        method: "GET",
-        signal: controller.signal,
-      });
-      if (!res?.ok) return false;
-      const data = await res.json();
-      if (!Array.isArray(data)) return false;
-      return data.some(
+      const res = await safeFetchImpl(url, { method: "GET", signal: controller.signal });
+      return res?.ok ? await res.json() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function isServerExternallyBusy(entry, timeoutMs = 1000) {
+    if (!entry?.isLlamaRouter || !entry?.baseUrl) return false;
+    const rootUrl = getRootUrl(entry.baseUrl);
+    const list = await fetchProbeJson(`${rootUrl}/models`, timeoutMs);
+    if (!Array.isArray(list?.data)) return false;
+    if (list.data.some((model) => model?.status?.value === "loading")) return true;
+    for (const model of list.data) {
+      if (model?.status?.value !== "loaded") continue;
+      // Router mode needs the model name on /slots; autoload=false stops the probe from loading it.
+      const slots = await fetchProbeJson(
+        `${rootUrl}/slots?model=${encodeURIComponent(model.id)}&autoload=false`,
+        timeoutMs
+      );
+      // No answer counts as busy: a loaded model that stays silent is most likely working.
+      if (!Array.isArray(slots)) return true;
+      const processing = slots.some(
         (slot) =>
           slot?.is_processing === true ||
           (typeof slot?.state === "number" && slot.state > 0)
       );
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
+      if (processing) return true;
     }
+    return false;
   }
 
   function scheduleIdleStop(entry, idleStopMs) {
@@ -548,6 +534,8 @@ export function createLocalManager(deps = {}) {
           scheduleIdleStop(entry, delay);
           return;
         }
+        // A call may have started while the probe was waiting; it schedules its own idle stop.
+        if (entry.activeCalls > 0 || entry.idleTimer) return;
         await stopEntryAsync(entry);
       }
     }, delay);
@@ -636,11 +624,6 @@ export function createLocalManager(deps = {}) {
       }
 
       entry.isLlamaRouter = useLlama;
-      if (useLlama && platform === "win32") {
-        entry.preExistingPids = new Set(listLlamaServerPidsSync());
-      } else {
-        entry.preExistingPids = null;
-      }
 
       const proc = spawnImpl(exe, spawnArgs, {
         env: spawnEnv,
