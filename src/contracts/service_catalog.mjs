@@ -271,6 +271,17 @@ function hasEnabledPaidCloudProvider(cloudProviders) {
   return false;
 }
 
+/** Returns the entry's first model that is not on the free tier, using validateConfig's tier defaults. */
+function findPaidModel(entry) {
+  const tierOf = (value, fallback) =>
+    typeof value === "string" ? value.trim().toLowerCase() : fallback;
+  const tier = tierOf(entry.cost_tier, "low");
+  if (entry.model && tier !== "free") return entry.model;
+  const frontierTier = tierOf(entry.frontier_cost_tier, tier === "free" ? "free" : "frontier");
+  if (entry.frontier_model && frontierTier !== "free") return entry.frontier_model;
+  return null;
+}
+
 /**
  * Deterministically enables or disables one or more Service Bricks while enforcing
  * billing-tier isolation, public_only free-tier airlocks, and $0.00 default spend locks.
@@ -355,8 +366,31 @@ export function applyServiceBrickToggle(
       : {};
     const isFree = brick.cost_tier === "free";
 
+    if (!enable) {
+      if (Object.keys(prev).length > 0) {
+        next.cloud_providers[providerKey] = { ...prev, enabled: false };
+      }
+      changed.push({ id: brick.id, enabled: false, kind: "cloud" });
+      continue;
+    }
+
+    const paidModel = isFree ? findPaidModel(prev) : null;
+    if (paidModel) {
+      return {
+        ok: false,
+        errors: [
+          `cloud_providers.${providerKey} has a model that is not marked free (${paidModel}), so ${brick.id} cannot be enabled over it. To use that model, set enabled to true in config.json. If it costs nothing, set cost_tier and frontier_cost_tier to "free". To use ${brick.id} instead, remove the entry.`,
+        ],
+        warnings,
+        changed: [],
+        config: null,
+      };
+    }
+
     next.cloud_providers[providerKey] = {
-      enabled: Boolean(enable),
+      // Start from the user's entry, then apply the service's own rules.
+      ...prev,
+      enabled: true,
       base_url: prev.base_url || brick.base_url,
       model: prev.model || brick.model,
       frontier_model: prev.frontier_model !== undefined ? prev.frontier_model : brick.frontier_model,
@@ -366,24 +400,15 @@ export function applyServiceBrickToggle(
         ? "free"
         : prev.frontier_cost_tier || brick.frontier_cost_tier,
       // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
-      public_only: isFree
-        ? true
-        : prev.public_only !== undefined
-          ? Boolean(prev.public_only)
-          : brick.public_only,
-      ...(prev.context_window !== undefined ? { context_window: prev.context_window } : {}),
-      ...(prev.frontier_context_window !== undefined
-        ? { frontier_context_window: prev.frontier_context_window }
-        : {}),
+      // For the others, validateConfig works it out from data_retention and cost_tier if it is not set.
+      ...(isFree ? { public_only: true } : {}),
     };
 
-    if (enable) {
-      enabledAnyCloud = true;
-      if (!isFree) {
-        enabledAnyPaidCloud = true;
-      }
+    enabledAnyCloud = true;
+    if (!isFree) {
+      enabledAnyPaidCloud = true;
     }
-    changed.push({ id: brick.id, enabled: Boolean(enable), kind: "cloud" });
+    changed.push({ id: brick.id, enabled: true, kind: "cloud" });
   }
 
   // Enforce airlock & spend-cap invariants

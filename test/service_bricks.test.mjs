@@ -139,6 +139,165 @@ test("applyServiceBrickToggle enforces billing-tier isolation, public_only lock,
   assert.equal(afterDisablePaid.config.max_cost_usd, 0);
 });
 
+test("enabling or disabling a service keeps its data-retention settings", () => {
+  const toggle = (id, key, entry, enable) => {
+    const result = applyServiceBrickToggle({ cloud_providers: { [key]: entry } }, [id], {
+      enable,
+      allowCloud: true,
+    });
+    assert.deepEqual(result.errors, []);
+    return result.config.cloud_providers[key];
+  };
+
+  const freeRouter = {
+    base_url: "https://openrouter.ai/api/v1",
+    api_key_env: "OPENROUTER_API_KEY",
+    model: "openrouter/free",
+    frontier_model: "",
+    cost_tier: "free",
+  };
+
+  for (const enable of [true, false]) {
+    // public_only is not set here, so it has to follow the data_retention mark.
+    const logged = toggle("gemini", "gemini", { data_retention: "trains_or_logs" }, enable);
+    assert.equal(logged.enabled, enable);
+    assert.equal(logged.data_retention, "trains_or_logs");
+    assert.equal(logged.public_only, true);
+
+    const noTraining = toggle("openai", "openai", { data_retention: "no_training" }, enable);
+    assert.equal(noTraining.data_retention, "no_training");
+    assert.equal(noTraining.public_only, false);
+
+    const locked = toggle(
+      "openai",
+      "openai",
+      { data_retention: "zdr", public_only: true },
+      enable
+    );
+    assert.equal(locked.data_retention, "zdr");
+    assert.equal(locked.public_only, true);
+
+    // Free services keep their marks but stay locked to public requests.
+    const router = toggle(
+      "openrouter-free",
+      "openrouter",
+      { ...freeRouter, data_retention: "zdr", enforce_zdr: true },
+      enable
+    );
+    assert.equal(router.data_retention, "zdr");
+    assert.equal(router.enforce_zdr, true);
+    if (enable) assert.equal(router.public_only, true);
+
+    // A free tier is public only until the user marks it, even on a paid service.
+    const freeTier = toggle("gemini", "gemini", { cost_tier: "free" }, enable);
+    assert.equal(freeTier.public_only, true);
+
+    // The service's own rules win over old values, and other settings stay.
+    const relocked = toggle(
+      "openrouter-free",
+      "openrouter",
+      {
+        ...freeRouter,
+        enabled: !enable,
+        public_only: false,
+        context_window: 1000,
+        frontier_context_window: 2000,
+      },
+      enable
+    );
+    assert.equal(relocked.enabled, enable);
+    assert.equal(relocked.public_only, enable);
+    assert.equal(relocked.context_window, 1000);
+    assert.equal(relocked.frontier_context_window, 2000);
+  }
+});
+
+test("a free service never relabels a paid entry as free", () => {
+  const ids = { "openrouter-free": "openrouter", "groq-free": "groq", "nvidia-nim": "nvidia" };
+  for (const [id, key] of Object.entries(ids)) {
+    const paid = {
+      enabled: false,
+      base_url: getServiceBrick(id).base_url,
+      api_key_env: getServiceBrick(id).api_key_env,
+      model: "vendor/paid-model",
+      frontier_model: "",
+      cost_tier: "low",
+    };
+    const toggle = (entry, enable) =>
+      applyServiceBrickToggle({ cloud_providers: { [key]: entry } }, [id], {
+        enable,
+        allowCloud: true,
+      });
+
+    const refused = toggle(paid, true);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.config, null);
+    assert.match(refused.errors.join(" "), new RegExp(`cloud_providers\\.${key}.*vendor/paid-model`));
+
+    // No cost_tier means "low", and a free entry can still have a paid frontier model.
+    const { cost_tier: _tier, ...unlabelled } = paid;
+    assert.equal(toggle(unlabelled, true).ok, false);
+    const paidFrontier = {
+      ...paid,
+      cost_tier: "free",
+      frontier_model: "vendor/paid-frontier",
+      frontier_cost_tier: "frontier",
+    };
+    assert.match(toggle(paidFrontier, true).errors.join(" "), /vendor\/paid-frontier/);
+    assert.equal(toggle({ ...paidFrontier, frontier_cost_tier: "low" }, true).ok, false);
+    assert.equal(toggle({ ...paid, cost_tier: "frontier" }, true).ok, false);
+    assert.equal(toggle({ frontier_model: "vendor/paid-frontier" }, true).ok, false);
+
+    // A free entry's unlabelled frontier model is free too, as in validateConfig.
+    const { frontier_cost_tier: _frontierTier, ...freeFrontier } = paidFrontier;
+    assert.equal(toggle(freeFrontier, true).ok, true);
+
+    // Disabling changes nothing but enabled.
+    for (const entry of [paid, paidFrontier]) {
+      const before = validateConfig({ cloud_providers: { [key]: { ...entry, enabled: true } } });
+      const after = toggle({ ...entry, enabled: true }, false);
+      assert.deepEqual(after.config.cloud_providers[key], {
+        ...before.config.cloud_providers[key],
+        enabled: false,
+      });
+    }
+
+    const free = toggle({ ...paid, cost_tier: " Free " }, true);
+    assert.deepEqual(free.errors, []);
+    assert.equal(free.config.cloud_providers[key].cost_tier, "free");
+    assert.equal(free.config.cloud_providers[key].public_only, true);
+  }
+});
+
+test("toggling several services handles each one, or changes nothing", () => {
+  const on = applyServiceBrickToggle({}, ["groq-free", "nvidia-nim"], { allowCloud: true });
+  const off = applyServiceBrickToggle(on.config, ["groq-free", "nvidia-nim"], { enable: false });
+  assert.equal(off.config.cloud_providers.groq.enabled, false);
+  assert.equal(off.config.cloud_providers.nvidia.enabled, false);
+  assert.deepEqual(
+    off.changed.map((c) => [c.id, c.enabled]),
+    [
+      ["groq-free", false],
+      ["nvidia-nim", false],
+    ]
+  );
+
+  // Disabling a service that was never set up does not add an entry for it.
+  const never = applyServiceBrickToggle({}, ["groq-free"], { enable: false });
+  assert.deepEqual(never.errors, []);
+  assert.equal(never.config.cloud_providers.groq, undefined);
+
+  const paidRouter = { openrouter: { model: "vendor/paid-model", cost_tier: "low" } };
+  const refused = applyServiceBrickToggle(
+    { cloud_providers: paidRouter },
+    ["groq-free", "openrouter-free"],
+    { allowCloud: true }
+  );
+  assert.equal(refused.ok, false);
+  assert.equal(refused.config, null);
+  assert.deepEqual(refused.changed, []);
+});
+
 test("validateConfig supports optional roles on schema_version 1 with strict validation", () => {
   const withoutRoles = validateConfig({});
   assert.equal(withoutRoles.ok, true);

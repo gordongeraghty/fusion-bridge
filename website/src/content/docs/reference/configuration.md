@@ -102,6 +102,7 @@ Setting any key other than `parallel` or `cpu_only` also adds the KV cache and c
 
 - Manage bricks via `fusion-bridge services list|enable|disable` with billing isolation (`airgapped`, `free_logged`, `commercial_zdr`).
 - Free cloud bricks (`openrouter-free`, `groq-free`, `nvidia-nim`) are locked to `public_only: true` and keep `max_cost_usd: 0.0` when no paid provider is active.
+- Enabling a free cloud brick over an existing entry whose model is not marked free is refused. Disabling a brick changes only `enabled` in its entry; the $0.00 spend lock still applies when no paid provider is left.
 - Optional `roles` (`fast`, `deep`, `critique`, `fallback`) promote eligible candidates only after Layer-1 airlock, budget, secret, and VRAM gates pass.
 
 ## Environment overrides
