@@ -58,7 +58,7 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 
 ## `llama-server` slot and KV cache options
 
-These optional keys go on a `local_backends[]` entry and need a release newer than v2.3.0, which ignores them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
+These optional keys go on a `local_backends[]` entry and need a release newer than v2.4.1. Earlier versions ignore them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
 
 ```json
 {
