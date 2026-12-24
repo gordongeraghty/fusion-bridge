@@ -44,12 +44,12 @@ Fusion Bridge checks environment variable presence (`OPENAI_API_KEY`, `ANTHROPIC
 
 Classify each BYOK provider in `~/.config/fusion-bridge/config.json` so non-training or ZDR providers can handle `internal` workspace requests while training/logging free tiers stay locked to `public` requests:
 
-| Provider tier | Recommended `data_retention` | `public_only` | Wire enforcement |
-| :--- | :--- | :--- | :--- |
-| Groq Cloud (free or paid) | `"no_training"` (or `"zdr"` after enabling Console ZDR) | `false` | Vendor terms prohibit training; Console toggle disables logs |
-| OpenRouter (`openrouter.ai`) | `"no_training"` or `"zdr"` | `false` | Sends `provider: { data_collection: "deny" }` or `{ zdr: true, data_collection: "deny" }` |
-| Gemini AI Studio free tier | `"trains_or_logs"` | `true` | Public requests only (use paid billing for non-training terms) |
-| NVIDIA NIM trial (`integrate.api.nvidia.com`) | `"trains_or_logs"` | `true` | Public prototyping only |
-| Paid commercial APIs (OpenAI, Anthropic, Gemini paid) | `"no_training"` or `"zdr"` | `false` | Commercial non-training terms |
+| Provider tier | `data_retention` | Wire / access rule |
+| :--- | :--- | :--- |
+| Groq Cloud | `"no_training"` or `"zdr"` | `public_only: false`; no training |
+| OpenRouter | `"no_training"` or `"zdr"` | `public_only: false`; sends `data_collection: "deny"` (+ `zdr: true`) |
+| Gemini free tier | `"trains_or_logs"` | `public_only: true` |
+| NVIDIA NIM trial | `"trains_or_logs"` | `public_only: true` |
+| Paid commercial APIs | `"no_training"` or `"zdr"` | `public_only: false` |
 
 Even with `data_retention: "zdr"`, Layer-1 gates keep `confidential`, `local_only`, detected secrets, and uninspected images off all cloud providers.
