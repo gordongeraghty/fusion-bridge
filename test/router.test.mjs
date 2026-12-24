@@ -359,6 +359,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
     fakeProc.stderr = new EventEmitter();
     let spawned = false;
     let healthChecks = 0;
+    let stopPolls = 0;
     const ended = new Set();
     const kills = [];
     const sleeps = [];
@@ -366,6 +367,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
       `The process with PID ${pid} (child process of PID ${parent}) ${result}.\r\n`;
     const run = (cmd, args, piped) => {
       if (cmd === "tasklist") {
+        stopPolls += 1;
         return (spawned ? [1111, 4000, 5001, 5002, 5003, 7777] : [1111])
           .filter((pid) => !ended.has(pid))
           .map((pid) => `"llama-server.exe","${pid}","Console","1","900,000 K"`)
@@ -402,7 +404,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
         spawned = true;
         return fakeProc;
       },
-      execFileSync: (cmd, args, opts) => run(cmd, args, (fd) => opts.stdio?.[fd] !== "ignore"),
+      execFileSync: (cmd, args, opts) => run(cmd, args, (fd) => opts.stdio !== "ignore" && opts.stdio?.[fd] !== "ignore"),
       execFileAsync: async (cmd, args) => ({ stdout: run(cmd, args, () => true), stderr: "" }),
       safeFetch: async () => {
         healthChecks += 1;
@@ -424,21 +426,23 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
     );
     assert.equal(manager.getManagedState()["llama-server"].running, true);
 
+    stopPolls = 0;
     if (mode === "stopAllSync") manager.stopAllSync();
     else await manager.stopAllAsync();
     assert.equal(manager.getManagedState()["llama-server"].running, false);
-    return { kills, sleeps };
+    return { kills, sleeps, stopPolls };
   }
 
   for (const mode of ["stopAllSync", "stopAllAsync"]) {
     for (const treeKillFails of [false, true]) {
       const when = treeKillFails ? " when the tree kill fails" : "";
       it(`win32 ${mode} ends and waits for only its own llama-server.exe tree${when}`, async () => {
-        const { kills, sleeps } = await stopWin32Router(mode, { treeKillFails });
+        const { kills, sleeps, stopPolls } = await stopWin32Router(mode, { treeKillFails });
         assert.deepEqual(
           kills,
           [4000, 5001, 5002, 5003].map((pid) => `/PID ${pid} /T /F`)
         );
+        assert.equal(stopPolls, 3, "Must stop waiting as soon as its own processes are gone");
         if (mode === "stopAllSync") assert.deepEqual(sleeps, [100, 100]);
       });
     }
