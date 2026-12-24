@@ -2,6 +2,12 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.4.1] - 2026-12-24
+
+### Fixed
+- The outbound address guard now also checks the IPv4 address inside NAT64, 6to4, IPv4-translated, and IPv4-compatible IPv6 addresses, and treats the whole local-use NAT64 prefix as private. Public addresses still work in all of these forms except the local-use NAT64 prefix.
+- A JSON-RPC request that reuses the id of a request still in progress now gets error `-32600`. Before, it replaced the first request's cancel handle, so the first request could no longer be cancelled.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added
