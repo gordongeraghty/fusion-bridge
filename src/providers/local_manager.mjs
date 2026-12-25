@@ -163,7 +163,7 @@ export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", slee
       args.push("-ctk", kvK, "-ctv", kvV, "-fa", "on");
     }
 
-    const ctxCheckpoints = Number.isInteger(backendCfg.ctx_checkpoints) ? backendCfg.ctx_checkpoints : 32;
+    const ctxCheckpoints = Number.isInteger(backendCfg.ctx_checkpoints) ? backendCfg.ctx_checkpoints : 16;
     const minStep = Number.isInteger(backendCfg.checkpoint_min_step) ? backendCfg.checkpoint_min_step : 1024;
     args.push("--ctx-checkpoints", String(ctxCheckpoints), "--checkpoint-min-step", String(minStep));
 
@@ -666,7 +666,7 @@ export function createLocalManager(deps = {}) {
     const leasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
     const leaseTtlMs = Math.max(startupTimeoutMs, requestTimeoutMs) + vramDrainTimeoutMs + 30_000;
     const leaseLock = await acquireStartLock(leasePath, {
-      timeoutMs: startupTimeoutMs,
+      timeoutMs: leaseTtlMs,
       leaseTtlMs,
       pollIntervalMs,
       signal,
@@ -701,7 +701,10 @@ export function createLocalManager(deps = {}) {
     }
   }
 
-  async function ensureRunning(backendCfg, { signal = null, startupTimeoutMs = 45000 } = {}) {
+  async function ensureRunning(
+    backendCfg,
+    { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, useGpuLease = false } = {}
+  ) {
     const baseUrl = String(backendCfg?.base_url || "").replace(/\/+$/, "");
     assertValidUrl(baseUrl, validateBaseUrlImpl);
 
@@ -757,21 +760,26 @@ export function createLocalManager(deps = {}) {
         exe = backendCfg.llama_server_exe || "llama-server";
         spawnArgs = buildLlamaServerSpawnArgs(backendCfg, { port, sleepSec });
 
-        // Coordinate GPU 0 ownership with withMagnitudeLease before spawning llama-server.
-        const gpuLeasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
-        gpuLeaseLock = await acquireStartLock(gpuLeasePath, {
-          timeoutMs: startupTimeoutMs,
-          pollIntervalMs,
-          signal,
-          fsImpl,
-        });
-        if (signal?.aborted) throw startupCancelledError();
-        if (gpuLeaseLock.status === "timeout") {
-          const err = new Error(
-            `Timed out waiting for GPU 0 lease (${gpuLeasePath}) before starting llama-server.`
-          );
-          err.code = "GPU_LEASE_TIMEOUT";
-          throw err;
+        // Coordinate GPU 0 ownership with withMagnitudeLease only when Magnitude is switched on.
+        if (useGpuLease) {
+          const gpuLeasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
+          const gpuLeaseWaitMs =
+            Math.max(startupTimeoutMs, requestTimeoutMs) + vramDrainTimeoutMs + 30_000;
+          gpuLeaseLock = await acquireStartLock(gpuLeasePath, {
+            timeoutMs: gpuLeaseWaitMs,
+            leaseTtlMs: startupTimeoutMs + 30_000,
+            pollIntervalMs,
+            signal,
+            fsImpl,
+          });
+          if (signal?.aborted) throw startupCancelledError();
+          if (gpuLeaseLock.status === "timeout") {
+            const err = new Error(
+              `Timed out waiting for GPU 0 lease (${gpuLeasePath}) before starting llama-server.`
+            );
+            err.code = "GPU_LEASE_TIMEOUT";
+            throw err;
+          }
         }
 
         // Sessions that use the same config folder share this lock. It is held from before the spawn until /models answers.
@@ -856,14 +864,24 @@ export function createLocalManager(deps = {}) {
     }
   }
 
-  async function withManagedBackend(backendCfg, fn, { signal = null, startupTimeoutMs = 45000, idleStopMs } = {}) {
+  async function withManagedBackend(
+    backendCfg,
+    fn,
+    {
+      signal = null,
+      startupTimeoutMs = 45000,
+      requestTimeoutMs = 150000,
+      idleStopMs,
+      useGpuLease = false,
+    } = {}
+  ) {
     const key = backendCfg?.id || backendCfg?.base_url || "local";
     const entry = getOrCreateEntry(key, backendCfg);
     clearIdleTimer(entry);
     entry.activeCalls += 1;
     try {
       if (backendCfg?.auto_manage) {
-        await ensureRunning(backendCfg, { signal, startupTimeoutMs });
+        await ensureRunning(backendCfg, { signal, startupTimeoutMs, requestTimeoutMs, useGpuLease });
       }
       return await fn();
     } finally {

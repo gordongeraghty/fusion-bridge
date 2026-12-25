@@ -190,7 +190,7 @@ test("T2: config_schema validates speculative fields and buildLlamaServerSpawnAr
   assert.equal(b.spec_type, "draft-mtp");
 
   const args = buildLlamaServerSpawnArgs(b, { port: "8080", sleepSec: 600 });
-  assert.equal(args[args.indexOf("--ctx-checkpoints") + 1], "32");
+  assert.equal(args[args.indexOf("--ctx-checkpoints") + 1], "16");
   assert.equal(args[args.indexOf("--checkpoint-min-step") + 1], "1024");
   assert.equal(args[args.indexOf("--parallel") + 1], "1");
   assert.equal(args[args.indexOf("--cache-ram") + 1], "8192");
@@ -640,6 +640,148 @@ test("withMagnitudeLease aborts handoff with GPU_LEASE_BUSY if llama-server beco
     assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
   } finally {
     releaseConcurrent();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("GPU 0 lease waits at least leaseTtlMs for both Magnitude and llama-server starts", async () => {
+  const dir = makeTempDir();
+  try {
+    const presetPath = path.join(dir, "presets.ini");
+    fs.writeFileSync(presetPath, "[qwen3.8-27b]\nmodel = stub.gguf\n", "utf8");
+    const llamaCfg = {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      auto_manage: true,
+      idle_stop_ms: 900000,
+      llama_server_exe: "llama-server",
+      llama_models_preset: presetPath,
+      llama_models_max: 1,
+    };
+    const fakeProc = {
+      pid: 5151,
+      killed: false,
+      stderr: { on() {} },
+      once() {},
+      kill() {
+        this.killed = true;
+      },
+    };
+    let serverReady = false;
+    const mgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      pollIntervalMs: 5,
+      vramDrainPollMs: 1,
+      vramDrainTimeoutMs: 20,
+      registerProcessHooks: false,
+      spawn: () => {
+        serverReady = true;
+        return fakeProc;
+      },
+      execFileSync: () => ({ stdout: "" }),
+      execFileAsync: async () => ({ stdout: "" }),
+      probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 8000 }),
+      safeFetch: async (url) => {
+        if (String(url).endsWith("/models") && serverReady) {
+          return { ok: true, json: async () => ({ data: [{ id: "qwen3.8-27b" }] }) };
+        }
+        return { ok: false, status: 503, json: async () => ({}) };
+      },
+    });
+
+    // Holder keeps the lease for 140ms (> startupTimeoutMs=40ms, < leaseTtlMs>=250ms).
+    const first = mgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => {
+        await new Promise((r) => setTimeout(r, 140));
+        return "first-ok";
+      },
+      { startupTimeoutMs: 40, requestTimeoutMs: 250, minFreeVramMib: 6500 }
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const second = mgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => "second-ok",
+      { startupTimeoutMs: 40, requestTimeoutMs: 250, minFreeVramMib: 6500 }
+    );
+    assert.deepEqual(await Promise.all([first, second]), ["first-ok", "second-ok"]);
+
+    // Same wait before managed llama-server starts when Magnitude lease guard is active.
+    const holder = mgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => {
+        await new Promise((r) => setTimeout(r, 140));
+        return "holder-ok";
+      },
+      { startupTimeoutMs: 40, requestTimeoutMs: 250, minFreeVramMib: 6500 }
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const llamaStart = mgr.ensureRunning(llamaCfg, {
+      startupTimeoutMs: 40,
+      requestTimeoutMs: 250,
+      useGpuLease: true,
+    });
+    const [holderOut, llamaOut] = await Promise.all([holder, llamaStart]);
+    assert.equal(holderOut, "holder-ok");
+    assert.equal(llamaOut.startedByUs, true);
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("managed llama-server start does not take gpu0.lease.lock when Magnitude is not enabled", async () => {
+  const dir = makeTempDir();
+  try {
+    const presetPath = path.join(dir, "presets.ini");
+    fs.writeFileSync(presetPath, "[qwen3.8-27b]\nmodel = stub.gguf\n", "utf8");
+    const llamaCfg = {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      auto_manage: true,
+      idle_stop_ms: 900000,
+      llama_server_exe: "llama-server",
+      llama_models_preset: presetPath,
+      llama_models_max: 1,
+    };
+    const fakeProc = {
+      pid: 6161,
+      killed: false,
+      stderr: { on() {} },
+      once() {},
+      kill() {
+        this.killed = true;
+      },
+    };
+    let serverReady = false;
+    let sawGpuLeaseFile = false;
+    const mgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      pollIntervalMs: 5,
+      registerProcessHooks: false,
+      spawn: () => {
+        sawGpuLeaseFile = fs.existsSync(path.join(dir, "gpu0.lease.lock"));
+        serverReady = true;
+        return fakeProc;
+      },
+      execFileSync: () => ({ stdout: "" }),
+      safeFetch: async (url) => {
+        if (String(url).endsWith("/models") && serverReady) {
+          return { ok: true, json: async () => ({ data: [{ id: "qwen3.8-27b" }] }) };
+        }
+        return { ok: false, status: 503, json: async () => ({}) };
+      },
+    });
+
+    const res = await mgr.ensureRunning(llamaCfg, { startupTimeoutMs: 500 });
+    assert.equal(res.startedByUs, true);
+    assert.equal(sawGpuLeaseFile, false, "gpu0.lease.lock must not be taken when Magnitude is off");
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
