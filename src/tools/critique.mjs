@@ -678,6 +678,9 @@ async function runSinglePoolCritique({
       signal: runtime.signal,
       onProgress: runtime.onProgress,
       shouldEscalate: (res) => {
+        if (res.finishReason === "length") {
+          return { escalate: true, reason: "Model response was truncated (finish_reason=length)." };
+        }
         const parsed = parseCritiqueVerdict(res.text, lenses);
         if (!parsed.valid) {
           return { escalate: true, reason: `Malformed structured critique JSON: ${parsed.reason}` };
@@ -815,6 +818,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
       succeeded.some((s) => Boolean(s.routed?.secret_detected))
   );
   const anyEscalated = succeeded.some((s) => Boolean(s.routed?.escalated));
+  const anyTruncated = succeeded.some((s) => Boolean(s.routed?.truncated));
   const combinedChain = succeeded.flatMap((s) => s.routed?.escalation_chain || []);
 
   const activeContinuationId = continuationStore && contTurn
@@ -857,6 +861,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     summary: arbitrated.summary,
     lenses,
     findings: arbitrated.findings,
+    ...(anyTruncated ? { truncated: true } : {}),
     ...(primary.routing_reason ? { routing_reason: primary.routing_reason } : {}),
     ...(activeContinuationId ? { continuation_id: activeContinuationId } : {}),
     per_critic: poolResults.map((r) =>
