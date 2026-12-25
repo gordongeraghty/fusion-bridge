@@ -199,7 +199,12 @@ test("enabling or disabling a service keeps its data-retention settings", () => 
     if (enable) assert.equal(router.public_only, true);
 
     // A free tier is public only until the user marks it, even on a paid service.
-    const freeTier = toggle("gemini", "gemini", { cost_tier: "free" }, enable);
+    const freeTier = toggle(
+      "gemini",
+      "gemini",
+      enable ? { cost_tier: "free", model: "gemini-free-custom", frontier_model: "" } : { cost_tier: "free" },
+      enable
+    );
     assert.equal(freeTier.public_only, true);
 
     // The service's own rules win over old values, and other settings stay.
@@ -561,6 +566,323 @@ test("fusion-bridge services CLI supports list, enable, disable, --dry-run, and 
     const disPayload = JSON.parse(disOut.getText());
     const ollamaEntry = disPayload.config.local_backends.find((b) => b.id === "ollama");
     assert.equal(ollamaEntry.enabled, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cost-label (a): free-tier hand-written gemini/openai/anthropic with blank or omitted model refuses to substitute paid default", async () => {
+  for (const id of ["gemini", "openai", "anthropic"]) {
+    const cases = [
+      { cost_tier: "free", model: "", data_retention: "trains_or_logs" },
+      { cost_tier: "free", model: "   ", data_retention: "no_training" },
+      { cost_tier: "free", data_retention: "zdr", enforce_zdr: true },
+      { cost_tier: "free", model: `${id}-free-custom`, data_retention: "trains_or_logs" },
+      { cost_tier: "low", model: `${id}-paid-custom`, frontier_cost_tier: "free" },
+    ];
+    for (const entry of cases) {
+      const res = applyServiceBrickToggle(
+        { privacy_mode: "hybrid", cloud_providers: { [id]: entry } },
+        [id],
+        { enable: true, allowCloud: true }
+      );
+      assert.equal(
+        res.ok,
+        false,
+        `${id} with ${JSON.stringify(entry)} must refuse instead of substituting paid default model`
+      );
+      assert.equal(res.config, null);
+    }
+
+    // Direct validateConfig must also never substitute a paid default model onto a free entry
+    const directOmitted = validateConfig({
+      cloud_providers: { [id]: { enabled: true, cost_tier: "free" } },
+    });
+    assert.equal(
+      directOmitted.ok,
+      false,
+      `validateConfig must refuse ${id} enabled with cost_tier="free" and omitted model`
+    );
+
+    const directFrontier = validateConfig({
+      cloud_providers: {
+        [id]: { enabled: true, cost_tier: "free", model: `${id}-free-custom` },
+      },
+    });
+    assert.equal(directFrontier.ok, true);
+    assert.equal(
+      directFrontier.config.cloud_providers[id].frontier_model,
+      "",
+      `validateConfig must not substitute paid default frontier_model onto free ${id}`
+    );
+  }
+
+  // CLI end-to-end with temp config folder: refuses and leaves config untouched
+  const tmpDir = makeTempDir("fusion-bridge-cost-a-");
+  const cfgPath = path.join(tmpDir, "config.json");
+  try {
+    const initial = {
+      schema_version: 1,
+      privacy_mode: "hybrid",
+      cloud_spend_opt_in: false,
+      max_cost_usd: 0,
+      cloud_providers: {
+        gemini: {
+          enabled: false,
+          cost_tier: "free",
+          model: "",
+          data_retention: "trains_or_logs",
+          enforce_zdr: false,
+        },
+      },
+    };
+    fs.writeFileSync(cfgPath, `${JSON.stringify(initial, null, 2)}\n`);
+    const out = createCaptureStream();
+    const code = await runCli(
+      ["services", "enable", "gemini", "--allow-cloud", "--json", "--config", cfgPath],
+      {
+        env: { FUSION_CONFIG_DIR: tmpDir },
+        stdout: out.stream,
+        stderr: createCaptureStream().stream,
+      }
+    );
+    assert.equal(code, 1);
+    const payload = JSON.parse(out.getText());
+    assert.equal(payload.ok, false);
+    const saved = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+    assert.equal(saved.cloud_providers.gemini.enabled, false);
+    assert.equal(saved.cloud_providers.gemini.model, "");
+    assert.equal(saved.cloud_providers.gemini.data_retention, "trains_or_logs");
+    assert.equal(saved.cloud_providers.gemini.enforce_zdr, false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cost-label (b): services list does not show paid OpenRouter, Groq, or NVIDIA entries as the free service", async () => {
+  const paidEntries = [
+    ["openrouter-free", "openrouter", { enabled: true, model: "vendor/paid-model", cost_tier: "low", public_only: false, data_retention: "zdr", enforce_zdr: true }],
+    ["groq-free", "groq", { enabled: true, model: "vendor/paid-groq", cost_tier: "low", public_only: false, data_retention: "no_training" }],
+    ["nvidia-nim", "nvidia", { enabled: true, model: "vendor/free-model", cost_tier: "free", frontier_model: "vendor/paid-frontier", frontier_cost_tier: "frontier", public_only: false, data_retention: "no_training" }],
+  ];
+
+  for (const [brickId, key, entry] of paidEntries) {
+    const cfg = { privacy_mode: "hybrid", cloud_providers: { [key]: entry } };
+    const list = resolveEnabledServices(cfg, { endpoints: [], env: {} });
+    const svc = list.find((s) => s.id === brickId);
+    assert.ok(svc);
+    assert.notEqual(svc.cost_tier, "free", `${brickId} with paid entry must not report cost_tier="free"`);
+    assert.notEqual(
+      svc.billing_isolation,
+      "free_logged",
+      `${brickId} with paid entry must not report billing_isolation="free_logged"`
+    );
+    assert.equal(
+      /free/i.test(svc.label),
+      false,
+      `${brickId} label "${svc.label}" must not call a paid entry free`
+    );
+    assert.equal(svc.public_only, false, `${brickId} must reflect entry public_only=false`);
+  }
+
+  // CLI text and JSON output using temp config dir
+  const tmpDir = makeTempDir("fusion-bridge-cost-b-");
+  const cfgPath = path.join(tmpDir, "config.json");
+  try {
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(
+        {
+          schema_version: 1,
+          privacy_mode: "hybrid",
+          cloud_providers: {
+            openrouter: {
+              enabled: true,
+              base_url: "https://openrouter.ai/api/v1",
+              api_key_env: "OPENROUTER_API_KEY",
+              model: "vendor/paid-model",
+              cost_tier: "low",
+              public_only: false,
+              data_retention: "zdr",
+              enforce_zdr: true,
+            },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const textOut = createCaptureStream();
+    const code = await runCli(["services", "list", "--offline", "--config", cfgPath], {
+      env: { FUSION_CONFIG_DIR: tmpDir, FUSION_OFFLINE: "1" },
+      stdout: textOut.stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(code, 0);
+    const line = textOut.getText().split("\n").find((l) => l.includes("openrouter-free"));
+    assert.ok(line, "Expected openrouter-free line in services list output");
+    assert.equal(line.includes("free_logged"), false, `Unexpected free_logged in line: ${line}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("cost-label (c): toggling a service preserves spend allowed via paid frontier tier, env var, or paid adapter", async () => {
+  // 1. Paid frontier tier on a free base provider
+  const frontierCfg = {
+    schema_version: 1,
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 0.75,
+    cloud_providers: {
+      openrouter: {
+        enabled: true,
+        base_url: "https://openrouter.ai/api/v1",
+        api_key_env: "OPENROUTER_API_KEY",
+        model: "openrouter/free",
+        cost_tier: "free",
+        frontier_model: "vendor/paid-frontier",
+        frontier_cost_tier: "frontier",
+        data_retention: "zdr",
+        enforce_zdr: true,
+      },
+    },
+  };
+  const afterFrontier = applyServiceBrickToggle(frontierCfg, ["ollama"], { enable: false });
+  assert.equal(afterFrontier.ok, true);
+  assert.equal(afterFrontier.config.cloud_spend_opt_in, true);
+  assert.equal(afterFrontier.config.max_cost_usd, 0.75);
+  assert.equal(afterFrontier.config.cloud_providers.openrouter.data_retention, "zdr");
+  assert.equal(afterFrontier.config.cloud_providers.openrouter.enforce_zdr, true);
+
+  // 2. Paid provider enabled via env var (FUSION_OPENAI_ENABLED=1)
+  const tmpDir = makeTempDir("fusion-bridge-cost-c-");
+  const cfgPath = path.join(tmpDir, "config.json");
+  try {
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(
+        {
+          schema_version: 1,
+          privacy_mode: "hybrid",
+          cloud_spend_opt_in: true,
+          max_cost_usd: 1.25,
+          cloud_providers: {
+            openai: {
+              enabled: false,
+              data_retention: "zdr",
+            },
+            openrouter: {
+              enabled: true,
+              base_url: "https://openrouter.ai/api/v1",
+              api_key_env: "OPENROUTER_API_KEY",
+              model: "openrouter/free",
+              cost_tier: "free",
+              data_retention: "zdr",
+              enforce_zdr: true,
+            },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const out = createCaptureStream();
+    const code = await runCli(["services", "disable", "openrouter-free", "--json", "--config", cfgPath], {
+      env: { FUSION_CONFIG_DIR: tmpDir, FUSION_OPENAI_ENABLED: "1" },
+      stdout: out.stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(code, 0);
+    const payload = JSON.parse(out.getText());
+    assert.equal(payload.config.cloud_spend_opt_in, true);
+    assert.equal(payload.config.max_cost_usd, 1.25);
+    assert.equal(payload.config.cloud_providers.openai.data_retention, "zdr");
+    assert.equal(payload.config.cloud_providers.openrouter.data_retention, "zdr");
+    assert.equal(payload.config.cloud_providers.openrouter.enforce_zdr, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // 3. Enabled paid compute adapter
+  const adapterCfg = {
+    schema_version: 1,
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 2.5,
+    allow_adapters: true,
+    adapters: [
+      {
+        id: "paid-gpu",
+        type: "http",
+        url: "https://compute.example.com/run",
+        enabled: true,
+        capabilities: { cost_tier: "low", locality: "adapter" },
+      },
+    ],
+    cloud_providers: {
+      gemini: {
+        enabled: false,
+        data_retention: "trains_or_logs",
+      },
+    },
+  };
+  const afterAdapter = applyServiceBrickToggle(adapterCfg, ["ollama"], { enable: false });
+  assert.equal(afterAdapter.ok, true);
+  assert.equal(afterAdapter.config.cloud_spend_opt_in, true);
+  assert.equal(afterAdapter.config.max_cost_usd, 2.5);
+  assert.equal(afterAdapter.config.cloud_providers.gemini.data_retention, "trains_or_logs");
+});
+
+test("cost-label (d): services enable openai does not warn that spend is off when the preset allows it", async () => {
+  const tmpDir = makeTempDir("fusion-bridge-cost-d-");
+  const cfgPath = path.join(tmpDir, "config.json");
+  try {
+    fs.writeFileSync(
+      cfgPath,
+      `${JSON.stringify(
+        {
+          schema_version: 1,
+          active_preset: "budget-hybrid",
+          cloud_providers: {
+            openai: {
+              enabled: false,
+              data_retention: "no_training",
+            },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const out = createCaptureStream();
+    const code = await runCli(["services", "enable", "openai", "--json", "--config", cfgPath], {
+      env: { FUSION_CONFIG_DIR: tmpDir },
+      stdout: out.stream,
+      stderr: createCaptureStream().stream,
+    });
+    assert.equal(code, 0);
+    const payload = JSON.parse(out.getText());
+    assert.equal(payload.config.cloud_spend_opt_in, true);
+    assert.equal(payload.config.max_cost_usd, 0.5);
+    assert.equal(payload.config.privacy_mode, "hybrid");
+    assert.equal(payload.config.cloud_providers.openai.data_retention, "no_training");
+    assert.deepEqual(
+      payload.warnings,
+      [],
+      `Expected no warnings for budget-hybrid preset, got: ${JSON.stringify(payload.warnings)}`
+    );
+
+    // If preset allows opt-in but max_cost_usd is explicitly 0, warn accurately about $0.00 cap
+    const capped = applyServiceBrickToggle(
+      { active_preset: "budget-hybrid", max_cost_usd: 0 },
+      ["openai"],
+      { enable: true }
+    );
+    assert.equal(capped.ok, true);
+    assert.equal(capped.warnings.length, 1);
+    assert.match(capped.warnings[0], /max_cost_usd remains \$0\.00/);
+    assert.equal(/cloud_spend_opt_in remains false/.test(capped.warnings[0]), false);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

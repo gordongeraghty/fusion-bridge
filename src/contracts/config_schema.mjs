@@ -445,13 +445,36 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
+    const rawCostTier = rawEntry.cost_tier ?? base.cost_tier ?? "low";
+    const previewCostTier =
+      typeof rawCostTier === "string" ? rawCostTier.trim().toLowerCase() : rawCostTier;
+    const previewFrontierCostTier =
+      rawEntry.frontier_cost_tier !== undefined
+        ? typeof rawEntry.frontier_cost_tier === "string"
+          ? rawEntry.frontier_cost_tier.trim().toLowerCase()
+          : rawEntry.frontier_cost_tier
+        : previewCostTier === "free"
+          ? "free"
+          : "frontier";
+
     const merged = {
       enabled: rawEntry.enabled ?? base.enabled,
       base_url: rawEntry.base_url ?? base.base_url,
-      model: rawEntry.model ?? base.model,
-      frontier_model: rawEntry.frontier_model ?? base.frontier_model,
+      // Never substitute a paid default model onto an entry labelled cost_tier="free".
+      model:
+        rawEntry.model !== undefined
+          ? rawEntry.model
+          : previewCostTier === "free" && base.model
+            ? ""
+            : base.model,
+      frontier_model:
+        rawEntry.frontier_model !== undefined
+          ? rawEntry.frontier_model
+          : previewFrontierCostTier === "free" && base.frontier_model
+            ? ""
+            : base.frontier_model,
       api_key_env: rawEntry.api_key_env ?? base.api_key_env,
-      cost_tier: rawEntry.cost_tier ?? base.cost_tier ?? "low",
+      cost_tier: rawCostTier,
       frontier_cost_tier: rawEntry.frontier_cost_tier ?? base.frontier_cost_tier,
       public_only: rawEntry.public_only,
       data_retention: rawEntry.data_retention,
@@ -939,7 +962,7 @@ function parseEnvNumber(raw, integerOnly = false) {
   return num;
 }
 
-function mapFusionEnvToPartialConfig(envMap) {
+export function mapFusionEnvToPartialConfig(envMap) {
   const partial = {};
   if (!isPlainObject(envMap)) {
     return partial;
@@ -1209,7 +1232,7 @@ function applyBackendOverridesToBackends(baseBackends, backendOverrides) {
   return list;
 }
 
-function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
+export function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
   const { _backend_overrides: backendOverrides, cloud_providers: cloudPatch, ...rest } =
     mappedPartial;
   const result = baseConfig ? { ...deepClone(baseConfig), ...rest } : { ...rest };

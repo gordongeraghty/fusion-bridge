@@ -20,8 +20,9 @@ function formatServicesTable(services, config) {
     const keyInfo = svc.api_key_env
       ? ` key=${svc.key_present ? "set" : "missing"}(${svc.api_key_env})`
       : "";
+    const paidInfo = svc.paid_model ? ` paid_model=${svc.paid_model}` : "";
     lines.push(
-      `  [${state}] ${svc.id.padEnd(16)} ${svc.billing_isolation.padEnd(15)} ${ready}${keyInfo}`
+      `  [${state}] ${svc.id.padEnd(16)} ${svc.billing_isolation.padEnd(15)} ${ready}${keyInfo}${paidInfo}`
     );
   }
   return `${lines.join("\n")}\n`;
@@ -117,6 +118,7 @@ export async function runServices(options = {}) {
     allowCloud: Boolean(options.allowCloud),
     optInSpend: Boolean(options.optInSpend),
     maxCostUsd: options.maxCostUsd,
+    env,
   });
 
   if (!toggled.ok) {
