@@ -24,6 +24,8 @@ Most thin-and-light laptops lack the memory bandwidth or VRAM to run 12B+ coding
 | LM Studio | `http://127.0.0.1:1234/v1` | OpenAI-compatible local server |
 | vLLM | `http://127.0.0.1:8000/v1` | OpenAI-compatible local GPU server |
 
+**Community-reported server:** [colibri](https://github.com/JustVugg/colibri) (Apache-2.0) is community-reported and not tested by this project. Its documented OpenAI-compatible address is `http://127.0.0.1:8000/v1`. Because Fusion Bridge already probes that address for vLLM, `colibri` will probably show up as `vllm`. Keep it bound to `127.0.0.1`, never `0.0.0.0`. Each model keeps its own licence.
+
 ### `llama-server` Router Mode
 
 To run a fast daily model and a deep coding or critique model behind one `llama-server` process, copy `examples/llama-server/llama-models.ini.example` to `~/.config/fusion-bridge/llama-models.ini` and set your GGUF paths. Enable `auto_manage: true` in `config.json` to start and reap `llama-server` on demand.
@@ -38,13 +40,13 @@ From v2.4.0, sessions that share a config folder also share a startup lock (`lla
 
 ## Cloud providers (opt-in only)
 
-Fusion Bridge checks environment variable presence (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) without ever copying key values into `config.json`. Cloud calls stay blocked in `local-only` mode (`max_cost_usd: 0.0`). Switch to `budget-hybrid` or `cloud-multi-model` via `npx -y fusion-bridge@latest init` to opt in.
+Fusion Bridge checks environment variable presence (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENCODE_API_KEY`) without ever copying key values into `config.json`. Cloud calls stay blocked in `local-only` mode (`max_cost_usd: 0.0`). Switch to `budget-hybrid` or `cloud-multi-model` via `npx -y fusion-bridge@latest init` to opt in.
 
 ### BYOK data-retention and ZDR policies
 
 BYOK means "bring your own key". ZDR means "zero data retention": the provider does not store your prompts.
 
-- **Private work** (`internal`, the default) can use providers marked `no_training` or `zdr`.
+- **Private work** (`internal`, the default) can use providers marked `no_training` or `zdr`. A paid provider with no mark is treated as `no_training`, so mark each one.
 - **Public work** (`public`) can also use free tiers that train on or log prompts.
 - **Detected secrets, `confidential`, and `local_only` work** never goes to any cloud provider.
 
