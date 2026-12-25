@@ -483,6 +483,7 @@ export const TOOLS = deepFreeze([
     name: "fusion_fanout",
     title: "Parallel Fanout",
     outputSchema: toolOutputSchema({
+      warning: { type: "string", description: "Present when the combined reply exceeds ~8,000 characters; suggests requesting fewer items." },
       mode: { type: "string", enum: [...FANOUT_MODES], description: "Mode that was used." },
       effective_concurrency: { type: "number", description: "Concurrency after hardware limits." },
       total: { type: "number", description: "Count of items." },
