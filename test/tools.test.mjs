@@ -1308,7 +1308,6 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
         ["kpi-safety-sub", makeMockNode("div")],
         ["model-count", makeMockNode("span")],
         ["model-list", makeMockNode("div")],
-        ["inspector", makeMockNode("div")],
       ]);
       const listeners = new Map();
       const mockDocument = {
@@ -1410,10 +1409,11 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
       });
       assert.ok(collectText(byId.get("hw-body")).includes("<svg onload=alert(1)>"));
       assert.match(collectText(byId.get("hw-body")), /\(0%\)/);
-      assert.match(collectText(byId.get("model-list")), /0 calls/);
+      assert.match(collectText(byId.get("model-list")), /No calls/);
       assert.ok(collectText(byId.get("task-list")).includes("<img src=x onerror=alert(1)>"));
-      assert.match(collectText(byId.get("task-list")), /0ms/);
-      assert.match(collectText(byId.get("inspector")), /0 bytes/);
+      assert.match(collectText(byId.get("task-list")), /0 ms/);
+      assert.match(collectText(byId.get("task-list")), /0 bytes/);
+      assert.doesNotMatch(collectText(byId.get("model-list")) + collectText(byId.get("task-list")), /NaN|undefined/);
       assert.ok(collectText(byId.get("update-banner")).includes("v<img src=x onerror=alert(1)>"));
 
       // Execute a delegated task, then check fusion_status telemetry without raw prompt leakage

@@ -155,6 +155,11 @@ export const TOOLS = deepFreeze([
       telemetry: { type: "object", description: "Current session telemetry rollup." },
       telemetry_7d: { type: "object", description: "Last 7 days telemetry rollup." },
       telemetry_all: { type: "object", description: "All-time telemetry rollup." },
+      telemetry_daily: {
+        type: "array",
+        description: "Calls, context avoided, and estimated savings for each of the last 14 local days, when verbose is true.",
+        items: { type: "object", description: "Totals for one local calendar day." },
+      },
       tuning_hints: {
         type: "array",
         description: "Read-only routing hints, when include_hints is true.",

@@ -9,6 +9,8 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion_status` accepts `cached_hardware: true`, which reuses the last hardware reading at any age. The dashboard sends it on each auto-refresh, so a refresh starts no GPU probe or other process.
 - `fusion_status` lists `public_only: true` for backends that accept only public requests, in compact replies too.
 - The dashboard shows how long ago it updated, when it is paused or stale, a local and cloud split bar, each provider's data policy, and starter prompts by workflow. Press `R` to refresh or `P` for prompts. You can turn the shortcuts off.
+- The dashboard has a new layout: a menu, status cards, and a control rail on wide screens, and one short column in a side pane. It says in plain English whether a model can run now and what to do if it cannot, and it names blocked, cancelled, and unanswered runs apart. Preset, offload, and critique buttons write a chat request, and send it only after you press Send.
+- Verbose `fusion_status` replies add `telemetry_daily` (the last 14 local days), `headroom.min_free_vram_mib`, `local_endpoints[].configured`, `secret_calls`, `secret_blocked_calls`, and `redactions_applied` for each `by_model` row, and `aborted` for each `recent_tasks` row.
 - Interactive `PromptStarterPack` widget and OpenCode tab on the GitHub Pages workbench (`website/`), plus plain-English cross-model caching guides and copy-paste onboarding prompts across `README.md`, `docs/`, and `website/`.
 - `local_backends[]` entries in `config.json` now accept the `llama-server` options `slot_prompt_similarity`, `no_kv_unified`, `kv_unified`, `parallel`, `cache_ram_mib`, `hybrid_checkpoints`, `ctx_checkpoints`, `checkpoint_min_step`, `kv_quant_k`, `kv_quant_v`, and `cpu_only`. Earlier versions ignored these keys. See `docs/configuration.md`.
 - `fusion-bridge services list`, `services enable`, and `services disable` show the known model services and turn them on or off in `config.json`. `--dry-run` shows the change without saving it, and a saved change keeps a backup of the old file. Cloud services stay blocked in local-only mode unless you pass `--allow-cloud`, and paid ones also need `--opt-in-spend`.
@@ -17,6 +19,9 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion_fanout` items accept `images` in `delegate` mode, with the same limits and safety checks as `fusion_delegate`.
 
 ### Changed
+- `fusion_status` no longer returns `scorecard.ledger_path`, because the path contains your user name. `fusion-bridge stats --json` still prints it.
+- Verbose `fusion_status` replies show `data_retention` only when your config sets it, and `enforce_zdr` only for OpenRouter, which is the only service that gets the zero-retention rule. Before, an unmarked paid service looked like it promised not to train on your data. The dashboard now says "Data use not stated" for it. Routing and safety checks do not change.
+- The dashboard keeps its own dark and light colors and no longer follows the host theme.
 - If your `config.json` already has any of these keys, the launch flags of a `llama-server` that Fusion Bridge starts can change when you upgrade.
 - On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server` (including any `backend` name except `ollama` on loopback port `8080` or `9931`), a wrong type, an out-of-range value, or a `kv_quant_k` and `kv_quant_v` mismatch without `cpu_only: true` now stops the config from loading. On other entries, bad values for these keys are still ignored.
 - The npm package no longer includes `docs/agents/`, which holds notes for maintainers only.

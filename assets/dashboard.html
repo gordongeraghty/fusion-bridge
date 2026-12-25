@@ -1,363 +1,411 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';" />
   <title>Fusion Bridge Telemetry</title>
   <style>
+    /* The palette is fixed: the host's theme and style variables are ignored on purpose. */
     :root {
-      color-scheme: light dark;
-      --bg: var(--color-background-primary, #0f141c);
-      --card: var(--color-background-secondary, #171e29);
-      --fg: var(--color-text-primary, #f3f6fa);
-      --fg-muted: var(--color-text-secondary, #b8c2d1);
-      --border: var(--color-border-primary, #2c3748);
-      --accent: var(--color-text-info, #38bdf8);
-      --accent-fg: #0b1220;
-      --success: var(--color-text-success, #34d399);
-      --warning: var(--color-text-warning, #fbbf24);
-      --danger: var(--color-text-danger, #f87171);
-      --c1: #38bdf8;
-      --c2: #a78bfa;
-      --c3: #34d399;
-      --c4: #fbbf24;
-      --sans: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color-scheme: dark;
+      --base: #131314; --rail: #18191A; --surface: #1E1F20; --raised: #282A2C; --raised-hover: #333537;
+      --text: #E3E3E3; --text-2: #A9AFB5; --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.16);
+      --accent: #A8C7FA; --on-accent: #131314; --tint: rgba(168,199,250,.14);
+      --warn: #FDD663; --warn-bg: rgba(253,214,99,.12); --bad: #F2B8B5; --bad-bg: rgba(242,184,181,.12);
+      --good: #81C995; --good-bg: rgba(129,201,149,.12); --track: #333537; --quiet-mark: #7D848B;
     }
-    html[data-theme="light"] {
-      --bg: var(--color-background-primary, #f8fafc);
-      --card: var(--color-background-secondary, #ffffff);
-      --fg: var(--color-text-primary, #0f172a);
-      --fg-muted: var(--color-text-secondary, #475569);
-      --border: var(--color-border-primary, #cbd5e1);
-      --accent: var(--color-text-info, #0369a1);
-      --accent-fg: #ffffff;
-      --success: var(--color-text-success, #059669);
-      --warning: var(--color-text-warning, #d97706);
-      --danger: var(--color-text-danger, #dc2626);
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --base: #F6F2E9; --rail: #EFECE3; --surface: #FCFBF7; --raised: #F3EFE5; --raised-hover: #EAE4D7;
+      --text: #1D2421; --text-2: #56605A; --line: rgba(29,36,33,.12); --line-2: rgba(29,36,33,.22);
+      --accent: #1B6B5C; --on-accent: #FCFBF7; --tint: rgba(27,107,92,.11);
+      --warn: #B07419; --warn-bg: rgba(176,116,25,.13); --bad: #9B3B2E; --bad-bg: rgba(155,59,46,.10);
+      --good: #1B6B5C; --good-bg: rgba(27,107,92,.11); --track: #E0D8C8; --quiet-mark: #857F72;
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 12px;
-      background: var(--bg);
-      color: var(--fg);
-      font-family: var(--sans);
-      font-size: 13px;
-      line-height: 1.45;
-      -webkit-font-smoothing: antialiased;
+    *, *::before, *::after { box-sizing: border-box; min-width: 0; }
+    html, body { margin: 0; padding: 0; background: var(--base); color: var(--text); font-family: Arial, Helvetica, sans-serif; font-size: 15px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+    button, input, select, textarea, kbd { font: inherit; color: inherit; }
+    h1, h2, h3, p, dl, dd { margin: 0; padding: 0; }
+    h1 { font-size: 17px; } h2 { font-size: 18px; font-weight: 600; } h3 { font-size: 15px; font-weight: 600; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .muted { color: var(--text-2); } .small { font-size: 14px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .between { justify-content: space-between; }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 16px 18px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; padding: 7px 16px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); font-size: 14px; font-weight: 600; cursor: pointer; }
+    .btn:hover:not(:disabled) { background: var(--raised-hover); } .btn:disabled { opacity: .55; cursor: default; }
+    .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; } .btn.primary:hover:not(:disabled) { background: var(--accent); opacity: .92; }
+    .btn.quiet { background: transparent; border-color: transparent; color: var(--text-2); } .btn.quiet:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .state { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; }
+    .state::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--quiet-mark); flex: none; }
+    .state.good::before { background: var(--good); } .state.warn::before { background: var(--warn); border-radius: 2px; }
+    .state.bad::before { background: transparent; border: 2px solid var(--bad); } .state.off::before { background: transparent; border: 2px solid var(--quiet-mark); }
+    .notice { padding: 11px 14px; border-radius: 14px; font-size: 14px; background: var(--raised); border-left: 3px solid var(--quiet-mark); overflow-wrap: anywhere; }
+    .notice.warn { background: var(--warn-bg); border-left-color: var(--warn); } .notice.bad { background: var(--bad-bg); border-left-color: var(--bad); } .notice.good { background: var(--good-bg); border-left-color: var(--good); }
+    .seg { display: inline-flex; flex-wrap: wrap; align-self: flex-start; padding: 3px; gap: 2px; border-radius: 22px; background: var(--raised); border: 1px solid var(--line); }
+    .seg button { border: 0; background: transparent; min-height: 32px; padding: 4px 12px; border-radius: 999px; font-size: 14px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+    .seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+    .chip { min-height: 34px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line-2); background: transparent; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+    .chip::before { content: ""; width: 10px; height: 10px; border: 1.5px solid var(--text-2); border-radius: 3px; }
+    .chip[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); }
+    .chip[aria-pressed="true"]::before { background: var(--accent); border-color: var(--accent); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .spark { display: flex; align-items: flex-end; gap: 2px; height: 34px; }
+    .spark > span { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+    .spark i { display: block; width: 100%; min-height: 2px; background: var(--quiet-mark); border-radius: 3px 3px 0 0; }
+    .spark > span:last-child i, .spark > span:hover i { background: var(--accent); }
+    .spark-read { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; font-size: 14px; color: var(--text-2); margin-top: 4px; }
+    .split { display: flex; gap: 2px; height: 10px; margin-bottom: 8px; }
+    .split > span { border-radius: 3px; min-width: 4px; }
+    .meter { position: relative; margin-top: 4px; }
+    .meter .track { display: block; height: 12px; border-radius: 6px; background: var(--track); overflow: hidden; }
+    .meter .track i { display: block; height: 100%; background: var(--accent); }
+    .meter.low .track i { background: var(--warn); }
+    .meter .mark { position: absolute; top: -4px; width: 2px; height: 20px; background: var(--text); }
+    .meter .labels { position: relative; display: block; height: 22px; margin-top: 4px; font-size: 14px; }
+    .meter .labels span { position: absolute; left: 0; white-space: nowrap; }
+    .x-head { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; border: 0; background: transparent; padding: 10px 12px; border-radius: 14px; cursor: pointer; }
+    .x-head:hover { background: var(--raised); }
+    .x-head::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--text-2); border-bottom: 2px solid var(--text-2); transform: rotate(45deg); flex: none; margin: -4px 4px 0; }
+    .x-head[aria-expanded="true"]::after { transform: rotate(-135deg); margin-top: 4px; }
+    .x-body { padding: 4px 12px 14px; }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 16px; }
+    .facts dt { font-size: 14px; color: var(--text-2); } .facts dd { font-weight: 600; overflow-wrap: anywhere; }
+    .facts .wide { grid-column: 1 / -1; }
+    .list { padding: 8px; }
+    .list > h2, .list > .list-head { padding: 8px 12px 6px; }
+    .x + .x, .line + .line { border-top: 1px solid var(--line); }
+    .who { flex: 1; display: flex; flex-direction: column; align-items: flex-start; }
+    .who b { font-weight: 600; overflow-wrap: anywhere; }
+    .side-val { text-align: right; display: flex; flex-direction: column; align-items: flex-end; }
+    .run-state { width: 92px; flex: none; }
+    .line { display: flex; justify-content: space-between; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 9px 12px; overflow-wrap: anywhere; }
+    .line > .notice { flex-basis: 100%; }
+    .pad { padding: 8px 12px; }
+    .ask { background: var(--raised); border: 1px solid var(--line-2); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+    .ask blockquote { margin: 0; padding: 10px 12px; background: var(--surface); border-radius: 10px; font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+    .slot:not(:empty) { margin-top: 10px; }
+    .field { width: 100%; min-height: 40px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; }
+    textarea.field { resize: vertical; min-height: 76px; display: block; margin: 6px 0 8px; }
+    label.pick { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    label.pick select { width: auto; max-width: 100%; }
+    input[type="checkbox"] { width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }
+    summary { cursor: pointer; font-weight: 600; font-size: 17px; }
+    kbd { font-size: 14px; border: 1px solid var(--line-2); border-radius: 4px; padding: 0 6px; }
+
+    /* Shell. Wide: nav, page, rail. */
+    .shell { display: grid; grid-template-columns: 210px minmax(0, 1fr) 320px; min-height: 100vh; }
+    .side, .rail { background: var(--rail); position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+    .side { display: flex; flex-direction: column; gap: 18px; padding: 20px 12px; border-right: 1px solid var(--line); }
+    .side h1 { padding: 0 10px; }
+    .nav { display: flex; flex-direction: column; gap: 3px; }
+    .nav button { display: flex; gap: 10px; align-items: center; min-height: 42px; padding: 8px 10px; border: 0; border-radius: 12px; background: transparent; color: var(--text-2); cursor: pointer; text-align: left; }
+    .nav button:hover { background: var(--raised); color: var(--text); }
+    .nav button[aria-current="page"] { background: var(--tint); color: var(--text); font-weight: 700; }
+    .nav .short { display: none; }
+    .util { order: 3; margin-top: auto; padding: 0 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+    main { padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 16px; }
+    .page { display: flex; flex-direction: column; gap: 16px; }
+    .page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .page-head h2 { font-size: 24px; }
+    .rail { padding: 20px 16px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 22px; }
+    .rail h2 { font-size: 15px; margin-bottom: 8px; }
+    .presets { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .presets .btn { justify-content: space-between; border-radius: 12px; }
+    .sheet-head, .bar { display: none; }
+    .status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; }
+    .status .state, .health .title { font-size: 17px; font-weight: 700; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .kpi { display: flex; flex-direction: column; gap: 2px; padding: 16px; }
+    .kpi h3 { font-size: 14px; color: var(--text-2); }
+    .kpi .big { font-size: 28px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+    .kpi .viz { margin-top: auto; padding-top: 12px; }
+    #today-both { display: grid; gap: 16px; align-items: start; }
+    .cols { display: grid; gap: 16px; align-items: start; }
+    .receipts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .receipts b { display: block; font-size: 28px; }
+    .narrow-only { display: none !important; }
+    @media (min-width: 1360px) {
+      .cols, #today-both { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
     }
-    .wrap { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
-    .main-content { display: flex; flex-direction: column; gap: 12px; }
-    .header {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+
+    /* Below 1100px: no rail. The same Offload and Critique forms open as a sheet from the bottom bar. */
+    @media (max-width: 1099px) {
+      .shell { grid-template-columns: 210px minmax(0, 1fr); }
+      main { padding-bottom: 80px; }
+      .wide-only { display: none !important; }
+      .narrow-only { display: flex !important; }
+      .rail { display: none; }
+      .shell[data-sheet] .rail { display: flex; position: fixed; left: 210px; right: 0; top: auto; bottom: 60px; height: auto; max-height: min(70vh, 560px); margin: 0 auto; max-width: 620px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 22px 22px 0 0; padding: 12px 16px 16px; gap: 8px; z-index: 19; }
+      .shell[data-sheet] main { padding-bottom: calc(60px + min(70vh, 560px)); }
+      main .ask, main .ask .btn { scroll-margin-bottom: 72px; }
+      .rail .rail-preset, .shell[data-sheet="offload"] .rail-critique, .shell[data-sheet="critique"] .rail-offload { display: none; }
+      .rail .sheet-head { display: flex; justify-content: flex-end; margin-bottom: -38px; }
+      .bar { position: fixed; left: 210px; right: 0; bottom: 0; height: 60px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; padding: 0 12px; background: var(--rail); border-top: 1px solid var(--line); z-index: 20; }
+      .page { max-width: 640px; }
+      main[data-page="today"] .page-head { display: none; }
+      /* The Last run card already shows the newest run. */
+      #today-runs > :first-child, #today-runs > :nth-child(n+5) { display: none; }
+      #today-runs > :nth-child(2) { border-top: 0; }
     }
-    .brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .brand h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px;
-      border-radius: 999px; border: 1px solid var(--border); background: var(--card);
-      font-size: 12px; font-weight: 500; color: var(--fg);
+    @media (max-width: 899px) { .receipts { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+
+    /* Today cards for the narrow layout. */
+    #today-cards { flex-direction: column; gap: 8px; }
+    #today-cards > .card { padding: 10px 14px; border-radius: 18px; }
+    #answer-card { display: flex; flex-direction: column; gap: 6px; }
+    .hero { font-size: 17px; line-height: 1.35; }
+    .hero b { font-size: 30px; line-height: 1.15; }
+    #answer-card .spark { height: 22px; }
+    #today-cards > .health, #today-cards > .last { padding: 3px; }
+    .health .x-head { align-items: flex-start; padding: 7px 11px; }
+    .health .x-head::after { margin-top: 8px; }
+    .health .x-head[aria-expanded="true"]::after { margin-top: 12px; }
+    .health .hbody { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+    .health .one-line { display: flex; gap: 14px; white-space: nowrap; overflow: hidden; font-size: 14px; }
+    .last .x-head { padding: 7px 11px; }
+    .last .who { align-items: stretch; }
+    .four { display: grid; grid-template-columns: repeat(4, auto); gap: 2px; padding: 3px; background: var(--raised); border: 1px solid var(--line); border-radius: 999px; margin-top: 6px; }
+    .four button { border: 0; background: transparent; border-radius: 999px; min-height: 34px; padding: 4px; font-size: 14px; cursor: pointer; white-space: nowrap; color: var(--text-2); }
+    .four button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 700; }
+    #update-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-color: var(--accent); }
+    #prompt-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 10px; }
+    .prompt { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+
+    /* The side pane. */
+    @media (max-width: 759px) {
+      .shell { display: flex; flex-direction: column; }
+      .side { position: sticky; z-index: 5; height: auto; overflow: visible; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: center; padding: 4px 8px; border: 0; border-bottom: 1px solid var(--line); }
+      .side h1 { padding: 0 4px; white-space: nowrap; font-size: 16px; }
+      .util { order: 0; margin: 0; padding: 0; flex-direction: row; justify-content: flex-end; align-items: center; gap: 4px; min-height: 40px; }
+      .util .btn { min-height: 34px; padding: 4px 10px; white-space: nowrap; }
+      .util .foot-only { display: none; }
+      .util .state { white-space: nowrap; }
+      .nav { grid-column: 1 / -1; flex-direction: row; }
+      .nav button { flex: 1; justify-content: center; min-height: 36px; padding: 5px 2px; }
+      .nav .full, .nav .num { display: none; }
+      .nav .short { display: inline; }
+      main { padding: 8px 12px 68px; gap: 8px; }
+      .page { gap: 8px; max-width: none; }
+      .page-head h2 { font-size: 20px; }
+      .shell[data-sheet] .rail, .bar { left: 0; }
     }
-    .dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
-    .controls {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px;
-    }
-    .controls-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    select, button {
-      font-family: inherit; font-size: 12px; border-radius: 6px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--fg); padding: 5px 9px; cursor: pointer;
-      min-block-size: 24px;
-    }
-    :is(button, select, input, summary, [tabindex]):focus-visible {
-      outline: 2px solid var(--accent);
-      outline-offset: 2px;
-    }
-    .sr-only {
-      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-    }
-    button.primary {
-      background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600;
-    }
-    button.active {
-      background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600;
-    }
-    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-    .grid-2 { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
-    @media (max-width: 780px) {
-      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid-2 { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 440px) {
-      .grid-4 { gap: 8px; }
-      .grid-4 .card-pad { padding: 10px; }
-      .header { gap: 6px; }
-      .header .pill { font-size: 11px; padding: 2px 7px; }
-      .brand { flex-wrap: wrap; }
-      .brand h1 { white-space: nowrap; }
-      .backend-chip { gap: 4px 6px; font-size: 11px; }
-      .backend-chip .chip, .backend-chip .muted { font-size: 11px; }
-      .controls-left, .controls label:has(select), .controls select, .controls button { width: 100%; }
-      .controls label:has(select) { display: grid; grid-template-columns: 1fr 1.6fr; align-items: center; gap: 8px; }
-    }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; min-width: 0;
-    }
-    .card-pad { padding: 12px; }
-    .split {
-      display: flex; gap: 2px; height: 8px; margin: 6px 0; border-radius: 999px; overflow: hidden; background: var(--border);
-    }
-    .split > span { min-width: 3px; }
-    .key { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
-    .kpi-label { font-size: 12px; color: var(--fg-muted); font-weight: 500; }
-    .kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 2px 0; }
-    .kpi-sub { font-size: 12px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
-    .sec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 10px; }
-    .sec-head h2 { margin: 0; font-size: 13px; font-weight: 600; }
-    .muted { color: var(--fg-muted); font-size: 12px; }
-    .mono { font-family: var(--mono); }
-    .bar-track {
-      width: 100%; height: 9px; border-radius: 999px; background: var(--bg);
-      border: 1px solid var(--border); overflow: hidden;
-    }
-    .bar-fill { height: 100%; border-radius: 999px; }
-    .model-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
-    .model-row:last-child { margin-bottom: 0; }
-    .model-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
-    .chip {
-      display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px;
-      border-radius: 5px; border: 1px solid var(--border); background: var(--bg); font-size: 12px;
-    }
-    .saved-pill {
-      display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px;
-      border-radius: 5px; border: 1px solid var(--success); background: var(--bg);
-      font-family: var(--mono); font-weight: 600; font-size: 12px; font-variant-numeric: tabular-nums;
-    }
-    .task-btn {
-      width: 100%; text-align: left; padding: 9px 10px; border-radius: 8px;
-      border: 1px solid var(--border); background: var(--bg); margin-bottom: 7px;
-      display: flex; flex-direction: column; gap: 4px;
-    }
-    .task-btn.selected {
-      background: var(--card); border: 2px solid var(--accent); border-left-width: 4px;
-    }
-    .task-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-    .task-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .task-sub { display: flex; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--fg-muted); }
-    .kv-row {
-      display: flex; flex-direction: column; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border);
-    }
-    .kv-row:last-child { border-bottom: none; }
-    .stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-    .grow { flex: 1 1 auto; }
-    .kv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); column-gap: 12px; }
-    .kv-wide { grid-column: 1 / -1; }
-    .toggle { display: inline-flex; align-items: center; gap: 6px; min-block-size: 24px; cursor: pointer; }
-    .toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
-    kbd {
-      font-family: var(--mono); font-size: 11px; padding: 0 5px; border-radius: 4px;
-      border: 1px solid var(--border); background: var(--bg); color: var(--fg);
-    }
-    .kv-val { font-family: var(--mono); font-size: 12px; word-break: break-word; font-weight: 500; }
-    .filter-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .empty { padding: 18px 10px; text-align: center; color: var(--fg-muted); font-size: 12px; }
-    .update-banner {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-      background: var(--card); border: 1px solid var(--accent); border-left: 4px solid var(--accent);
-      border-radius: 8px; padding: 8px 10px; font-size: 12px;
-    }
-    .update-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-    .backend-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-    .backend-chip {
-      display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px;
-      padding: 4px 8px; border-radius: 7px; border: 1px solid var(--border);
-      background: var(--bg); font-size: 12px;
-    }
-    .prompt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    @media (max-width: 640px) { .prompt-grid { grid-template-columns: 1fr; } }
-    .prompt-card {
-      display: flex; flex-direction: column; gap: 6px; padding: 9px 10px;
-      border-radius: 8px; border: 1px solid var(--border); background: var(--bg); min-width: 0;
-    }
-    .prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .prompt-title { font-weight: 600; font-size: 12px; }
-    .prompt-text { font-size: 12px; color: var(--fg-muted); margin: 0; word-break: break-word; }
-    @keyframes fb-pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.4; }
-    }
-    .live-dot { animation: fb-pulse 2.2s ease-in-out infinite; }
-    .policy-zdr { border-color: var(--success); }
-    .policy-public { border-color: var(--warning); }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after {
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-      }
-    }
-    @media (forced-colors: active) {
-      :is(button, select, input, summary, [tabindex]):focus-visible {
-        outline: 2px solid Highlight;
-      }
-      .split > span, .bar-fill, .dot { forced-color-adjust: none; }
-      .task-btn.selected, button.active {
-        border-color: Highlight;
-      }
-    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+    @media (forced-colors: active) { .spark i, .split > span, .meter i, .meter .mark, .state::before { forced-color-adjust: none; } }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header class="header">
-      <div class="brand">
-        <svg width="24" height="24" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-          <rect width="64" height="64" rx="14" fill="var(--card)" stroke="var(--border)" stroke-width="2"/>
-          <path d="M18 22h28M18 32h20M18 42h28" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
-          <circle cx="46" cy="32" r="5" fill="var(--c2)"/>
-        </svg>
-        <h1>Fusion Bridge Telemetry</h1>
-        <span id="preset-pill" class="pill">
-          <span class="dot" aria-hidden="true" style="background:var(--success)"></span>
-          <span id="preset-text">local-only · $0.00</span>
-        </span>
+  <div id="shell" class="shell">
+    <header class="side">
+      <h1>Fusion Bridge</h1>
+      <div class="util">
+        <span id="live-age" class="state off small">Connecting...</span>
+        <span id="preset-text" class="small muted foot-only"></span>
+        <span id="version-text" class="small muted foot-only"></span>
+        <button id="refresh-btn" class="btn quiet" type="button" title="Shortcut: R" aria-keyshortcuts="R">Refresh</button>
+        <button id="theme-btn" class="btn" type="button">Light</button>
       </div>
-      <div class="controls-left">
-        <span id="live-pill" class="pill mono">
-          <span id="live-dot" class="dot" aria-hidden="true" style="background:var(--fg-muted)"></span>
-          <span id="live-age">Connecting...</span>
-        </span>
-        <span id="session-badge" class="pill mono">session: —</span>
-      </div>
+      <nav class="nav" aria-label="Pages">
+        <button id="tab-today" type="button" data-view="today" aria-current="page"><span class="num muted" aria-hidden="true">01</span><span class="full">Today</span><span class="short">Today</span></button>
+        <button id="tab-models" type="button" data-view="models"><span class="num muted" aria-hidden="true">02</span><span class="full">Models &amp; GPU</span><span class="short">Models</span></button>
+        <button id="tab-runs" type="button" data-view="runs"><span class="num muted" aria-hidden="true">03</span><span class="full">Runs &amp; Critiques</span><span class="short">Runs</span></button>
+        <button id="tab-safety" type="button" data-view="safety"><span class="num muted" aria-hidden="true">04</span><span class="full">Safety &amp; Policy</span><span class="short">Safety</span></button>
+      </nav>
     </header>
 
-    <main class="main-content">
-    <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
-    <div id="update-banner" class="update-banner" style="display:none"></div>
-    <div id="compact-note" class="muted" style="display:none"></div>
+    <main id="main" data-page="today">
+      <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+      <div id="update-banner" class="card small" hidden></div>
+      <div id="update-slot" class="slot"></div>
+      <div id="compact-note" class="muted small" hidden></div>
+      <div class="page-head">
+        <div>
+          <h2 id="page-title">Today</h2>
+          <p id="range-text" class="small muted"></p>
+        </div>
+        <div id="scope-select" class="seg" role="group" aria-label="Time range"></div>
+      </div>
 
-    <div class="controls">
-      <div class="controls-left">
-        <label class="muted">Scope
-          <select id="scope-select">
-            <option value="session">This Session</option>
-            <option value="7d">Last 7 Days</option>
-            <option value="all">All-Time</option>
-          </select>
-        </label>
-        <label class="muted">Frontier $ per 1M
-          <select id="rate-select">
-            <option value="3,15">Standard: $3 / $15</option>
-            <option value="5,25">Flagship: $5 / $25</option>
-            <option value="15,75">Reasoning: $15 / $75</option>
-            <option value="0.4,1.6">Low-cost: $0.40 / $1.60</option>
-          </select>
-        </label>
-        <label class="muted">Auto-Refresh
-          <select id="poll-select">
-            <option value="0">Off</option>
-            <option value="5000">Every 5s</option>
-            <option value="10000" selected>Every 10s</option>
-            <option value="30000">Every 30s</option>
-          </select>
-        </label>
-      </div>
-      <button id="refresh-btn" class="primary" type="button" title="Shortcut: R" aria-keyshortcuts="R">Refresh Live Data</button>
-    </div>
+      <section id="page-today" class="page" aria-label="Today">
+        <div id="status-now" class="card status wide-only"></div>
+        <div id="today-empty" class="card stack wide-only" hidden></div>
+        <div id="today-wide" class="kpis wide-only">
+          <section class="card kpi">
+            <h3>Saved</h3>
+            <p id="kpi-saved" class="big">-</p>
+            <p id="kpi-saved-sub" class="small muted">Waiting for status...</p>
+            <div id="spark-saved" class="viz"></div>
+          </section>
+          <section class="card kpi">
+            <h3>Context kept out</h3>
+            <p id="kpi-ctx" class="big">-</p>
+            <p id="kpi-ctx-sub" class="small muted"></p>
+            <div id="spark-ctx" class="viz"></div>
+          </section>
+          <section class="card kpi">
+            <h3>Ran on this PC</h3>
+            <p id="kpi-local" class="big">-</p>
+            <p id="kpi-local-sub" class="small muted"></p>
+            <div class="viz">
+              <div id="split-local" class="split" aria-hidden="true"></div>
+              <p id="kpi-local-note" class="small muted"></p>
+            </div>
+          </section>
+          <section class="card kpi">
+            <h3>Calls with a secret</h3>
+            <p id="kpi-safety" class="big">-</p>
+            <p id="kpi-safety-sub" class="small muted"></p>
+          </section>
+        </div>
 
-    <div class="grid-4">
-      <div class="card">
-        <div class="card-pad">
-          <div class="kpi-label">Frontier Spend Saved</div>
-          <div id="kpi-saved" class="kpi-val">$0.00</div>
-          <div id="kpi-saved-sub" class="kpi-sub">$0.00 spent vs $0.00 baseline</div>
+        <div id="today-cards" class="narrow-only">
+          <section id="answer-card" class="card" aria-label="Savings">
+            <p id="hero" class="hero">Waiting for status...</p>
+            <div class="row between">
+              <div id="scope-card" class="seg" role="group" aria-label="Time range"></div>
+              <span id="spent" class="small muted"></span>
+            </div>
+            <div id="spark-answer"></div>
+          </section>
+          <section id="health-card" class="card health" aria-label="Model health"></section>
+          <section id="preset-card" class="card" aria-label="Preset"></section>
+          <div id="preset-slot" class="slot"></div>
+          <section id="last-card" class="card last" aria-label="Last run"></section>
         </div>
-      </div>
-      <div class="card">
-        <div class="card-pad">
-          <div class="kpi-label">Frontier Context Avoided</div>
-          <div id="kpi-ctx" class="kpi-val">0%</div>
-          <div id="split-ctx" class="split" aria-hidden="true"></div>
-          <div id="kpi-ctx-sub" class="kpi-sub">0 tokens kept out of host</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-pad">
-          <div class="kpi-label">Local Execution Share</div>
-          <div id="kpi-local" class="kpi-val">0%</div>
-          <div id="split-local" class="split" aria-hidden="true"></div>
-          <div id="kpi-local-sub" class="kpi-sub">0 local · 0 cloud</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-pad">
-          <div class="kpi-label">Layer-1 Safety &amp; Failover</div>
-          <div id="kpi-safety" class="kpi-val">0</div>
-          <div id="kpi-safety-sub" class="kpi-sub">0 redacted · 0 blocked · 0 429s</div>
-        </div>
-      </div>
-    </div>
 
-    <div class="grid-2">
-      <div class="stack">
-        <section class="card card-pad" aria-label="Active backends and data policies">
-          <div class="sec-head">
-            <h2>Active Backends &amp; ZDR Guard</h2>
-            <span id="backend-count" class="muted mono">0 ready</span>
+        <div id="today-both">
+          <section id="top-card" class="card list wide-only">
+            <h2>Top models</h2>
+            <div id="top-models"></div>
+            <button id="more-models" type="button" class="btn quiet">All models and GPU</button>
+          </section>
+          <section id="latest-card" class="card list">
+            <h2><span class="wide-only">Latest runs</span><span class="narrow-only">Earlier runs</span></h2>
+            <div id="today-runs"></div>
+            <button id="more-runs" type="button" class="btn quiet">All runs</button>
+          </section>
+        </div>
+      </section>
+
+      <section id="page-models" class="page" aria-label="Models and GPU" hidden>
+        <section class="card stack">
+          <div class="row between">
+            <h2>GPU memory</h2>
+            <span id="hw-status" class="state off">Waiting for status</span>
           </div>
-          <div id="backend-strip" class="backend-strip"></div>
+          <div id="hw-body" class="stack"></div>
         </section>
-        <div class="card card-pad grow">
-          <div class="sec-head">
-            <h2>Models Used &amp; Offload Efficiency</h2>
-            <span id="model-count" class="muted mono">0 tasks</span>
-          </div>
+        <section class="card list">
+          <div class="list-head row between"><h2>All models</h2><span id="model-count" class="small muted"></span></div>
           <div id="model-list"></div>
+        </section>
+        <div class="cols">
+          <section class="card list">
+            <h2>Local servers</h2>
+            <div id="server-list"></div>
+          </section>
+          <section class="card list">
+            <h2>Cloud keys</h2>
+            <div id="key-list"></div>
+          </section>
         </div>
-      </div>
-      <div class="card card-pad">
-        <div class="sec-head">
-          <h2>Machine &amp; VRAM Guard</h2>
-          <span id="hw-pill" class="pill"><span class="dot" id="hw-dot" aria-hidden="true" style="background:var(--success)"></span><span id="hw-status">Ready</span></span>
-        </div>
-        <div id="hw-body"></div>
-      </div>
-    </div>
+        <section class="card list">
+          <div class="list-head row between"><h2>What happens to your data</h2><span id="backend-count" class="small muted"></span></div>
+          <div id="backend-strip"></div>
+          <p class="pad small muted">For cloud services this shows what your settings say. Fusion Bridge cannot check what a service does.</p>
+        </section>
+      </section>
 
-    <div class="grid-2">
-      <div class="card card-pad">
-        <div class="sec-head">
-          <h2>Session Task Feed</h2>
-          <div id="filter-bar" class="filter-row"></div>
-        </div>
-        <div id="task-list"></div>
-      </div>
-      <div class="card card-pad">
-        <div class="sec-head">
-          <h2>Provenance Inspector</h2>
-          <span class="pill mono"><span class="dot" aria-hidden="true" style="background:var(--success)"></span>verification_needed: true</span>
-        </div>
-        <div id="inspector"></div>
-      </div>
-    </div>
+      <section id="page-runs" class="page" aria-label="Runs and critiques" hidden>
+        <div id="filter-bar" class="seg" role="group" aria-label="Show"></div>
+        <section class="card list">
+          <h2 id="runs-title">Runs</h2>
+          <div id="task-list"></div>
+        </section>
+        <details id="prompt-drawer" class="card">
+          <summary id="prompt-summary">Starter prompts to copy into chat</summary>
+          <div id="prompt-filter" class="chips" role="group" aria-label="Filter prompts by workflow" style="margin-top:10px"></div>
+          <div id="prompt-list"></div>
+        </details>
+      </section>
 
-    <details id="prompt-drawer" class="card card-pad">
-      <summary style="cursor:pointer;font-size:13px;font-weight:600;list-style-position:inside;">Starter Prompts (Copy into Chat)</summary>
-      <div id="prompt-filter" class="filter-row" role="group" aria-label="Filter prompts by workflow" style="margin-top:10px;"></div>
-      <div id="prompt-list" class="prompt-grid" style="margin-top:10px;"></div>
-    </details>
-
-    <label class="muted toggle"><input id="shortcut-toggle" type="checkbox" checked /> Keyboard shortcuts: <kbd>R</kbd> refresh, <kbd>P</kbd> prompts</label>
+      <section id="page-safety" class="page" aria-label="Safety and policy" hidden>
+        <div id="receipts" class="stack"></div>
+        <div class="cols">
+          <section class="card list">
+            <h2>Limits right now</h2>
+            <div id="limit-list"></div>
+          </section>
+          <section class="card list">
+            <h2>What each preset allows</h2>
+            <div id="preset-list"></div>
+          </section>
+        </div>
+        <section class="card stack">
+          <h2>Dashboard settings</h2>
+          <label class="pick">Price to compare against, per million tokens
+            <select id="rate-select" class="field">
+              <option value="3,15">Standard: $3 in, $15 out</option>
+              <option value="5,25">Flagship: $5 in, $25 out</option>
+              <option value="15,75">Reasoning: $15 in, $75 out</option>
+              <option value="0.4,1.6">Low cost: $0.40 in, $1.60 out</option>
+            </select>
+          </label>
+          <p id="baseline-text" class="small muted"></p>
+          <label class="pick">Refresh by itself
+            <select id="poll-select" class="field">
+              <option value="0">Off</option>
+              <option value="5000">Every 5s</option>
+              <option value="10000" selected>Every 10s</option>
+              <option value="30000">Every 30s</option>
+            </select>
+          </label>
+          <label class="row"><input id="shortcut-toggle" type="checkbox" checked /> Keyboard shortcuts: <kbd>R</kbd> refresh, <kbd>P</kbd> prompts</label>
+          <p id="session-badge" class="small muted"></p>
+          <p id="about-text" class="small muted"></p>
+        </section>
+      </section>
     </main>
+
+    <aside class="rail" aria-label="Controls">
+      <div class="sheet-head"><button id="sheet-close" type="button" class="btn quiet">Close</button></div>
+      <section class="rail-preset">
+        <h2>Preset</h2>
+        <div id="rail-presets"></div>
+        <div id="rail-slot" class="slot"></div>
+      </section>
+      <section class="rail-offload">
+        <h2>Quick offload</h2>
+        <label for="task" class="small muted">Task for a local model</label>
+        <textarea id="task" class="field" rows="3" placeholder="Summarize the files in src"></textarea>
+        <button id="offload-go" type="button" class="btn"><span class="wide-only">Offload</span><span class="narrow-only">Review request</span></button>
+        <div id="offload-slot" class="slot"></div>
+      </section>
+      <section class="rail-critique">
+        <h2>Critique</h2>
+        <p class="small muted" style="margin-bottom:8px">Check my current changes for:</p>
+        <div id="lens-bar" class="chips" style="margin-bottom:8px">
+          <button type="button" class="chip" data-lens="correctness" aria-pressed="true">Correctness</button>
+          <button type="button" class="chip" data-lens="security" aria-pressed="true">Security</button>
+          <button type="button" class="chip" data-lens="scope" aria-pressed="false">Scope</button>
+          <button type="button" class="chip" data-lens="made-up claims" aria-pressed="false">Made-up claims</button>
+        </div>
+        <button id="critique-go" type="button" class="btn"><span class="wide-only">Ask for a critique</span><span class="narrow-only">Review request</span></button>
+        <div id="critique-slot" class="slot"></div>
+      </section>
+    </aside>
+
+    <nav class="bar" aria-label="Actions">
+      <button id="bar-offload" type="button" class="btn">Offload</button>
+      <button id="bar-critique" type="button" class="btn">Critique</button>
+    </nav>
   </div>
 
   <script>
     (function () {
-      const COLORS = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)"];
       const STARTER_PROMPTS = [
         {
           id: "status",
@@ -408,6 +456,36 @@
           text: "Fan out one bounded review per changed file, passing each file by path, then merge the findings into one ranked list.",
         },
       ];
+      // The starter presets and their real limits. A custom preset is shown by its own id.
+      const PRESETS = [
+        { id: "local-only", name: "Local only", short: "Local only", privacy: "local-only", cap: 0, adapters: false, plain: "Nothing leaves this PC. Costs $0." },
+        { id: "budget-hybrid", name: "Budget hybrid", short: "Budget", privacy: "hybrid", cap: 0.5, adapters: false, plain: "Local first, then cheap cloud models." },
+        { id: "cloud-multi-model", name: "Cloud", short: "Cloud", privacy: "cloud", cap: 2, adapters: false, plain: "Cloud models do the work." },
+        { id: "research-multicloud", name: "Research", short: "Research", privacy: "hybrid", cap: 5, adapters: true, plain: "Local, cloud and research jobs." },
+      ];
+      // Maps, not objects: a hostile id such as "constructor" must not find anything.
+      const BACKENDS = new Map([["llama-server", "llama-server"], ["ollama", "Ollama"], ["lm-studio", "LM Studio"], ["vllm", "vLLM"], ["personal-research-router", "Research jobs"], ["none", "No model"]]);
+      const KEY_NAMES = new Map([["openai", "OpenAI"], ["anthropic", "Anthropic"], ["gemini", "Gemini"], ["openrouter", "OpenRouter"], ["groq", "Groq"]]);
+      const TOOL_NAMES = new Map([["fusion_delegate", "Offload"], ["fusion_critique", "Critique"], ["fusion_fanout", "Parallel batch"], ["fusion_dispatch", "Compute job"]]);
+      const LENSES = new Map([["scope_drift", "scope"], ["hallucination", "made-up claims"]]);
+      const ERRORS = new Map([
+        ["NO_ELIGIBLE_CANDIDATE", ["No model could take this task", "Every model was offline, blocked by your settings, or unable to handle this kind of task."]],
+        ["LLM_TIMEOUT", ["The model took too long", "Try a smaller file or a faster model."]],
+        ["ECONNRESET", ["The model server dropped the connection", "It stopped part way through. Check that it is still running."]],
+        ["PROVIDER_ERROR", ["The model server returned an error", "Low GPU memory is a common cause. Test the server, then run it again."]],
+        ["HTTP_400", ["The request was rejected", "The file was probably larger than the model can read at once."]],
+        ["HTTP_500", ["The model server failed", "It hit an internal error."]],
+        ["SSRF_REDIRECT_BLOCKED", ["Safety stopped a redirect", "A server tried to send the request somewhere else, so it was blocked."]],
+      ]);
+      // In order of how much can leave this PC.
+      const PRIVACY = new Map([["local-only", "Local only"], ["hybrid", "Local and cloud"], ["cloud", "Cloud"]]);
+      const REASONS = new Map([["explicit_tier:deep", "You asked for a deep model"], ["explicit_tier:fast", "You asked for a fast model"]]);
+      const RUN_LISTS = new Map([["run:", "task-list"], ["today:", "today-runs"], ["last:", "last-card"]]);
+      const PAGES = [["today", "Today"], ["models", "Models & GPU"], ["runs", "Runs & Critiques"], ["safety", "Safety & Policy"]];
+      const FILTERS = [["All", "All"], ["Answered", "Answered"], ["NoAnswer", "No answer"], ["Delegate", "Offloads"], ["Critique", "Critiques"], ["Safety", "Safety"], ["Escalated", "Escalated"]];
+      // value, button label, "Showing ...", and the words that end a sentence.
+      const SCOPES = [["session", "Session", "this session", "in this session"], ["7d", "7 days", "the last 7 days", "in the last 7 days"], ["all", "All time", "all time", "so far"]];
+
       let statusPayload = null;
       let hostCapabilities = {};
       let updateDismissed = false;
@@ -416,10 +494,9 @@
       let initialResultReceived = false;
       let filterValue = "All";
       let promptFlow = "All";
-      let selectedIdx = 0;
-      // Set once the user picks a task, so new tasks arriving on a poll do not change the selection.
-      let selectedKey = null;
-      let lastDrawn = "";
+      let page = "today";
+      let initialized = false;
+      let testingId = null;
       let reqCounter = 1;
       let pollIntervalMs = 10000;
       let pollTimer = null;
@@ -429,6 +506,12 @@
       let lastUpdatedAt = 0;
       let liveState = "connecting"; // connecting | live | stale | disconnected
       const pending = new Map();
+      const httpSeen = new Map(); // server id -> last HTTP error code
+      const openRows = new Set(); // expanded rows, so a redraw keeps them open
+      const testResults = new Map(); // endpoint id -> [ok, text]
+      const drawnSigs = new Map(); // container id -> what it was last drawn from
+      const keyed = new Map(); // focus key -> the node that holds it now
+      const held = new Map(); // container id -> the slot of a review box open inside it
 
       function postRpc(msg) {
         if (window.parent && window.parent !== window) {
@@ -466,50 +549,131 @@
         postRpc({ jsonrpc: "2.0", method, params });
       }
 
-      function applyHostContext(ctx) {
-        if (!ctx || typeof ctx !== "object") return;
-        if (ctx.theme === "light" || ctx.theme === "dark") {
-          document.documentElement.setAttribute("data-theme", ctx.theme);
-        }
-        const vars = ctx.styles && ctx.styles.variables;
-        if (vars && typeof vars === "object") {
-          for (const [k, v] of Object.entries(vars)) {
-            if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
-              document.documentElement.style.setProperty(k, v);
-            }
-          }
-        }
+      // ---- Values from the payload may be missing, a string or hostile. ----
+      const num = (n) => (Number.isFinite(Number(n)) ? Number(n) : 0);
+      const str = (v) => (typeof v === "string" ? v : "");
+      const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
+      const int = (n) => Math.round(num(n)).toLocaleString("en-US");
+      const usd = (n) => "$" + (num(n) > 0 && num(n) < 0.01 ? num(n).toFixed(3) : num(n).toFixed(2));
+      const tok = (n) => (num(n) >= 1e6 ? (num(n) / 1e6).toFixed(2) + "M" : num(n) >= 1e3 ? Math.round(num(n) / 1e3) + "K" : int(n));
+      const gb = (mib) => (num(mib) / 1024).toFixed(1) + " GB";
+      function dur(ms) {
+        const n = num(ms);
+        if (n < 1000) return Math.round(n) + " ms";
+        if (n < 59500) return (n / 1000).toFixed(n < 10000 ? 1 : 0) + " s";
+        const s = Math.round(n / 1000);
+        return Math.floor(s / 60) + " min " + (s % 60) + " s";
       }
+      const pct = (n) => +num(n).toFixed(1) + "%";
+      const plural = (n, word) => int(n) + " " + word + (Math.round(num(n)) === 1 ? "" : "s");
+      const backendName = (id) => BACKENDS.get(id) || str(id) || "Unknown";
+      const scope = () => SCOPES.find((s) => s[0] === scopeValue);
+      const within = () => scope()[3];
 
-      function toFiniteNum(n, fallback = 0) {
-        const num = Number(n);
-        return Number.isFinite(num) ? num : fallback;
+      function asDate(value) {
+        const d = new Date(typeof value === "string" && value.length === 10 ? value + "T12:00:00" : value || NaN);
+        return Number.isNaN(d.getTime()) ? null : d;
       }
-
-      function fmtTokens(n) {
-        const num = toFiniteNum(n, 0);
-        if (num >= 1000000) return (num / 1000000).toFixed(2) + "M";
-        if (num >= 1000) return (num / 1000).toFixed(1) + "K";
-        return String(Math.round(num));
-      }
-
-      function fmtMoney(n) {
-        return "$" + toFiniteNum(n, 0).toFixed(2);
-      }
-
-      function fmtClock(value) {
-        const d = new Date(value);
-        if (Number.isNaN(d.getTime())) return "";
-        return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
-      }
+      const day = (value) => (asDate(value) ? asDate(value).toLocaleDateString("en-AU", { day: "numeric", month: "short" }) : "");
+      const timeOfDay = (value) => (asDate(value) ? asDate(value).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" }) : "");
+      const fmtClock = (value) => (asDate(value) ? [asDate(value).getHours(), asDate(value).getMinutes(), asDate(value).getSeconds()].map((n) => String(n).padStart(2, "0")).join(":") : "");
 
       function fmtAge(ms) {
         const s = Math.max(0, Math.round(ms / 1000));
         return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
       }
 
+      // ---- Small DOM helpers. Text is only ever set as text. ----
+      const $ = (id) => document.getElementById(id);
+
+      function h(tag, cls, ...kids) {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        const items = kids.flat().filter((k) => k !== null && k !== undefined && k !== false && k !== "");
+        if (items.length === 1 && typeof items[0] !== "object") node.textContent = String(items[0]);
+        else if (items.length) node.append(...items.map((k) => (typeof k === "object" ? k : String(k))));
+        return node;
+      }
+
+      function keyNode(node, key) {
+        node.dataset.focusKey = key;
+        keyed.set(key, node);
+        return node;
+      }
+
+      function button(content, onClick, cls = "btn", key = "") {
+        const node = h("button", cls, content);
+        node.type = "button";
+        if (onClick) node.addEventListener("click", onClick);
+        return key ? keyNode(node, key) : node;
+      }
+
+      const state = (cls, label) => h("span", "state " + cls, label);
+      const notice = (cls, ...kids) => h("p", "notice " + cls, ...kids);
+      const line = (label, ...rest) => h("div", "line", h("b", "", label), ...rest);
+      const facts = (pairs) =>
+        h("dl", "facts", pairs.filter(Boolean).map(([k, v, cls]) => h("div", cls || "", h("dt", "", k), h("dd", "", v))));
+
+      function setText(id, text) {
+        const el = $(id);
+        if (el.textContent !== text) el.textContent = text;
+      }
+
+      // Redraws a container only when what it shows has changed, so selected text survives a poll.
+      function put(id, sig, build) {
+        // Nothing moves under an open review box.
+        if (held.get(id)?.children.length) return;
+        const next = JSON.stringify(sig);
+        if (drawnSigs.get(id) === next) return;
+        drawnSigs.set(id, next);
+        $(id).replaceChildren(...[build()].flat().filter(Boolean));
+      }
+
+      function expander(key, head, body) {
+        const open = openRows.has(key);
+        const panel = h("div", "x-body", body);
+        panel.hidden = !open;
+        const toggle = button(head, null, "x-head", key);
+        toggle.setAttribute("aria-expanded", String(open));
+        const row = h("div", open ? "x open" : "x", toggle, panel);
+        toggle.addEventListener("click", () => {
+          const show = panel.hidden;
+          panel.hidden = !show;
+          if (show) openRows.add(key);
+          else openRows.delete(key);
+          toggle.setAttribute("aria-expanded", String(show));
+          row.className = show ? "x open" : "x";
+          // Closing a row closes its review box, so the list can move again.
+          for (const [id, slot] of held) {
+            if (show || slot.dataset.row !== key) continue;
+            slot.replaceChildren();
+            held.delete(id);
+            render();
+          }
+        });
+        return row;
+      }
+
+      async function copyText(target, text, label, done) {
+        try {
+          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+            throw new Error("Clipboard unavailable");
+          }
+          await navigator.clipboard.writeText(text);
+          target.textContent = "Copied!";
+          announceStatus(done);
+          setTimeout(() => {
+            target.textContent = label;
+          }, 1800);
+        } catch {
+          target.textContent = "Select text";
+          announceStatus("Clipboard unavailable. Select the text and copy it yourself.");
+        }
+      }
+
+      // ---- What the numbers mean ----
       function getRatePair() {
-        const raw = document.getElementById("rate-select").value || "3,15";
+        const raw = $("rate-select").value || "3,15";
         const parts = raw.split(",").map(Number);
         return { inPerM: parts[0] || 3, outPerM: parts[1] || 15 };
       }
@@ -526,53 +690,33 @@
 
       function recomputeWithRate(stats, rates) {
         if (!stats) return null;
-        const tasks = Array.isArray(stats.recent_tasks) ? stats.recent_tasks : [];
-        const scaleMatches = rates.inPerM === 3 && rates.outPerM === 15;
-        if (scaleMatches || !Array.isArray(stats.by_model) || stats.by_model.length === 0) return stats;
+        const standard = rates.inPerM === 3 && rates.outPerM === 15;
+        if (standard || !list(stats.by_model).length) return stats;
 
         // Recompute model, task, & total savings from recorded token counts under chosen frontier rate
-        const byModel = stats.by_model.map((m) => {
-          const { saved } = computeRateSavings(
-            m.prompt_tokens || 0,
-            m.completion_tokens || 0,
-            toFiniteNum(m.succeeded_calls, toFiniteNum(m.calls, 0)),
+        const rows = list(stats.by_model).map((m) => {
+          const { base, saved } = computeRateSavings(
+            num(m.prompt_tokens),
+            num(m.completion_tokens),
+            num(m.succeeded_calls ?? m.calls),
             m.locality,
-            m.estimated_cost_usd || 0,
+            num(m.estimated_cost_usd),
             rates
           );
-          return { ...m, estimated_savings_usd: saved };
+          return { row: { ...m, estimated_savings_usd: saved }, base };
         });
-        const totalBase = byModel.reduce(
-          (acc, m) =>
-            acc +
-            (m.prompt_tokens > 0 || m.completion_tokens > 0
-              ? (m.prompt_tokens / 1e6) * rates.inPerM + (m.completion_tokens / 1e6) * rates.outPerM
-              : toFiniteNum(m.succeeded_calls, toFiniteNum(m.calls, 0)) * 0.03),
-          0
-        );
-        const totalSaved = byModel.reduce((acc, m) => acc + m.estimated_savings_usd, 0);
-        const recomputedTasks = tasks.map((t) => {
+        const tasks = list(stats.recent_tasks).map((t) => {
           if (!t.ok) return { ...t, estimated_savings_usd: 0 };
-          const effectiveTaskPrompt = Math.max(
-            toFiniteNum(t.prompt_tokens, 0),
-            Math.ceil(toFiniteNum(t.offloaded_file_bytes, 0) / 4)
-          );
-          const { saved } = computeRateSavings(
-            effectiveTaskPrompt,
-            t.completion_tokens || 0,
-            1,
-            t.locality,
-            t.estimated_cost_usd || 0,
-            rates
-          );
+          const prompt = Math.max(num(t.prompt_tokens), Math.ceil(num(t.offloaded_file_bytes) / 4));
+          const { saved } = computeRateSavings(prompt, num(t.completion_tokens), 1, t.locality, num(t.estimated_cost_usd), rates);
           return { ...t, estimated_savings_usd: saved };
         });
         return {
           ...stats,
-          total_frontier_baseline_usd: Number(totalBase.toFixed(6)),
-          total_estimated_savings_usd: Number(totalSaved.toFixed(6)),
-          by_model: byModel,
-          recent_tasks: recomputedTasks,
+          total_frontier_baseline_usd: Number(rows.reduce((a, r) => a + r.base, 0).toFixed(6)),
+          total_estimated_savings_usd: Number(rows.reduce((a, r) => a + r.row.estimated_savings_usd, 0).toFixed(6)),
+          by_model: rows.map((r) => r.row),
+          recent_tasks: tasks,
         };
       }
 
@@ -585,6 +729,921 @@
         else if (scopeValue === "7d") base = statusPayload.telemetry_7d || all;
         else base = all || sess;
         return recomputeWithRate(base, getRatePair());
+      }
+
+      const isTestModel = (model) => str(model).startsWith("mock-");
+
+      // Counts for the scope, with test-model rows left out of the secret figures.
+      // A compact reply lists only some models and no secret count, so neither is guessed from it.
+      function summarise(stats, compact) {
+        const t = stats || {};
+        const listed = !compact && Array.isArray(t.by_model);
+        const rows = listed ? t.by_model : [];
+        const sum = (of, key) => of.reduce((a, m) => a + num(m[key]), 0);
+        const at = (locality) => rows.filter((m) => m.locality === locality && m.model !== "none");
+        const total = num(t.total_calls);
+        // A blocked call has a row too, but it was stopped before it ran or left this PC.
+        const less = (of, key) => sum(of, key) - sum(of, "secret_blocked_calls");
+        const local = listed ? less(at("local"), "calls") : num(t.local_calls);
+        const cloud = listed ? less(at("cloud"), "calls") : num(t.cloud_calls);
+        const adapter = listed ? less(at("adapter"), "calls") : num(t.adapter_calls);
+        const tests = rows.filter((m) => isTestModel(m.model));
+        const testCalls = sum(tests, "calls");
+        const testSpotted = sum(tests, "secret_calls");
+        const testHidden = sum(tests, "redactions_applied");
+        const spotted = t.secrets_detected_total === undefined ? null : Math.max(0, num(t.secrets_detected_total) - testSpotted);
+        const hidden = Math.max(0, num(t.redactions_applied_total) - testHidden);
+        const real = (locality) => at(locality).filter((m) => !isTestModel(m.model));
+        const cloudSecrets = less(real("cloud"), "secret_calls");
+        const cloudHidden = sum(real("cloud"), "redactions_applied");
+        const jobSecrets = less(real("adapter"), "secret_calls");
+        const localRaw = less(real("local"), "secret_calls") > 0 && !sum(real("local"), "redactions_applied");
+        const away = [
+          jobSecrets ? plural(jobSecrets, "call") + " with a secret went to research jobs elsewhere." : "",
+          cloudHidden && cloudSecrets ? plural(cloudHidden, "secret") + " hidden before leaving this PC." : cloudSecrets ? plural(cloudSecrets, "call") + " with a secret went to the cloud." : "",
+        ].filter(Boolean).join(" ");
+        const known = rows.every((m) => m.secret_calls !== undefined);
+        const sawOriginal = !away && known && localRaw;
+        return {
+          total, local, cloud, adapter, spotted, hidden, sawOriginal,
+          other: compact ? 0 : Math.max(0, total - local - cloud - adapter),
+          blocked: num(t.secrets_blocked_total),
+          limited: num(t.rate_limit_hits_total),
+          secretLine: spotted === null ? "Press Refresh" : !spotted ? "No secret was spotted " + within() + "." : away || (known ? "None left this PC." : plural(hidden, "secret") + " hidden."),
+          testNote: testCalls && known ? "Not counted: " + plural(testSpotted, "test call") + " with a secret, " + plural(testHidden, "secret") + " hidden." : "",
+        };
+      }
+
+      function machine(s) {
+        const hw = s.hardware && typeof s.hardware === "object" ? s.hardware : null;
+        const head = s.headroom && typeof s.headroom === "object" ? s.headroom : {};
+        const total = num(hw?.total_vram_mib);
+        const free = num(hw?.free_vram_mib);
+        const need = num(head.min_free_vram_mib);
+        return {
+          hw, total, free, need,
+          name: str(list(hw?.gpus)[0]?.name) || (hw?.accelerator === "cpu-only" ? "Processor only" : str(hw?.accelerator)),
+          low: head.ok === false,
+          short: head.ok === false && total > 0 && need > 0 && free < need,
+          reason: str(head.reason),
+        };
+      }
+
+      // Apple Silicon always reports 0.
+      const showBusy = (m) => m.total > 0 && m.hw.gpu_utilization_pct !== undefined && m.hw.accelerator !== "apple-silicon";
+
+      // The servers the person set up. Older replies do not say, so fall back to the ones with a local model.
+      function localServers(s) {
+        const endpoints = list(s.local_endpoints);
+        if (endpoints.some((e) => e.configured !== undefined)) {
+          return endpoints.filter((e) => e.configured === true).map((e) => [str(e.id), Boolean(e.reachable)]);
+        }
+        const map = new Map();
+        for (const c of list(s.capabilities)) {
+          if (c.locality !== "local") continue;
+          map.set(str(c.backend_id), Boolean(map.get(str(c.backend_id)) || c.reachable));
+        }
+        return [...map];
+      }
+
+      const bare = (model) => str(model).replace(/:latest$/, "");
+
+      // "ready", "offline", "missing" (not installed), "blocked" (by settings) or "unknown" (not said).
+      function capState(s, c) {
+        if (c.locality !== "local") {
+          if (c.cost_tier === undefined) return "unknown";
+          const open = s.privacy_mode === "hybrid" || s.privacy_mode === "cloud";
+          const paid = s.cloud_spend_opt_in === true && num(s.max_cost_usd) > 0;
+          if (!open || (c.cost_tier !== "free" && !paid)) return "blocked";
+          return c.reachable ? "ready" : "offline";
+        }
+        const endpoint = list(s.local_endpoints).find((e) => e.id === c.backend_id);
+        if (!(endpoint ? endpoint.reachable : c.reachable)) return "offline";
+        const installed = Array.isArray(endpoint?.model_ids) ? endpoint.model_ids.map(bare) : [];
+        return installed.length && !installed.includes(bare(c.model)) ? "missing" : "ready";
+      }
+
+      function capLabel(s, c) {
+        const at = capState(s, c);
+        if (at === "ready") return ["good", "Live"];
+        if (at === "missing") return ["warn", "Not installed in " + backendName(c.backend_id)];
+        if (at === "blocked") return ["warn", "Blocked by your settings"];
+        return at === "unknown" ? ["off", "Cloud"] : ["bad", "Offline"];
+      }
+
+      // Automatic refreshes reuse the last GPU reading, so say when it is old.
+      function gpuAge(m) {
+        const ms = Date.now() - Date.parse(str(m.hw?.probed_at));
+        return ms >= 120000 ? "GPU last checked " + fmtAge(Math.floor(ms / 60000) * 60000) + " ago. Press Refresh." : "";
+      }
+
+      // Whether a model can answer now, and what to do if not.
+      function nowStatus(s) {
+        const caps = list(s.capabilities);
+        const locals = caps.filter((c) => c.locality === "local");
+        const live = new Set(locals.filter((c) => capState(s, c) === "ready").map((c) => str(c.model))).size;
+        const cloudReady = caps.some((c) => c.locality !== "local" && capState(s, c) === "ready");
+        const servers = localServers(s);
+        const server = locals.length ? [locals[0].backend_id, false] : servers.find(([, up]) => !up) || servers[0];
+        const first = server ? backendName(server[0]) : "";
+        const up = !locals.length && Boolean(server?.[1]);
+        const m = machine(s);
+        const freeText = m.total ? gb(m.free) + " of GPU memory is free." + (gpuAge(m) ? " " + gpuAge(m) : "") : "";
+        if (live) return { cls: "good", title: plural(live, "local model") + " live", detail: freeText, next: "", live: true, first };
+        if (!locals.length && cloudReady) {
+          const detail = !first ? "No local model server is set up." : up ? "No local model is set up." : first + " is not running.";
+          return { cls: "good", title: "Cloud models are ready", detail, next: "", live: false, first };
+        }
+        // The short reply does not say whether a cloud model can be used, so claim neither way.
+        if (!locals.length && caps.some((c) => capState(s, c) === "unknown")) {
+          return { cls: "off", title: "Cloud models are set up", detail: "Press Refresh to see if they can be used.", next: "", live: false, first };
+        }
+        const missing = locals.find((c) => capState(s, c) === "missing");
+        if (missing) {
+          const where = backendName(missing.backend_id);
+          return { cls: "bad", title: "Your chosen model is not installed", detail: freeText, next: "Install " + str(missing.model) + " in " + where + ", or change the model name in your settings.", live: false, first: where };
+        }
+        const need = m.total && m.need ? " Your setting needs " + gb(m.need) + "." : "";
+        const detail = m.total ? freeText + need : m.hw ? "No GPU found. Local models would run on the processor." : "";
+        let next = s.compact === true ? "Press Refresh to check again." : "Set up a local model server.";
+        if (up) next = "Add a model to " + first + ".";
+        else if (first) {
+          if (m.short) next = "Free about " + gb(m.need - m.free) + " of GPU memory, then start " + first + ".";
+          else if (m.low && m.reason) next = m.reason + " Then start " + first + ".";
+          else next = "Start " + first + ", then try again.";
+        }
+        const title = !first || up ? "No model is ready" : locals.length ? "Local models are offline" : first + " is not running";
+        return { cls: first && !up ? "bad" : "warn", title, detail, next, live: false, first };
+      }
+
+      // One entry per model, tiers merged, best saver first, test models last.
+      function models(s, stats) {
+        const map = new Map();
+        const caps = list(s.capabilities);
+        const adapters = list(s.adapters);
+        const add = (backend, model) => {
+          const id = backend + "|" + model;
+          if (!map.has(id)) {
+            const mine = caps.filter((c) => c.backend_id === backend && c.model === model);
+            const adapter = adapters.find((a) => a.id === backend);
+            const best = mine.find((c) => capState(s, c) === "ready") || mine[0];
+            let health = best ? capLabel(s, best) : ["off", "Not set up"];
+            if (adapter) health = adapter.enabled !== false && s.allow_adapters === true ? ["good", "Turned on"] : ["off", "Turned off"];
+            else if (backend === "personal-research-router") health = ["off", "Not set up"];
+            if (isTestModel(model)) health = ["off", "Test only"];
+            map.set(id, {
+              id, health, backend, window: num(mine[0]?.context_window), depths: [], where: "",
+              name: model.startsWith("adapter:") ? "Research jobs" : model || "Unknown model",
+              test: isTestModel(model), calls: 0, ok: 0, prompt: 0, completion: 0, saved: 0, cost: 0, ms: 0,
+            });
+          }
+          return map.get(id);
+        };
+        const place = (o, row) => {
+          const depth = str(row.tier).replace(/^./, (c) => c.toUpperCase());
+          if (depth && !o.depths.includes(depth)) o.depths.push(depth);
+          o.where = row.locality === "cloud" ? "Cloud" : row.locality === "local" ? "This PC" : o.where;
+        };
+        caps.forEach((c) => place(add(str(c.backend_id), str(c.model)), c));
+        list(stats?.by_model).forEach((m) => {
+          const o = add(str(m.backend_id), str(m.model));
+          place(o, m);
+          o.calls += num(m.calls);
+          o.ok += num(m.succeeded_calls ?? m.calls);
+          o.prompt += num(m.prompt_tokens);
+          o.completion += num(m.completion_tokens);
+          o.saved += num(m.estimated_savings_usd);
+          o.cost += num(m.estimated_cost_usd);
+          o.ms += num(m.avg_latency_ms) * num(m.calls);
+        });
+        return [...map.values()].sort((a, b) => a.test - b.test || b.saved - a.saved);
+      }
+
+      function runView(t) {
+        const label = str(t.task_label);
+        const m = /^critique \[([^\]]*)\](?: \((\d+) file)?/.exec(label);
+        const lenses = m ? m[1].split(",").map((x) => LENSES.get(x.trim()) || x.trim()) : [];
+        const toolName = TOOL_NAMES.get(t.tool) || str(t.tool) || "Call";
+        const code = str(t.error_code);
+        const error = ERRORS.get(code) || ["It failed", code ? "See the code below." : ""];
+        let status = ["bad", "No answer"];
+        let outcome = error[0];
+        let fix = error[1];
+        if (t.ok) [status, outcome, fix] = [["good", "Answered"], "", ""];
+        else if (t.secret_blocked) [status, outcome, fix] = [["warn", "Blocked"], "Stopped so a secret could not leave this PC", "Remove the secret, or use a local model."];
+        else if (t.aborted) [status, outcome, fix] = [["off", "Cancelled"], "You or your app cancelled it", "Run it again when you are ready."];
+        return {
+          status, outcome, fix, code, lenses, toolName,
+          title: m ? "Critique: " + lenses.join(", ") : label || toolName,
+          files: m && m[2] ? num(m[2]) : 0,
+          model: str(t.model) && t.model !== "none" ? str(t.model) : "No model",
+          when: [day(t.ts), timeOfDay(t.ts)].filter(Boolean).join(", "),
+          took: num(t.latency_ms) > 0 || t.ok ? dur(t.latency_ms) : "Did not start",
+          key: [t.ts, t.tool, t.model, label, t.latency_ms, t.prompt_tokens, t.completion_tokens].join("|"),
+        };
+      }
+
+      // Everything the ledger keeps about one run.
+      function runDetails(t, r, area, next) {
+        const slot = h("div", "slot");
+        let again = null;
+        if (t.tool === "fusion_critique" && r.lenses.length) {
+          again = button("Run a critique like this again", () => {
+            const id = RUN_LISTS.get(area);
+            if (held.get(id) !== slot) held.get(id)?.replaceChildren();
+            slot.dataset.row = area + r.key;
+            held.set(id, slot);
+            askCritique(slot, r.lenses, again);
+          }, "btn", "again:" + area + r.key);
+        }
+        return h("div", "stack",
+          facts([
+            ["Took", r.took],
+            ["Kind", r.toolName],
+            str(t.tier) && ["Depth", t.tier === "deep" ? "Deep" : t.tier === "fast" ? "Fast" : t.tier],
+            ["Sent in", int(t.prompt_tokens) + " tokens"],
+            ["Answer", int(t.completion_tokens) + " tokens"],
+            r.files && ["Files", int(r.files)],
+            ["File size", int(t.offloaded_file_bytes) + " bytes"],
+            ["Secrets hidden", int(t.redactions_applied)],
+            ["Saved", usd(t.estimated_savings_usd)],
+            num(t.estimated_cost_usd) > 0 && ["Cost", usd(t.estimated_cost_usd)],
+            t.secret_detected && ["Secret", "Detected"],
+            t.escalated && ["Escalated", "Yes, tried another model"],
+            ["Ran on", backendName(t.backend_id) + " - " + r.model + (str(t.locality) ? " (" + t.locality + ")" : ""), "wide"],
+            ["Why this model", REASONS.get(t.routing_reason) || str(t.routing_reason) || "Default route", "wide"],
+          ]),
+          t.ok
+            ? notice("", "The answer went to your chat. Only its size is saved here. Check this answer before you use it.")
+            : h("div", "notice bad",
+                h("b", "", r.outcome + ". "),
+                r.fix + (r.code === "NO_ELIGIBLE_CANDIDATE" && next ? " " + next : ""),
+                r.code ? h("div", "muted", "Code: " + r.code) : null),
+          again && h("div", "", again),
+          slot);
+      }
+
+      function runRow(t, area, next) {
+        const r = runView(t);
+        const head = [
+          h("span", "run-state", state(r.status[0], r.status[1])),
+          h("span", "who", h("b", "", r.title), h("span", "small muted", r.model + (r.when ? " - " + r.when : ""))),
+        ];
+        return expander(area + r.key, head, runDetails(t, r, area, next));
+      }
+
+      function lastRunCard(t, next) {
+        const r = runView(t);
+        const head = h("span", "who",
+          h("span", "row between", state(r.status[0], "Last run: " + r.status[1].toLowerCase()), h("span", "small muted", r.when)),
+          h("span", "small", t.ok ? r.title : r.outcome + "."));
+        return expander("last:" + r.key, head, runDetails(t, r, "last:", next));
+      }
+
+      function modelRow(m, area) {
+        const head = [
+          h("span", "who", h("b", "", m.name), state(m.health[0], m.health[1])),
+          h("span", "side-val",
+            m.calls
+              ? [h("b", "", usd(m.saved) + " saved"), h("span", "small muted", plural(m.calls, "call"))]
+              : h("span", "small muted", "No calls")),
+        ];
+        const body = m.calls
+          ? facts([
+              ["Calls", int(m.calls)],
+              ["Worked", Math.min(100, Math.round((m.ok / m.calls) * 100)) + "%"],
+              ["Saved", usd(m.saved)],
+              ["Cost", usd(m.cost)],
+              ["Average time", dur(m.ms / m.calls)],
+              ["Sent in", tok(m.prompt) + " tokens"],
+              ["Answers", tok(m.completion) + " tokens"],
+              ["Runs on", backendName(m.backend)],
+              m.where && ["Where", m.where],
+              m.depths.length > 0 && ["Depth", m.depths.join(" and ")],
+              m.window > 0 && ["Reads at once", tok(m.window) + " tokens"],
+            ])
+          : h("p", "muted", "No calls " + within() + ". Runs on " + backendName(m.backend) + ".");
+        return expander(area + m.id, head, body);
+      }
+
+      function meter(m, withTotal) {
+        const at = (v) => Math.min(100, Math.max(0, (v / m.total) * 100)) + "%";
+        const node = h("div", m.short ? "meter low" : "meter");
+        node.setAttribute("role", "img");
+        node.setAttribute("aria-label", gb(m.free) + " of " + gb(m.total) + " GPU memory is free." + (m.need ? " Your setting needs " + gb(m.need) + "." : ""));
+        const fill = h("i");
+        fill.style.width = at(m.free);
+        const labels = h("span", "labels", h("span", "", gb(m.free) + " free" + (withTotal ? " of " + gb(m.total) : "")));
+        node.append(h("span", "track", fill));
+        if (m.need && m.need <= m.total) {
+          const mark = h("span", "mark");
+          mark.style.left = at(m.need);
+          const need = h("span", "", "needs " + gb(m.need));
+          need.style.left = "clamp(" + (withTotal ? "180px, " : "100px, ") + at(m.need) + ", 100% - 100px)";
+          node.append(mark);
+          labels.append(need);
+        }
+        node.append(labels);
+        return node;
+      }
+
+      // Daily bars. Shown only when the reply has daily figures.
+      function spark(rows, key, fmt) {
+        const first = rows.findIndex((r) => num(r.calls) > 0);
+        if (first < 0) return null;
+        const shown = rows.slice(first);
+        const max = Math.max(0, ...shown.map((r) => num(r[key])));
+        const range = h("span", "", day(shown[0].date) + " - " + day(shown[shown.length - 1].date));
+        const value = h("span", "", "per day");
+        const base = [range.textContent, value.textContent];
+        const bars = h("div", "spark");
+        bars.setAttribute("role", "img");
+        bars.setAttribute("aria-label", "Per day: " + shown.map((r) => day(r.date) + " " + fmt(r[key])).join(", "));
+        for (const r of shown) {
+          const bar = h("i");
+          bar.style.height = max ? (num(r[key]) / max) * 100 + "%" : "0";
+          const cell = h("span", "", bar);
+          cell.addEventListener("mouseenter", () => {
+            range.textContent = day(r.date);
+            value.textContent = fmt(r[key]);
+          });
+          cell.addEventListener("mouseleave", () => {
+            range.textContent = base[0];
+            value.textContent = base[1];
+          });
+          bars.append(cell);
+        }
+        return h("div", "", bars, h("div", "spark-read", range, value));
+      }
+
+      // ---- Asking the chat to make a change. The dashboard itself only reads status. ----
+      function release(slot) {
+        for (const [id, open] of held) if (open === slot) held.delete(id);
+      }
+
+      function ask(slot, { title, message, warn }, trigger) {
+        const fallback = h("div", "stack");
+        const send = button("Send to chat", async () => {
+          send.disabled = true;
+          try {
+            const res = await sendRequest("ui/message", { role: "user", content: [{ type: "text", text: message }] });
+            if (res && res.isError) throw new Error("The host refused the message");
+            slot.replaceChildren(notice("good", "Sent to chat."));
+            release(slot);
+            announceStatus("Sent to chat.");
+          } catch {
+            send.disabled = false;
+            const copy = button("Copy text", () => copyText(copy, message, "Copy text", "Text copied."));
+            fallback.replaceChildren(notice("warn", "Could not send it. Copy the text and paste it into the chat."), h("div", "", copy));
+            announceStatus("Could not send to chat.");
+            if (copy.scrollIntoView) copy.scrollIntoView({ block: "nearest" });
+          }
+        }, "btn primary");
+        const cancel = button("Cancel", () => {
+          slot.replaceChildren();
+          release(slot);
+          render();
+          if (trigger) (keyed.get(trigger.dataset.focusKey) || trigger).focus();
+        }, "btn quiet");
+        const box = h("div", "ask", h("h3", "", title), warn ? notice("warn", warn) : null, h("blockquote", "", message), h("div", "row", send, cancel), fallback);
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", title);
+        slot.replaceChildren(box);
+        if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
+      }
+
+      function noModelWarning() {
+        const now = nowStatus(statusPayload || {});
+        if (now.live) return "";
+        return "No local model can answer now, so this would fail. " + now.next;
+      }
+
+      // Live settings that let more out, or spend more, than the preset itself does.
+      function changedFrom(s, p) {
+        if (!p) return false;
+        const rank = (mode) => [...PRIVACY.keys()].indexOf(mode);
+        return rank(s.privacy_mode) > rank(p.privacy) || num(s.max_cost_usd) > p.cap ||
+          (s.cloud_spend_opt_in === true && !p.cap) || (s.allow_adapters === true && !p.adapters);
+      }
+
+      function liveSettings(s) {
+        return (PRIVACY.get(s.privacy_mode) || str(s.privacy_mode) || "Local only") +
+          ", paid cloud calls " + (s.cloud_spend_opt_in === true ? "allowed" : "off") +
+          ", spend limit " + usd(s.max_cost_usd) +
+          ", research jobs " + (s.allow_adapters === true ? "allowed" : "off") + ".";
+      }
+
+      function askPreset(slot, p, trigger) {
+        const s = statusPayload || {};
+        if (p.id === (str(s.active_preset) || "local-only")) {
+          if (!changedFrom(s, p)) {
+            slot.replaceChildren(notice("", p.name + " is already on."));
+            return;
+          }
+          ask(slot, {
+            title: "Reset to " + p.name + "?",
+            warn: "Changed from the preset. Now: " + liveSettings(s),
+            message: `Reset Fusion Bridge to the ${p.id} preset: tighten privacy mode, paid cloud calls, spend limit and research jobs back to that preset, and do not loosen anything. Back up its config file first, keep my providers and adapters, and show me the change before saving. Then run fusion_status.`,
+          }, trigger);
+          return;
+        }
+        const limit = usd(s.max_cost_usd);
+        ask(slot, {
+          title: "Switch to " + p.name + "?",
+          warn: p.cap > 0 ? "This preset allows paid cloud calls, up to " + usd(p.cap) + " each. Your limit is " + limit + " now." : "",
+          message: `Switch Fusion Bridge to the ${p.id} preset. Back up its config file first, keep my providers, adapters and the ${limit} spend limit, and show me the change before saving. Then run fusion_status.`,
+        }, trigger);
+      }
+
+      function askCritique(slot, lenses, trigger) {
+        ask(slot, {
+          title: "Ask for a critique",
+          warn: noModelWarning(),
+          message: "Run fusion_critique on my current changes, on a local model only. Check for: " + lenses.join(", ") + ". Verify each finding before you act on it.",
+        }, trigger);
+      }
+
+      function askOffload() {
+        const task = str($("task").value).trim();
+        ask($("offload-slot"), {
+          title: "Offload this task",
+          warn: noModelWarning(),
+          message: "Use fusion_delegate to do this on a local model only, then check the result: " + (task || "summarize the files I name next"),
+        }, $("offload-go"));
+      }
+
+      // Testing a server re-reads status with a probe and shows that server's line from the new reply.
+      // A server that answers with an HTTP error is running.
+      const httpError = (e) => /^HTTP (\d+)/.exec(str(e?.error))?.[1] || "";
+
+      function testServer(id) {
+        testingId = id;
+        testResults.delete(id);
+        render();
+        void refreshStatus({ probe: true });
+      }
+
+      function finishTest(sc) {
+        if (testingId === null) return;
+        const ep = list(sc?.local_endpoints).find((e) => e.id === testingId);
+        let ok = false;
+        let text = "Could not run the test.";
+        if (ep) {
+          const port = /:(\d+)(\/|$)/.exec(str(ep.base_url));
+          const why = str(ep.error);
+          ok = Boolean(ep.reachable);
+          if (ok) text = "Answered" + (ep.latency_ms !== undefined ? " in " + int(ep.latency_ms) + " ms" : "") + ".";
+          else if (why.startsWith("Skipped:")) text = why;
+          else if (httpError(ep)) text = "Running, but it answered with error " + httpError(ep) + ".";
+          else text = "Not running." + (port ? " Port " + port[1] + (why.includes("ECONNREFUSED") ? " refused the connection." : " did not answer.") : "");
+        }
+        testResults.set(testingId, [ok, text, answerState(ep || {})]);
+        announceStatus(backendName(testingId) + ". " + text);
+        testingId = null;
+        render();
+      }
+
+      const answerState = (e) => (e.reachable ? "live" : httpError(e) || httpSeen.get(e.id) || "off");
+
+      function serverRows(endpoints, area) {
+        return endpoints.map((e) => {
+          const id = str(e.id);
+          const test = button(testingId === id ? "Testing..." : "Test " + backendName(id), () => testServer(id), "btn", area + "test:" + id);
+          test.disabled = testingId !== null;
+          const result = testResults.get(id);
+          return h("div", "line",
+            h("span", "who", h("b", "", backendName(id)),
+              httpSeen.has(e.id) ? state("warn", "Error " + httpSeen.get(e.id)) : state(e.reachable ? "good" : "bad", e.reachable ? "Live" : "Offline")),
+            test,
+            result ? notice(result[0] ? "good" : "bad", result[1]) : null);
+        });
+      }
+
+      // A compact reply has no retention data, so a cloud backend says only "Cloud".
+      function dataPolicy(c) {
+        if (c.locality === "local") return "On this PC";
+        const parts = [];
+        if (c.enforce_zdr) parts.push("Keeps nothing, enforced");
+        else if (c.data_retention === "zdr") parts.push("Keeps nothing");
+        else if (c.data_retention === "no_training") parts.push("Does not train on it");
+        else if (c.data_retention === "trains_or_logs") parts.push("May keep or train on it");
+        if (c.public_only || c.data_retention === "trains_or_logs") parts.push("Public work only");
+        if (!c.enforce_zdr && !c.data_retention && statusPayload?.compact !== true) parts.unshift("Data use not stated");
+        return parts.join(". ") || "Cloud";
+      }
+
+      // ---- Drawing ----
+      // Redraws replace buttons, so put keyboard focus back on the same one.
+      function render() {
+        const focused = document.activeElement;
+        const key = focused && focused.dataset ? focused.dataset.focusKey : undefined;
+        draw();
+        for (const [k, node] of keyed) if (node.isConnected === false) keyed.delete(k);
+        if (key === undefined) return;
+        const again = keyed.get(key);
+        if (again && again !== document.activeElement) again.focus({ preventScroll: true });
+      }
+
+      function setScope(value) {
+        scopeTouchedByUser = true;
+        scopeValue = value;
+        held.clear();
+        render();
+      }
+
+      function drawScopes() {
+        for (const id of ["scope-select", "scope-card"]) {
+          put(id, scopeValue, () =>
+            SCOPES.map(([value, label]) => {
+              const b = button(label, () => setScope(value), "", id + ":" + value);
+              b.setAttribute("aria-pressed", String(value === scopeValue));
+              return b;
+            }));
+        }
+      }
+
+      const viewAll = (key) =>
+        h("div", "", button("View all time", () => {
+          setScope("all");
+          keyed.get("scope-card:all")?.focus();
+        }, "btn", key));
+
+      function draw() {
+        if (!statusPayload) return;
+        const s = statusPayload;
+        const stats = pickStats();
+        const sum = summarise(stats, s.compact === true);
+        // Forget rows that are no longer listed.
+        const listed = new Set(list(stats?.recent_tasks).flatMap((t) => [...RUN_LISTS.keys()].map((area) => area + runView(t).key)));
+        if (!s.compact) for (const key of openRows) if (RUN_LISTS.has(key.slice(0, key.indexOf(":") + 1)) && !listed.has(key)) openRows.delete(key);
+        // A cached failure hides its cause, so keep the last HTTP error until the server is checked again.
+        for (const e of list(s.local_endpoints)) {
+          if (httpError(e)) httpSeen.set(e.id, httpError(e));
+          else if (e.reachable || !e.cached) httpSeen.delete(e.id);
+        }
+        // For an endpoint that has since started or stopped, the old test result is wrong.
+        for (const e of list(s.local_endpoints)) {
+          const result = testResults.get(e.id);
+          if (result && result[2] !== answerState(e)) testResults.delete(e.id);
+        }
+        const now = nowStatus(s);
+        const m = machine(s);
+        const active = str(s.active_preset) || "local-only";
+        const preset = PRESETS.find((p) => p.id === active);
+        const presetName = preset ? preset.name : active;
+        const limit = num(s.max_cost_usd);
+        const limitText = "Spend limit " + usd(limit) + (limit > 0 && s.cloud_spend_opt_in !== false ? " a call" : " - paid calls off");
+
+        $("compact-note").hidden = s.compact !== true;
+        setText("compact-note", s.compact === true ? "Short summary - press Refresh for full history" : "");
+        setText("preset-text", "Preset: " + presetName);
+        setText("version-text", str(s.server_version) ? "Version " + s.server_version : "");
+        setText("about-text", str(s.server_version) ? "Fusion Bridge version " + s.server_version : "");
+        setText("session-badge", "session: " + (str(s.session_id) || "cli"));
+        setText("range-text", "Showing " + scope()[2] + ". Savings are estimates.");
+        setText("baseline-text", "At this price the same work would have cost " + usd(stats?.total_frontier_baseline_usd) + " (" + scope()[2] + "). You spent " + usd(stats?.total_estimated_cost_usd) + ".");
+        renderUpdateBanner(s.update_check);
+        renderLiveBadge();
+        drawScopes();
+
+        const view = { s, stats, sum, now, m, active, preset, presetName, limit, limitText };
+        drawToday(view);
+        drawModels(view);
+        drawRuns(view);
+        drawSafety(view);
+      }
+
+      function drawToday({ s, stats, sum, now, m, active, preset, presetName, limitText }) {
+        const empty = sum.total === 0;
+        const emptyWords = "Nothing has run " + within() + (scopeValue === "session" ? " yet." : ".");
+        const compact = s.compact === true;
+        const rates = getRatePair();
+        // Daily savings are priced at the standard rate, so the bars are hidden under any other price.
+        const standard = rates.inPerM === 3 && rates.outPerM === 15;
+        const daily = list(s.telemetry_daily);
+        const tasks = list(stats?.recent_tasks);
+        const saved = usd(stats?.total_estimated_savings_usd);
+        const spent = usd(stats?.total_estimated_cost_usd);
+
+        // Wide.
+        put("status-now", now, () => [
+          state(now.cls, now.title),
+          now.detail ? h("span", "muted", now.detail) : null,
+          now.next ? h("span", "", now.next) : null,
+        ]);
+        $("today-empty").hidden = !empty;
+        $("today-wide").hidden = empty;
+        $("today-both").hidden = empty && !compact;
+        put("today-empty", emptyWords, () => [h("p", "", emptyWords), scopeValue === "all" ? null : viewAll("view-all-wide")]);
+        setText("kpi-saved", saved);
+        setText("kpi-saved-sub", "Estimate. Spent " + spent + ".");
+        setText("kpi-ctx", pct(stats?.context_avoided_pct));
+        setText("kpi-ctx-sub", tok(stats?.context_tokens_avoided) + " tokens");
+        const reached = sum.local + sum.cloud + sum.adapter;
+        setText("kpi-local", reached ? pct((sum.local / reached) * 100) : "None");
+        setText("kpi-local-sub", int(sum.local) + " local, " + int(sum.cloud) + " cloud");
+        setText("kpi-local-note", [
+          sum.adapter ? plural(sum.adapter, "research job") + " elsewhere." : "",
+          sum.other ? int(sum.other) + " more did not start." : "",
+        ].filter(Boolean).join(" "));
+        put("split-local", [sum.local, sum.cloud, sum.adapter, sum.other], () =>
+          [[sum.local, "var(--accent)"], [sum.cloud, "var(--quiet-mark)"], [sum.adapter, "var(--text-2)"], [sum.other, "var(--track)"]]
+            .filter(([amount]) => amount > 0)
+            .map(([amount, color]) => {
+              const seg = h("span");
+              seg.style.flex = `${amount} 1 0`;
+              seg.style.background = color;
+              return seg;
+            }));
+        setText("kpi-safety", sum.spotted === null ? "-" : int(sum.spotted));
+        setText("kpi-safety-sub", sum.spotted === 0 ? "None spotted" : sum.secretLine + (sum.spotted && sum.blocked ? " " + int(sum.blocked) + " blocked." : ""));
+        put("spark-saved", [daily, standard], () => standard && spark(daily, "estimated_savings_usd", usd));
+        put("spark-ctx", daily, () => spark(daily, "context_tokens_avoided", tok));
+
+        $("latest-card").className = tasks.length > 1 ? "card list" : "card list wide-only";
+        const top = models(s, stats).filter((x) => x.calls && !x.test).slice(0, 3);
+        put("top-models", [top, scopeValue, compact], () =>
+          top.length ? top.map((x) => modelRow(x, "top:")) : h("p", "pad muted", compact ? "Press Refresh for the model breakdown." : "No model has answered " + within() + "."));
+        put("today-runs", [tasks.slice(0, 5), now.next, compact], () =>
+          tasks.length ? tasks.slice(0, 5).map((t) => runRow(t, "today:", now.next)) : h("p", "pad muted", compact ? "Press Refresh for the run history." : "No runs to show."));
+
+        // Narrow.
+        put("hero", [empty, emptyWords, saved, stats?.context_avoided_pct], () =>
+          empty ? emptyWords : ["Saved ", h("b", "", saved), " and kept ", h("b", "", pct(stats?.context_avoided_pct)), " of context out of your main model."]);
+        put("spent", [empty, spent, scopeValue], () => (empty ? scopeValue !== "all" && viewAll("view-all") : h("span", "", "Spent " + spent + ". Estimate.")));
+        put("spark-answer", [daily, standard], () => standard && spark(daily, "estimated_savings_usd", usd));
+        drawHealth(s, now, m);
+        const changed = changedFrom(s, preset);
+        put("preset-card", [active, limitText, changed && liveSettings(s)], () => [
+          h("div", "row between", h("h3", "", "Preset"), h("span", "small muted", limitText)),
+          h("div", "four", PRESETS.map((p) => {
+            const b = button(p.short, () => askPreset($("preset-slot"), p, b), "", "preset:" + p.id);
+            b.setAttribute("aria-pressed", String(p.id === active));
+            return b;
+          })),
+          preset ? null : h("p", "small muted", "Current preset: " + active),
+          changed ? h("p", "small", "Changed from the preset. Press " + preset.short + " to reset it.") : null,
+        ]);
+        put("rail-presets", [active, limitText, changed && liveSettings(s)], () => [
+          h("p", "", h("b", "", presetName)),
+          h("p", "small muted", limitText),
+          changed ? h("p", "small", "Changed from the preset. Now: " + liveSettings(s)) : null,
+          h("div", "presets", PRESETS.filter((p) => p.id !== active || changed).map((p) => {
+            const label = [h("span", "", p.id === active ? "Reset to " + p.name : p.name), h("span", "muted", p.cap ? "Up to " + usd(p.cap) : "$0")];
+            const b = button(label, () => askPreset($("rail-slot"), p, b), "btn", "rail:" + p.id);
+            return b;
+          })),
+        ]);
+        // put() leaves this card alone while its review box is open.
+        put("last-card", [tasks[0] || null, now.next, compact, scopeValue], () =>
+          tasks[0] ? lastRunCard(tasks[0], now.next) : h("p", "pad muted", compact ? "Press Refresh for the last run." : "No last run " + within() + "."));
+      }
+
+      function cloudKeys(s) {
+        return Object.entries(s.cloud_keys_present || {}).map(([env, found]) => {
+          const id = env.replace("_API_KEY", "").toLowerCase();
+          const mine = list(s.capabilities).filter((c) => c.locality !== "local" && c.backend_id === id).map((c) => capState(s, c));
+          const name = KEY_NAMES.get(id) || id;
+          if (!found) return [name, "off", "No key"];
+          if (mine.includes("ready")) return [name, "good", "Key found, in use"];
+          if (mine.includes("unknown")) return [name, "off", "Key found"];
+          return [name, "warn", mine.includes("blocked") ? "Key found, blocked by your settings" : "Key found, not in use"];
+        });
+      }
+
+      const serverState = (s) => [testingId, [...testResults], list(s.local_endpoints).map((e) => [e.id, answerState(e)])];
+
+      function drawHealth(s, now, m) {
+        const servers = localServers(s);
+        const keys = cloudKeys(s);
+        const hw = m.hw || {};
+        const gpuNote = [
+          m.name,
+          showBusy(m) ? int(hw.gpu_utilization_pct) + "% busy" : "",
+          hw.gpu_temp_c != null ? int(hw.gpu_temp_c) + " C" : "",
+        ].filter(Boolean).join(", ");
+        put("health-card", [now, m.total, m.free, m.need, m.short, gpuNote, servers, keys, serverState(s)], () => {
+          const chips = servers.slice(0, 2).map(([id, up]) => state(up ? "good" : "bad", backendName(id) + (up ? " live" : " offline")));
+          if (servers.length > 2) chips.push(h("span", "muted", servers.length - 2 + " more"));
+          if (!servers.length) chips.push(h("span", "muted", "No local server set up"));
+          const missing = keys.filter((k) => k[2] === "No key").map((k) => k[0]);
+          const head = h("span", "hbody",
+            state(now.cls + " title", now.title),
+            m.total ? meter(m) : h("span", "small muted", m.hw ? "No GPU found" : "GPU details not available"),
+            m.total && gpuAge(m) ? h("span", "small muted", gpuAge(m)) : null,
+            h("span", "one-line", chips));
+          const body = h("div", "",
+            h("p", "small muted", [gpuNote, now.detail].filter(Boolean).join(". ")),
+            now.next ? h("p", "small", now.next) : null,
+            serverRows(list(s.local_endpoints), "health:"),
+            keys.filter((k) => k[2] !== "No key").map((k) => line(k[0], state(k[1], k[2]))),
+            missing.length ? h("p", "line small muted", "No cloud key: " + missing.join(", ") + ".") : null);
+          return expander("health", head, body);
+        });
+      }
+
+      function drawModels({ s, stats, now, m }) {
+        const compact = s.compact === true;
+        const all = models(s, stats);
+        const endpoints = list(s.local_endpoints);
+        const keys = cloudKeys(s);
+        drawHardware(s, now, m);
+        setText("model-count", plural(all.reduce((a, x) => a + x.calls, 0), "call") + " " + within());
+        put("model-list", [all, scopeValue, compact], () =>
+          all.length ? all.map((x) => modelRow(x, "model:")) : h("p", "pad muted", compact ? "Press Refresh for the model breakdown." : "No models yet."));
+        put("server-list", serverState(s), () => (endpoints.length ? serverRows(endpoints, "models:") : h("p", "pad muted", "No local server was checked.")));
+        put("key-list", keys, () =>
+          keys.length ? keys.map(([name, cls, label]) => line(name, state(cls, label))) : h("p", "pad muted", "No cloud keys found."));
+        drawDataPolicy(s);
+      }
+
+      function drawHardware(s, now, m) {
+        const hw = m.hw;
+        const onBattery = hw?.power_source === "battery";
+        $("hw-status").className = "state " + (!hw ? "off" : m.low || onBattery ? "warn" : "good");
+        setText("hw-status", !hw ? "Unknown" : m.low ? "Low headroom" : onBattery ? "On battery" : "Healthy");
+        put("hw-body", [s.hardware, s.headroom, now.next], () => {
+          if (!hw) return h("p", "muted", "Hardware details are not available.");
+          const battery = hw.battery_percent != null ? ` (${num(hw.battery_percent)}%)` : "";
+          const checked = fmtClock(hw.probed_at);
+          let verdict = notice("good", m.total ? "There is room to start a local model." : "No GPU found. Local models run on the processor.");
+          if (m.short) verdict = notice("warn", "Not enough room yet. Free about " + gb(m.need - m.free) + " of GPU memory.");
+          else if (m.low) verdict = notice("warn", m.reason || "Not enough room to start a local model.");
+          return [
+            h("p", "muted", m.name || "Unknown processor"),
+            m.total ? meter(m, true) : null,
+            facts([
+              showBusy(m) && ["How busy", int(hw.gpu_utilization_pct) + "%"],
+              hw.gpu_temp_c != null && ["Temperature", Number.isFinite(Number(hw.gpu_temp_c)) ? int(hw.gpu_temp_c) + " C" : "Not known"],
+              num(hw.total_ram_mib) > 0 && ["Memory (RAM) free", gb(hw.free_ram_mib) + " of " + gb(hw.total_ram_mib)],
+              ["Power", (str(hw.power_source) === "ac" ? "Mains" : str(hw.power_source) || "Unknown") + battery],
+              checked && ["Last hardware check", checked],
+              m.low && !m.short && m.reason && ["Headroom", m.reason, "wide"],
+            ]),
+            verdict,
+          ];
+        });
+      }
+
+      function drawDataPolicy(s) {
+        const seen = new Map();
+        for (const c of list(s.capabilities)) {
+          const id = str(c.backend_id) + "|" + str(c.model);
+          if (!seen.has(id)) seen.set(id, c);
+        }
+        const unique = [...seen.values()];
+        const states = unique.map((c) => capState(s, c));
+        const ready = states.filter((at) => at === "ready").length;
+        setText("backend-count", unique.length && !states.includes("unknown") ? ready + " of " + unique.length + " ready" : "");
+        const flag = (c, at) => (at === "ready" || at === "unknown" ? null : at === "offline" ? state("bad", "not ready") : state(...capLabel(s, c)));
+        put("backend-strip", unique.map((c, i) => [c.backend_id, c.model, dataPolicy(c), states[i]]), () =>
+          unique.length
+            ? unique.map((c, i) => h("div", "line",
+                h("span", "who", h("b", "", backendName(c.backend_id) + " - " + str(c.model)), h("span", "small muted", dataPolicy(c))),
+                flag(c, states[i])))
+            : h("p", "pad muted", "No models found yet."));
+      }
+
+      function drawRuns({ s, stats, sum, now }) {
+        const compact = s.compact === true;
+        const tasks = list(stats?.recent_tasks);
+        const shown = tasks.filter((t) => {
+          if (filterValue === "Answered") return t.ok;
+          if (filterValue === "NoAnswer") return !t.ok;
+          if (filterValue === "Delegate") return t.tool === "fusion_delegate";
+          if (filterValue === "Critique") return t.tool === "fusion_critique" || t.tool === "fusion_fanout";
+          if (filterValue === "Safety") return num(t.redactions_applied) > 0 || t.secret_blocked || t.secret_detected;
+          if (filterValue === "Escalated") return t.escalated;
+          return true;
+        });
+        put("filter-bar", filterValue, () =>
+          FILTERS.map(([value, label]) => {
+            const b = button(label, null, "", "filter:" + value);
+            b.dataset.filter = value;
+            b.setAttribute("aria-pressed", String(value === filterValue));
+            return b;
+          }));
+        setText("runs-title", tasks.length ? "Latest " + tasks.length + " of " + int(sum.total) + " runs" : "Runs");
+        put("task-list", [shown, now.next, filterValue, compact, scopeValue], () => {
+          if (shown.length) return shown.map((t) => runRow(t, "run:", now.next));
+          if (sum.total === 0) return [h("p", "pad", "Nothing has run " + within() + "."), scopeValue !== "all" && viewAll("view-all-runs")];
+          return h("p", "pad muted", compact && filterValue === "All" ? "Press Refresh for the run history." : "No runs like that here.");
+        });
+      }
+
+      function drawSafety({ s, sum, active, preset, presetName, limit }) {
+        const empty = sum.total === 0;
+        const receipt = (value, title, what) => h("section", "card", h("b", "", value === null ? "-" : int(value)), h("h3", "", title), h("p", "small muted", what));
+        put("receipts", [sum, scopeValue], () =>
+          empty
+            ? h("p", "card", "Nothing has run " + within() + ".")
+            : [
+                h("div", "receipts",
+                  receipt(sum.spotted, "Calls with a secret", sum.secretLine + (sum.spotted && sum.sawOriginal ? " Local models saw the original text." : "")),
+                  receipt(sum.blocked, "Calls blocked", "Calls stopped so a secret could not leave this PC."),
+                  receipt(sum.limited, "Rate limits hit", "Times a cloud service asked us to slow down.")),
+                h("p", "small muted", "Secrets hidden: " + int(sum.hidden) + ". " + sum.testNote),
+              ]);
+        const limits = [
+          ["Preset", presetName],
+          ["Privacy mode", PRIVACY.get(s.privacy_mode) || str(s.privacy_mode) || "Local only"],
+          ["Spend limit", usd(limit) + (limit > 0 ? " per call" : " - nothing can be charged")],
+          ["Paid cloud calls", s.cloud_spend_opt_in ? "Allowed" : "Off"],
+          ["Research jobs", s.allow_adapters ? "Allowed" : "Off"],
+        ];
+        put("limit-list", limits, () => limits.map(([k, v]) => h("div", "line", h("span", "muted", k), h("b", "", v))));
+        const changed = changedFrom(s, preset);
+        put("preset-list", [active, limit, changed && liveSettings(s)], () => {
+          const rows = preset ? PRESETS : [...PRESETS, { id: active, name: active, cap: 0, plain: "Your own preset." }];
+          return rows.map((p) => {
+            const own = p.id === active ? ", but your own limit is " + usd(limit) : "";
+            const words = p.id === active && changed
+              ? "Changed from the preset. Now: " + liveSettings(s)
+              : p.plain + (p.cap ? " Up to " + usd(p.cap) + " a call" + own + "." : "");
+            return h("div", "line",
+              h("span", "who", h("b", "", p.name), h("span", "small muted", words)),
+              p.id === active ? state(changed ? "warn" : "good", changed ? "Current, changed" : "Current") : null);
+          });
+        });
+      }
+
+      function renderUpdateBanner(upd) {
+        const el = $("update-banner");
+        if (updateDismissed || !upd || !upd.update_available || !upd.latest_version) {
+          el.hidden = true;
+          drawnSigs.delete("update-banner");
+          el.replaceChildren();
+          $("update-slot").replaceChildren();
+          return;
+        }
+        const cur = String(upd.current_version || "?");
+        const lat = String(upd.latest_version);
+        const canAsk = Boolean(hostCapabilities && hostCapabilities.message);
+        el.hidden = false;
+        put("update-banner", [cur, lat, canAsk], () => {
+          const action = (text, name, cls) => {
+            const b = button(text, null, cls, "update:" + name);
+            b.dataset.updAction = name;
+            return b;
+          };
+          return [
+            h("p", "", h("strong", "", "Update available: "), `Fusion Bridge v${lat} is ready (you have v${cur}).`),
+            h("div", "row",
+              h("span", "muted", "npm i -g fusion-bridge@latest"),
+              action("Copy command", "copy", "btn"),
+              canAsk ? action("Ask agent to update", "ask", "btn primary") : null,
+              action("Dismiss", "dismiss", "btn quiet")),
+          ];
+        });
+      }
+
+      function renderStarterPrompts() {
+        const flows = ["All", ...new Set(STARTER_PROMPTS.map((p) => p.flow))];
+        $("prompt-filter").replaceChildren(
+          ...flows.map((flow) => {
+            const b = button(flow, null, "chip", "flow:" + flow);
+            b.dataset.flow = flow;
+            b.setAttribute("aria-pressed", String(flow === promptFlow));
+            return b;
+          })
+        );
+        const nodes = STARTER_PROMPTS.filter((p) => promptFlow === "All" || p.flow === promptFlow).map((item) => {
+          const copy = button("Copy", null);
+          copy.dataset.promptId = item.id;
+          copy.setAttribute("aria-label", `Copy prompt: ${item.title}`);
+          return h("div", "prompt", h("div", "row between", h("h3", "", item.title), copy), h("p", "small muted", item.text));
+        });
+        $("prompt-list").replaceChildren(...nodes);
+      }
+
+      function renderLiveBadge() {
+        const ageEl = $("live-age");
+        const show = (cls, text) => {
+          ageEl.className = "state small " + cls;
+          ageEl.textContent = text;
+        };
+        const age = () => fmtAge(Date.now() - lastUpdatedAt);
+        if (pollIntervalMs <= 0) {
+          // A clock time, not an age, so "Off" also stops the once-a-second label.
+          show("off", lastUpdatedAt > 0 ? `Off - ${fmtClock(lastUpdatedAt)}` : "Auto-refresh off");
+        } else if (document.hidden && liveState === "live") {
+          show("off", "Paused");
+        } else if (liveState === "live") {
+          show("good", `Updated ${age()} ago`);
+        } else if (liveState === "stale") {
+          show("warn", `Stale - ${age()} old`);
+        } else {
+          show("off", liveState === "connecting" ? "Connecting..." : "Not connected");
+        }
+      }
+
+      // Redraws the age label only. It sends nothing to the host.
+      function tickAge() {
+        if (ageTimer !== null) clearTimeout(ageTimer);
+        ageTimer = null;
+        renderLiveBadge();
+        if (pollIntervalMs <= 0 || document.hidden || liveState === "disconnected") return;
+        ageTimer = setTimeout(tickAge, 1000);
       }
 
       function applyStatusPayload(sc) {
@@ -601,534 +1660,8 @@
           sc.telemetry_all.total_calls > 0
         ) {
           scopeValue = "all";
-          document.getElementById("scope-select").value = "all";
         }
         render();
-      }
-
-      function mk(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = String(text);
-        return node;
-      }
-
-      function mkKvRow(label, value) {
-        const row = mk("div", "kv-row");
-        row.append(mk("span", "muted", label), mk("span", "kv-val", value));
-        return row;
-      }
-
-      function mkSavedPill(usd) {
-        const pill = mk("span", "saved-pill");
-        const dot = mk("span", "dot");
-        dot.setAttribute("aria-hidden", "true");
-        dot.style.background = "var(--success)";
-        pill.append(dot, "+" + fmtMoney(usd));
-        return pill;
-      }
-
-      function renderHardware(hw, cfg) {
-        const el = document.getElementById("hw-body");
-        if (!hw) {
-          el.replaceChildren(mk("div", "empty", "Hardware telemetry unavailable."));
-          return;
-        }
-        const isBatt = hw.power_source === "battery";
-        const isLow = Boolean(cfg && cfg.headroom && cfg.headroom.ok === false);
-        document.getElementById("hw-status").textContent = isLow ? "Low Headroom" : isBatt ? "Battery Guard" : "Healthy";
-        document.getElementById("hw-dot").style.background = isLow || isBatt ? "var(--warning)" : "var(--success)";
-
-        const totalVram = toFiniteNum(hw.total_vram_mib, 0);
-        const freeVram = toFiniteNum(hw.free_vram_mib, 0);
-        const hasVram = totalVram > 0;
-        const usedVram = hasVram ? Math.max(0, totalVram - freeVram) : 0;
-        const vramPct = hasVram ? Math.min(100, Math.max(0, Math.round((usedVram / totalVram) * 100))) : 0;
-
-        const nodes = [];
-        if (hasVram) {
-          const vramWrap = mk("div");
-          vramWrap.style.marginBottom = "8px";
-          const header = mk("div");
-          header.style.display = "flex";
-          header.style.justifyContent = "space-between";
-          header.style.fontSize = "12px";
-          header.style.marginBottom = "4px";
-          header.append(
-            mk("span", "muted", (hw.accelerator || "GPU") + " VRAM"),
-            mk("span", "mono", `${(usedVram / 1024).toFixed(1)} / ${(totalVram / 1024).toFixed(1)} GiB`)
-          );
-          const track = mk("div", "bar-track");
-          const fill = mk("div", "bar-fill");
-          fill.style.width = `${vramPct}%`;
-          fill.style.background = "var(--c1)";
-          track.append(fill);
-          vramWrap.append(header, track);
-          nodes.push(vramWrap);
-        } else {
-          const accelWrap = mk("div", "muted");
-          accelWrap.style.marginBottom = "8px";
-          accelWrap.append("Accelerator: ", mk("span", "mono", hw.accelerator || "cpu-only"));
-          nodes.push(accelWrap);
-        }
-
-        const freeRam = toFiniteNum(hw.free_ram_mib, 0);
-        const totalRam = toFiniteNum(hw.total_ram_mib, 0);
-        const battText = hw.battery_percent != null ? ` (${toFiniteNum(hw.battery_percent, 0)}%)` : "";
-        const tempText = hw.gpu_temp_c != null ? `${toFiniteNum(hw.gpu_temp_c, 0)}°C` : "n/a";
-
-        const grid = mk("div", "kv-grid");
-        grid.append(
-          mkKvRow("System RAM Free", `${(freeRam / 1024).toFixed(1)} / ${(totalRam / 1024).toFixed(1)} GiB`),
-          mkKvRow("Power Source", `${hw.power_source || "unknown"}${battText}`),
-          mkKvRow("GPU Temp", tempText)
-        );
-        const checkedAt = hw.probed_at ? fmtClock(hw.probed_at) : "";
-        if (checkedAt) grid.append(mkKvRow("Last Hardware Check", checkedAt));
-        if (isLow && cfg.headroom.reason) {
-          const reason = mkKvRow("Headroom", cfg.headroom.reason);
-          reason.className = "kv-row kv-wide";
-          grid.append(reason);
-        }
-        nodes.push(grid);
-        el.replaceChildren(...nodes);
-      }
-
-      function renderUpdateBanner(upd) {
-        const el = document.getElementById("update-banner");
-        if (!el) return;
-        if (updateDismissed || !upd || !upd.update_available || !upd.latest_version) {
-          el.style.display = "none";
-          el.dataset.drawn = "";
-          el.replaceChildren();
-          return;
-        }
-        const cur = String(upd.current_version || "?");
-        const lat = String(upd.latest_version);
-        const canAsk = Boolean(hostCapabilities && hostCapabilities.message);
-        const drawn = `${cur}|${lat}|${canAsk}`;
-        if (el.dataset.drawn === drawn) return;
-        el.dataset.drawn = drawn;
-        el.style.display = "flex";
-
-        const info = mk("div");
-        info.append(
-          mk("strong", "", "Update available:"),
-          " Fusion Bridge ",
-          mk("span", "mono", "v" + lat),
-          " is ready (running ",
-          mk("span", "mono", "v" + cur),
-          "). Want to update?"
-        );
-
-        const actions = mk("div", "update-actions");
-        const copyBtn = mk("button", "", "Copy Command");
-        copyBtn.type = "button";
-        copyBtn.dataset.updAction = "copy";
-
-        const dismissBtn = mk("button", "", "Dismiss");
-        dismissBtn.type = "button";
-        dismissBtn.dataset.updAction = "dismiss";
-
-        actions.append(mk("span", "chip mono", "npm i -g fusion-bridge@latest"), copyBtn);
-        if (canAsk) {
-          const askBtn = mk("button", "primary", "Ask Agent to Update");
-          askBtn.type = "button";
-          askBtn.dataset.updAction = "ask";
-          actions.append(askBtn);
-        }
-        actions.append(dismissBtn);
-        el.replaceChildren(info, actions);
-      }
-
-      // Each part is [amount, color, label]. The label carries the meaning, so the bar is hidden from screen readers.
-      function renderSplit(barId, textId, parts) {
-        const shown = parts.filter(([amount]) => amount > 0);
-        document.getElementById(barId).replaceChildren(
-          ...shown.map(([amount, color]) => {
-            const seg = mk("span");
-            seg.style.flex = `${amount} 1 0`;
-            seg.style.background = color;
-            return seg;
-          })
-        );
-        document.getElementById(textId).replaceChildren(
-          ...parts.map(([, color, label]) => {
-            const item = mk("span", "key");
-            const dot = mk("span", "dot");
-            dot.setAttribute("aria-hidden", "true");
-            dot.style.background = color;
-            item.append(dot, label);
-            return item;
-          })
-        );
-      }
-
-      function taskKey(t) {
-        return [t.tool, t.model, t.task_label, t.latency_ms, t.prompt_tokens, t.completion_tokens].join("|");
-      }
-
-      // draw() replaces the filter and task buttons, so put keyboard focus back on the same one.
-      function render() {
-        const focused = document.activeElement;
-        const key = focused && focused.dataset ? focused.dataset.focusKey : undefined;
-        draw();
-        if (key === undefined || document.activeElement === focused) return;
-        for (const id of ["filter-bar", "task-list"]) {
-          for (const node of document.getElementById(id).children) {
-            if (node.dataset.focusKey === key) {
-              node.focus({ preventScroll: true });
-              return;
-            }
-          }
-        }
-      }
-
-      function renderFilters() {
-        const filterNodes = ["All", "Delegate", "Critique", "Safety", "Escalated"].map((f) => {
-          const btn = mk("button", f === filterValue ? "active" : "", f);
-          btn.type = "button";
-          btn.dataset.filter = f;
-          btn.dataset.focusKey = `filter:${f}`;
-          btn.setAttribute("aria-pressed", String(f === filterValue));
-          return btn;
-        });
-        document.getElementById("filter-bar").replaceChildren(...filterNodes);
-      }
-
-      function draw() {
-        if (!statusPayload) return;
-        const compactEl = document.getElementById("compact-note");
-        if (compactEl) {
-          if (statusPayload.compact === true) {
-            compactEl.textContent = "Compact view - click Refresh for full history";
-            compactEl.style.display = "block";
-          } else {
-            compactEl.textContent = "";
-            compactEl.style.display = "none";
-          }
-        }
-        document.getElementById("preset-text").textContent =
-          `${statusPayload.active_preset || "local-only"} · ${statusPayload.privacy_mode || "local-only"}`;
-        document.getElementById("session-badge").textContent =
-          `session: ${statusPayload.session_id || "cli"}`;
-
-        renderUpdateBanner(statusPayload.update_check);
-        renderHardware(statusPayload.hardware, statusPayload);
-        renderBackendStrip();
-        renderLiveBadge();
-        const stats = pickStats();
-        // Most polls bring no new tasks. Leave the lists alone then, so selected text is not lost.
-        const signature = JSON.stringify([stats, filterValue, selectedIdx, selectedKey, statusPayload.compact]);
-        if (signature === lastDrawn) return;
-        lastDrawn = signature;
-        renderFilters();
-        if (!stats || toFiniteNum(stats.total_calls, 0) === 0) {
-          document.getElementById("kpi-saved").textContent = "$0.00";
-          document.getElementById("kpi-saved-sub").textContent = "Run fusion_delegate or fusion_critique to populate";
-          document.getElementById("kpi-ctx").textContent = "0%";
-          renderSplit("split-ctx", "kpi-ctx-sub", []);
-          document.getElementById("kpi-ctx-sub").textContent = "0 tokens offloaded";
-          document.getElementById("kpi-local").textContent = "0%";
-          renderSplit("split-local", "kpi-local-sub", []);
-          document.getElementById("kpi-local-sub").textContent = "0 local · 0 cloud";
-          document.getElementById("kpi-safety").textContent = "0";
-          document.getElementById("kpi-safety-sub").textContent = "No intercepts yet";
-          document.getElementById("model-count").textContent = "0 tasks";
-          document.getElementById("model-list").replaceChildren(mk("div", "empty", "No tasks recorded in this scope yet."));
-          document.getElementById("task-list").replaceChildren(mk("div", "empty", "No tasks recorded in this scope yet."));
-          document.getElementById("inspector").replaceChildren(mk("div", "empty", "Select a task to inspect provenance."));
-          return;
-        }
-
-        document.getElementById("kpi-saved").textContent = fmtMoney(stats.total_estimated_savings_usd);
-        document.getElementById("kpi-saved-sub").textContent =
-          `${fmtMoney(stats.total_estimated_cost_usd)} spent vs ${fmtMoney(stats.total_frontier_baseline_usd)} baseline`;
-        document.getElementById("kpi-ctx").textContent = `${toFiniteNum(stats.context_avoided_pct, 0)}%`;
-        const ctxPct = Math.min(100, Math.max(0, toFiniteNum(stats.context_avoided_pct, 0)));
-        renderSplit("split-ctx", "kpi-ctx-sub", [
-          [ctxPct, "var(--c1)", `${fmtTokens(stats.context_tokens_avoided)} tokens kept out of host`],
-        ]);
-        if (ctxPct < 100) {
-          const rest = mk("span");
-          rest.style.flex = `${100 - ctxPct} 1 0`;
-          document.getElementById("split-ctx").append(rest);
-        }
-        document.getElementById("kpi-local").textContent = `${toFiniteNum(stats.local_share_pct, 0)}%`;
-        const localCalls = toFiniteNum(stats.local_calls, 0);
-        const cloudCalls = toFiniteNum(stats.cloud_calls, 0);
-        const otherCalls = Math.max(0, toFiniteNum(stats.total_calls, 0) - localCalls - cloudCalls);
-        renderSplit("split-local", "kpi-local-sub", [
-          [localCalls, "var(--c3)", `${localCalls} local`],
-          [cloudCalls, "var(--c2)", `${cloudCalls} cloud`],
-          ...(otherCalls > 0 ? [[otherCalls, "var(--fg-muted)", `${otherCalls} other`]] : []),
-        ]);
-        const redactionsTotal = toFiniteNum(stats.redactions_applied_total, 0);
-        const blockedTotal = toFiniteNum(stats.secrets_blocked_total, 0);
-        const rateLimitTotal = toFiniteNum(stats.rate_limit_hits_total, 0);
-        const safetyTotal = redactionsTotal + blockedTotal + rateLimitTotal;
-        document.getElementById("kpi-safety").textContent = String(safetyTotal);
-        document.getElementById("kpi-safety-sub").textContent =
-          `${redactionsTotal} redacted · ${blockedTotal} blocked · ${rateLimitTotal} 429s`;
-        const models = Array.isArray(stats.by_model) ? stats.by_model : [];
-        const modelTaskSum = models.reduce((a, m) => a + toFiniteNum(m.calls, 0), 0);
-        document.getElementById("model-count").textContent = `${models.length > 0 ? modelTaskSum : toFiniteNum(stats.total_calls, 0)} tasks`;
-        const maxCalls = Math.max(...models.map((m) => toFiniteNum(m.calls, 0)), 1);
-        const modelNodes = models.map((m, i) => {
-          const c = COLORS[i % COLORS.length];
-          const calls = toFiniteNum(m.calls, 0);
-          const w = Math.max(6, Math.min(100, Math.round((calls / maxCalls) * 100)));
-          const tok = toFiniteNum(m.prompt_tokens, 0) + toFiniteNum(m.completion_tokens, 0);
-          const avgLat = toFiniteNum(m.avg_latency_ms, 0);
-
-          const row = mk("div", "model-row");
-          const meta = mk("div", "model-meta");
-
-          const left = mk("div");
-          left.style.display = "flex";
-          left.style.alignItems = "center";
-          left.style.gap = "6px";
-          left.style.minWidth = "0";
-          const dot = mk("span", "dot");
-          dot.setAttribute("aria-hidden", "true");
-          dot.style.background = c;
-          const title = mk("span", "", `${m.backend_id || ""} · ${m.model || ""}`);
-          title.style.fontWeight = "600";
-          const chip = mk("span", "chip mono", `${m.tier || ""} · ${m.locality || ""}`);
-          left.append(dot, title, chip);
-
-          const right = mk("div", "mono");
-          right.style.display = "flex";
-          right.style.alignItems = "center";
-          right.style.gap = "8px";
-          right.append(
-            mk("span", "muted", `${calls} calls · ${fmtTokens(tok)} tok · ${avgLat}ms`),
-            mkSavedPill(m.estimated_savings_usd)
-          );
-
-          meta.append(left, right);
-          const track = mk("div", "bar-track");
-          const fill = mk("div", "bar-fill");
-          fill.style.width = `${w}%`;
-          fill.style.background = c;
-          track.append(fill);
-          row.append(meta, track);
-          return row;
-        });
-        if (modelNodes.length === 0) {
-          document.getElementById("model-list").replaceChildren(
-            mk(
-              "div",
-              "empty",
-              statusPayload.compact === true
-                ? "Compact summary - click Refresh Live Data for per-model breakdown."
-                : "No model breakdown in this scope."
-            )
-          );
-        } else {
-          document.getElementById("model-list").replaceChildren(...modelNodes);
-        }
-
-        const tasks = (Array.isArray(stats.recent_tasks) ? stats.recent_tasks : []).filter((t) => {
-          if (filterValue === "All") return true;
-          if (filterValue === "Delegate") return t.tool === "fusion_delegate";
-          if (filterValue === "Critique") return t.tool === "fusion_critique" || t.tool === "fusion_fanout";
-          if (filterValue === "Safety") return toFiniteNum(t.redactions_applied, 0) > 0 || t.secret_blocked || t.secret_detected;
-          if (filterValue === "Escalated") return t.escalated;
-          return true;
-        });
-
-        if (selectedKey !== null && (!tasks[selectedIdx] || taskKey(tasks[selectedIdx]) !== selectedKey)) {
-          selectedIdx = tasks.findIndex((t) => taskKey(t) === selectedKey);
-          if (selectedIdx === -1) selectedKey = null;
-        }
-        if (selectedIdx < 0 || selectedIdx >= tasks.length) selectedIdx = 0;
-        const taskListEl = document.getElementById("task-list");
-        if (tasks.length === 0) {
-          const emptyMsg =
-            statusPayload.compact === true && filterValue === "All"
-              ? "Compact summary - click Refresh Live Data for task history."
-              : `No tasks match "${filterValue}".`;
-          taskListEl.replaceChildren(mk("div", "empty", emptyMsg));
-        } else {
-          const taskNodes = tasks.map((t, idx) => {
-            const label = t.task_label || t.tool || "";
-            const offloadedBytes = toFiniteNum(t.offloaded_file_bytes, 0);
-            const tok = toFiniteNum(t.prompt_tokens, 0) + toFiniteNum(t.completion_tokens, 0) + Math.ceil(offloadedBytes / 4);
-            const latencyMs = toFiniteNum(t.latency_ms, 0);
-            const redactions = toFiniteNum(t.redactions_applied, 0);
-
-            const btn = mk("button", idx === selectedIdx ? "task-btn selected" : "task-btn");
-            btn.type = "button";
-            btn.dataset.idx = String(idx);
-            btn.dataset.key = taskKey(t);
-            btn.dataset.focusKey = `task:${taskKey(t)}`;
-            btn.setAttribute("aria-pressed", String(idx === selectedIdx));
-
-            const top = mk("div", "task-top");
-            const topLeft = mk("div");
-            topLeft.style.display = "flex";
-            topLeft.style.alignItems = "center";
-            topLeft.style.gap = "6px";
-            topLeft.style.minWidth = "0";
-            topLeft.append(
-              mk("span", "chip mono", t.tool || ""),
-              mk("span", "task-title", label)
-            );
-            top.append(topLeft, mkSavedPill(t.estimated_savings_usd));
-
-            const sub = mk("div", "task-sub");
-            const modelLabel =
-              (t.backend_id === "none" && t.model === "none")
-                ? (t.secret_blocked ? "layer1-airlock · blocked" : "unrouted")
-                : `${t.backend_id || ""} · ${t.model || ""}`;
-            const modelSpan = mk("span", "mono", modelLabel);
-            modelSpan.style.color = "var(--fg)";
-            sub.append(
-              modelSpan,
-              mk("span", "", `${fmtTokens(tok)} tok`),
-              mk("span", "", `${latencyMs}ms`)
-            );
-            if (redactions > 0) {
-              sub.append(mk("span", "", `· ${redactions} redacted`));
-            }
-
-            btn.append(top, sub);
-            return btn;
-          });
-          taskListEl.replaceChildren(...taskNodes);
-        }
-
-        const active = tasks[selectedIdx];
-        const inspectorEl = document.getElementById("inspector");
-        if (active) {
-          const wrap = mk("div");
-          wrap.append(
-            mkKvRow("model_used", `${active.backend_id || ""} · ${active.model || ""} (${active.tier || ""} / ${active.locality || ""})`),
-            mkKvRow("routing_reason", active.routing_reason || "default"),
-            mkKvRow("offloaded_file_bytes", `${toFiniteNum(active.offloaded_file_bytes, 0)} bytes`),
-            mkKvRow("redactions_applied", String(toFiniteNum(active.redactions_applied, 0))),
-            mkKvRow("status", active.ok ? "ok" : String(active.error_code || "failed"))
-          );
-          inspectorEl.replaceChildren(wrap);
-        } else {
-          inspectorEl.replaceChildren(mk("div", "empty", "Select a task to inspect provenance."));
-        }
-      }
-
-      function renderStarterPrompts() {
-        const listEl = document.getElementById("prompt-list");
-        if (!listEl) return;
-        const flows = ["All", ...new Set(STARTER_PROMPTS.map((p) => p.flow))];
-        document.getElementById("prompt-filter").replaceChildren(
-          ...flows.map((flow) => {
-            const btn = mk("button", flow === promptFlow ? "active" : "", flow);
-            btn.type = "button";
-            btn.dataset.flow = flow;
-            btn.setAttribute("aria-pressed", String(flow === promptFlow));
-            return btn;
-          })
-        );
-        const nodes = STARTER_PROMPTS.filter((p) => promptFlow === "All" || p.flow === promptFlow).map((item) => {
-          const card = mk("div", "prompt-card");
-          const head = mk("div", "prompt-head");
-          head.append(mk("span", "prompt-title", item.title));
-          const btn = mk("button", "", "Copy");
-          btn.type = "button";
-          btn.dataset.promptId = item.id;
-          btn.setAttribute("aria-label", `Copy prompt: ${item.title}`);
-          head.append(btn);
-          card.append(head, mk("p", "prompt-text", item.text));
-          return card;
-        });
-        listEl.replaceChildren(...nodes);
-      }
-
-      function renderLiveBadge() {
-        const ageEl = document.getElementById("live-age");
-        const dotEl = document.getElementById("live-dot");
-        if (!ageEl || !dotEl) return;
-        if (pollIntervalMs <= 0) {
-          dotEl.className = "dot";
-          dotEl.style.background = "var(--fg-muted)";
-          // A clock time, not an age, so "Off" also stops the once-a-second label.
-          ageEl.textContent = lastUpdatedAt > 0 ? `Off · ${fmtClock(lastUpdatedAt)}` : "Auto-refresh off";
-          return;
-        }
-        if (document.hidden && liveState === "live") {
-          dotEl.className = "dot";
-          dotEl.style.background = "var(--fg-muted)";
-          ageEl.textContent = "Paused while hidden";
-          return;
-        }
-        const updated = lastUpdatedAt > 0 ? ` · updated ${fmtAge(Date.now() - lastUpdatedAt)} ago` : "";
-        if (liveState !== "live") {
-          dotEl.className = "dot";
-          dotEl.style.background = liveState === "connecting" ? "var(--fg-muted)" : "var(--warning)";
-          ageEl.textContent =
-            liveState === "connecting" ? "Connecting..." : liveState === "stale" ? `Stale${updated}` : "Not connected";
-          return;
-        }
-        dotEl.className = "dot live-dot";
-        dotEl.style.background = "var(--success)";
-        ageEl.textContent = `Live${updated}`;
-      }
-
-      // Redraws the "updated X s ago" label only. It sends nothing to the host.
-      function tickAge() {
-        if (ageTimer !== null) clearTimeout(ageTimer);
-        ageTimer = null;
-        renderLiveBadge();
-        if (pollIntervalMs <= 0 || document.hidden || liveState === "disconnected") return;
-        ageTimer = setTimeout(tickAge, 1000);
-      }
-
-      // Returns [label, extra class]. A compact reply has no retention data, so it shows plain "cloud".
-      function backendPolicy(c) {
-        if (c.locality === "local") return ["local", ""];
-        const parts = [];
-        if (c.enforce_zdr) parts.push("ZDR enforced");
-        else if (c.data_retention === "zdr") parts.push("ZDR");
-        else if (c.data_retention === "no_training") parts.push("no training");
-        else if (c.data_retention === "trains_or_logs") parts.push("may train or log");
-        const isPublic = c.public_only || c.data_retention === "trains_or_logs";
-        if (isPublic) parts.push("public only");
-        const isZdr = c.enforce_zdr || c.data_retention === "zdr";
-        return [parts.join(" · ") || "cloud", isPublic ? " policy-public" : isZdr ? " policy-zdr" : ""];
-      }
-
-      function renderBackendStrip() {
-        const stripEl = document.getElementById("backend-strip");
-        const countEl = document.getElementById("backend-count");
-        if (!stripEl || !countEl) return;
-        const caps = Array.isArray(statusPayload?.capabilities) ? statusPayload.capabilities : [];
-        const seen = new Set();
-        const unique = [];
-        for (const c of caps) {
-          const key = `${c.backend_id || ""}|${c.model || ""}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          unique.push(c);
-        }
-        const readyCount = unique.filter((c) => Boolean(c.reachable)).length;
-        countEl.textContent = `${readyCount}/${unique.length} ready`;
-        if (unique.length === 0) {
-          stripEl.replaceChildren(mk("span", "muted", "No backends discovered yet."));
-          return;
-        }
-        const chips = unique.map((c) => {
-          const chip = mk("span", "backend-chip");
-          const dot = mk("span", "dot");
-          dot.setAttribute("aria-hidden", "true");
-          dot.style.background = c.reachable ? "var(--success)" : "var(--warning)";
-          const label = mk("span", "mono", `${c.backend_id || ""} · ${c.model || ""}`);
-          label.style.fontWeight = "600";
-          const [policy, policyClass] = backendPolicy(c);
-          chip.append(dot, label, mk("span", `chip mono${policyClass}`, policy));
-          if (!c.reachable) chip.append(mk("span", "muted", "not ready"));
-          return chip;
-        });
-        stripEl.replaceChildren(...chips);
       }
 
       function scheduleNextPoll() {
@@ -1146,8 +1679,38 @@
       }
 
       function announceStatus(msg) {
-        const liveEl = document.getElementById("live-status");
-        if (liveEl) liveEl.textContent = msg;
+        $("live-status").textContent = msg;
+      }
+
+      // ---- Page, sheet and theme ----
+      function go(id) {
+        closeSheet();
+        page = id;
+        for (const [name, title] of PAGES) {
+          $("page-" + name).hidden = name !== page;
+          $("tab-" + name).setAttribute("aria-current", name === page ? "page" : "false");
+          if (name === page) setText("page-title", title);
+        }
+        $("main").dataset.page = page;
+        if (typeof window.scrollTo === "function") window.scrollTo(0, 0);
+      }
+
+      function openSheet(kind) {
+        $("shell").dataset.sheet = kind;
+        const first = kind === "offload" ? $("task") : $("lens-bar").children[0];
+        if (first) first.focus({ preventScroll: true });
+      }
+
+      function closeSheet() {
+        const kind = $("shell").dataset.sheet;
+        if (!kind) return;
+        delete $("shell").dataset.sheet;
+        $("bar-" + kind).focus({ preventScroll: true });
+      }
+
+      function setTheme(theme) {
+        document.documentElement.dataset.theme = theme;
+        setText("theme-btn", theme === "light" ? "Dark" : "Light");
       }
 
       async function refreshStatus(options = {}) {
@@ -1172,8 +1735,9 @@
           if (!res || res.isError || !res.structuredContent) throw new Error("No status in the reply");
           applyStatusPayload(res.structuredContent);
           if (probe) {
-            btn.textContent = "Refresh Live Data";
+            btn.textContent = "Refresh";
             announceStatus("Telemetry refreshed.");
+            finishTest(res.structuredContent);
           }
         } catch {
           if (liveState === "live") {
@@ -1182,10 +1746,11 @@
           }
           renderLiveBadge();
           if (probe) {
-            btn.textContent = "Refresh unavailable";
+            btn.textContent = "Refresh failed";
             announceStatus("Telemetry refresh unavailable.");
+            finishTest(null);
             setTimeout(() => {
-              btn.textContent = "Refresh Live Data";
+              btn.textContent = "Refresh";
             }, 2000);
           }
         } finally {
@@ -1198,71 +1763,75 @@
         }
       }
 
-      document.getElementById("scope-select").addEventListener("change", (e) => {
-        scopeTouchedByUser = true;
-        scopeValue = e.target.value;
-        selectedIdx = 0;
-        selectedKey = null;
-        render();
+      for (const [name] of PAGES) $("tab-" + name).addEventListener("click", () => go(name));
+      $("more-models").addEventListener("click", () => go("models"));
+      $("more-runs").addEventListener("click", () => go("runs"));
+      $("bar-offload").addEventListener("click", () => openSheet("offload"));
+      $("bar-critique").addEventListener("click", () => openSheet("critique"));
+      $("sheet-close").addEventListener("click", closeSheet);
+      $("offload-go").addEventListener("click", askOffload);
+      const pressedLenses = () => Array.from($("lens-bar").children).filter((c) => c.getAttribute("aria-pressed") === "true");
+      $("lens-bar").addEventListener("click", (e) => {
+        const chip = e.target && e.target.closest("[data-lens]");
+        if (!chip) return;
+        chip.setAttribute("aria-pressed", String(chip.getAttribute("aria-pressed") !== "true"));
+        $("critique-go").disabled = !pressedLenses().length;
       });
-      document.getElementById("rate-select").addEventListener("change", render);
-      document.getElementById("filter-bar").addEventListener("click", (e) => {
+      $("critique-go").addEventListener("click", () => {
+        const picked = pressedLenses().map((c) => c.getAttribute("data-lens"));
+        askCritique($("critique-slot"), picked.length ? picked : ["correctness", "security"], $("critique-go"));
+      });
+      // A sandboxed frame has no storage and throws on access, so both uses are guarded.
+      try {
+        setTheme(localStorage.getItem("fusion-theme") === "light" ? "light" : "dark");
+      } catch {
+        setTheme("dark");
+      }
+      $("theme-btn").addEventListener("click", () => {
+        const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+        setTheme(theme);
+        try {
+          localStorage.setItem("fusion-theme", theme);
+        } catch {
+          // The choice then lasts until the dashboard closes.
+        }
+      });
+      $("rate-select").addEventListener("change", render);
+      $("filter-bar").addEventListener("click", (e) => {
         const f = e.target && e.target.getAttribute("data-filter");
         if (f) {
           filterValue = f;
-          selectedIdx = 0;
-          selectedKey = null;
+          held.clear();
           render();
         }
       });
-      document.getElementById("task-list").addEventListener("click", (e) => {
-        const btn = e.target && e.target.closest("[data-idx]");
-        if (btn) {
-          selectedIdx = Number(btn.getAttribute("data-idx")) || 0;
-          selectedKey = btn.dataset.key;
-          render();
-        }
-      });
-      document.getElementById("refresh-btn").addEventListener("click", () => {
+      $("refresh-btn").addEventListener("click", () => {
         void refreshStatus({ probe: true });
       });
-      document.getElementById("poll-select").addEventListener("change", (e) => {
+      $("poll-select").addEventListener("change", (e) => {
         const next = Number(e.target.value);
         pollIntervalMs = Number.isFinite(next) && next >= 0 ? next : 10000;
         scheduleNextPoll();
       });
-      document.getElementById("prompt-list").addEventListener("click", async (e) => {
-        const btn = e.target && e.target.closest("[data-prompt-id]");
-        if (!btn) return;
-        const found = STARTER_PROMPTS.find((p) => p.id === btn.getAttribute("data-prompt-id"));
-        if (!found) return;
-        try {
-          if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-            throw new Error("Clipboard unavailable");
-          }
-          await navigator.clipboard.writeText(found.text);
-          btn.textContent = "Copied!";
-          announceStatus(`Copied prompt: ${found.title}`);
-          setTimeout(() => {
-            btn.textContent = "Copy";
-          }, 1600);
-        } catch {
-          btn.textContent = "Select text";
-          announceStatus("Clipboard unavailable. Select and copy the prompt manually.");
-        }
+      $("prompt-list").addEventListener("click", (e) => {
+        const b = e.target && e.target.closest("[data-prompt-id]");
+        if (!b) return;
+        const found = STARTER_PROMPTS.find((p) => p.id === b.getAttribute("data-prompt-id"));
+        if (found) void copyText(b, found.text, "Copy", `Copied prompt: ${found.title}`);
       });
-      document.getElementById("prompt-filter").addEventListener("click", (e) => {
+      $("prompt-filter").addEventListener("click", (e) => {
         const flow = e.target && e.target.getAttribute("data-flow");
         if (!flow) return;
         promptFlow = flow;
         renderStarterPrompts();
-        for (const btn of document.getElementById("prompt-filter").children) {
-          if (btn.dataset.flow === flow) btn.focus();
+        for (const b of $("prompt-filter").children) {
+          if (b.dataset.flow === flow) b.focus();
         }
       });
       if (typeof document.addEventListener === "function") {
         document.addEventListener("keydown", (e) => {
-          if (!document.getElementById("shortcut-toggle").checked) return;
+          if (e.key === "Escape") closeSheet();
+          if (!$("shortcut-toggle").checked) return;
           if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
           // A select uses letter keys to jump to an option.
           if (e.target && ["SELECT", "TEXTAREA"].includes(e.target.tagName)) return;
@@ -1270,9 +1839,10 @@
           if (key === "r") {
             void refreshStatus({ probe: true });
           } else if (key === "p") {
-            const drawer = document.getElementById("prompt-drawer");
-            drawer.open = !drawer.open;
-            drawer.querySelector("summary").focus();
+            const drawer = $("prompt-drawer");
+            drawer.open = page !== "runs" || !drawer.open;
+            if (page !== "runs") go("runs");
+            $("prompt-summary").focus();
             if (drawer.open) drawer.scrollIntoView({ block: "start" });
           }
         });
@@ -1284,44 +1854,21 @@
       }
       renderStarterPrompts();
       renderLiveBadge();
-      document.getElementById("update-banner").addEventListener("click", async (e) => {
-        const btn = e.target && e.target.closest("[data-upd-action]");
-        if (!btn) return;
-        const action = btn.getAttribute("data-upd-action");
+      $("update-banner").addEventListener("click", async (e) => {
+        const b = e.target && e.target.closest("[data-upd-action]");
+        if (!b) return;
+        const action = b.getAttribute("data-upd-action");
         if (action === "dismiss") {
           updateDismissed = true;
           renderUpdateBanner(null);
         } else if (action === "copy") {
-          try {
-            if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
-              throw new Error("Clipboard unavailable");
-            }
-            await navigator.clipboard.writeText("npm i -g fusion-bridge@latest");
-            btn.textContent = "Copied!";
-            announceStatus("Update command copied to clipboard.");
-            setTimeout(() => {
-              btn.textContent = "Copy Command";
-            }, 1800);
-          } catch {
-            btn.textContent = "Copy manually";
-            announceStatus("Copy failed. Copy the command manually.");
-          }
+          await copyText(b, "npm i -g fusion-bridge@latest", "Copy command", "Update command copied to clipboard.");
         } else if (action === "ask") {
-          const lat = statusPayload?.update_check?.latest_version || "latest";
-          try {
-            await sendRequest("ui/message", {
-              role: "user",
-              content: [
-                {
-                  type: "text",
-                  text: `Please update fusion-bridge to @latest (v${lat}) and refresh the MCP server.`,
-                },
-              ],
-            });
-            btn.textContent = "Sent";
-          } catch {
-            btn.textContent = "Unavailable";
-          }
+          const lat = String(statusPayload?.update_check?.latest_version || "latest");
+          ask($("update-slot"), {
+            title: "Ask the agent to update",
+            message: `Please update fusion-bridge to @latest (v${lat}) and refresh the MCP server.`,
+          }, b);
         }
       });
 
@@ -1356,23 +1903,15 @@
           typeof msg.params === "object" &&
           !Array.isArray(msg.params)
         ) {
-          const sc =
-            msg.params.structuredContent !== undefined ? msg.params.structuredContent : msg.params;
-          if (sc && typeof sc === "object" && !Array.isArray(sc)) {
+          const sc = msg.params.structuredContent;
+          if (!msg.params.isError && sc && typeof sc === "object" && !Array.isArray(sc)) {
             applyStatusPayload(sc);
             // The agent's own call returns the compact reply. Get the full one now, not at the next poll.
             if (sc.compact === true) void refreshStatus({ probe: false });
+          } else if (initialized) {
+            // A failed or empty result is not a status. Keep what is shown and read it again.
+            void refreshStatus({ probe: false });
           }
-          return;
-        }
-
-        if (
-          msg.method === "ui/notifications/host-context-changed" &&
-          msg.params &&
-          typeof msg.params === "object" &&
-          !Array.isArray(msg.params)
-        ) {
-          applyHostContext(msg.params);
         }
       });
 
@@ -1393,7 +1932,7 @@
       })
         .then((res) => {
           if (res && res.hostCapabilities) hostCapabilities = res.hostCapabilities;
-          if (res && res.hostContext) applyHostContext(res.hostContext);
+          initialized = true;
           sendNotification("ui/notifications/initialized", {});
           setTimeout(() => {
             if (!initialResultReceived) void refreshStatus({ probe: false });

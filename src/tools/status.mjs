@@ -3,6 +3,7 @@ import { readPackageVersion } from "../contracts/version.mjs";
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
+import { isOpenRouterEndpoint } from "../providers/llm_client.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { isOfflineMode } from "../safety/offline.mjs";
 import { buildCandidateDescriptors } from "../router/capability_router.mjs";
@@ -199,9 +200,14 @@ export async function runStatusTool(args = {}, runtime = {}) {
         };
 
   const compactEndpoints =
-    verbose || !Array.isArray(localEndpoints)
+    !Array.isArray(localEndpoints)
       ? localEndpoints
-      : localEndpoints.map((ep) => ({
+      : verbose
+        ? localEndpoints.map((ep) => ({
+            ...ep,
+            configured: (config.local_backends || []).some((b) => b?.id === ep.id && b.enabled !== false),
+          }))
+        : localEndpoints.map((ep) => ({
           id: ep.id,
           reachable: Boolean(ep.reachable),
           ...(ep.cached !== undefined ? { cached: Boolean(ep.cached) } : {}),
@@ -221,11 +227,15 @@ export async function runStatusTool(args = {}, runtime = {}) {
     latency_ms: latencyMs,
   });
 
-  const compactScorecard = verbose ? scorecard : null;
+  // The ledger path contains the user's home folder, so it stays out of the reply.
+  const { ledger_path: _ledgerPath, ...publicScorecard } = scorecard || {};
+  const compactScorecard = verbose && scorecard ? publicScorecard : null;
 
   const compactHeadroom =
-    verbose || !headroom || typeof headroom !== "object"
+    !headroom || typeof headroom !== "object"
       ? headroom
+      : verbose
+      ? { ...headroom, min_free_vram_mib: config.min_free_vram_mib }
       : {
           ok: Boolean(headroom.ok),
           ...(headroom.reason ? { reason: headroom.reason } : {}),
@@ -269,8 +279,10 @@ export async function runStatusTool(args = {}, runtime = {}) {
             locality: c.locality,
             cost_tier: c.cost_tier,
             ...(c.public_only ? { public_only: true } : {}),
-            ...(c.data_retention ? { data_retention: c.data_retention } : {}),
-            ...(c.enforce_zdr ? { enforce_zdr: true } : {}),
+            // Report only what the config declares. The router fills in a default for its own checks,
+            // and only OpenRouter requests carry the zero-retention rule.
+            ...(config.cloud_providers?.[c.backend_id]?.data_retention ? { data_retention: c.data_retention } : {}),
+            ...(c.enforce_zdr && isOpenRouterEndpoint(c.base_url) ? { enforce_zdr: true } : {}),
             tier: c.tier,
             context_window: c.context_window,
             reachable: c.reachable,
@@ -292,6 +304,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
     ...(telemetry ? { telemetry } : {}),
     ...(telemetry7d ? { telemetry_7d: telemetry7d } : {}),
     ...(telemetryAll ? { telemetry_all: telemetryAll } : {}),
+    ...(verbose && typeof ledger?.getDailyStats === "function" ? { telemetry_daily: ledger.getDailyStats() } : {}),
     ...(tuningHints !== undefined ? { tuning_hints: tuningHints } : {}),
     ...(compactUpdateCheck ? { update_check: compactUpdateCheck } : {}),
     provenance,

@@ -478,7 +478,23 @@ export function createLedger(options = {}) {
       }
       return true;
     });
+    return {
+      ...(sessionId ? { session_id: sessionId } : {}),
+      ...(days !== null && days !== undefined ? { days } : {}),
+      ...summarizeEntries(filtered, { frontierInputPerM, frontierOutputPerM, maxModels, maxRecentTasks, compactTasks }),
+    };
+  }
 
+  function summarizeEntries(
+    filtered,
+    {
+      frontierInputPerM = FRONTIER_INPUT_USD_PER_M,
+      frontierOutputPerM = FRONTIER_OUTPUT_USD_PER_M,
+      maxModels = null,
+      maxRecentTasks = 25,
+      compactTasks = false,
+    } = {}
+  ) {
     let totalCalls = 0;
     let succeededCalls = 0;
     let localCalls = 0;
@@ -567,6 +583,9 @@ export function createLedger(options = {}) {
           completion_tokens: 0,
           offloaded_file_bytes: 0,
           total_latency_ms: 0,
+          secret_calls: 0,
+          secret_blocked_calls: 0,
+          redactions_applied: 0,
           estimated_cost_usd: 0,
           estimated_savings_usd: 0,
         };
@@ -576,6 +595,9 @@ export function createLedger(options = {}) {
         mStat.completion_tokens += cTok;
         mStat.offloaded_file_bytes += fileBytes;
         mStat.total_latency_ms += latency;
+        if (entry.secret_detected) mStat.secret_calls += 1;
+        if (entry.secret_blocked) mStat.secret_blocked_calls += 1;
+        mStat.redactions_applied += Number(entry.redactions_applied) || 0;
         mStat.estimated_cost_usd = Number((mStat.estimated_cost_usd + cost).toFixed(6));
         mStat.estimated_savings_usd = Number((mStat.estimated_savings_usd + savings).toFixed(6));
         modelMap.set(mKey, mStat);
@@ -594,6 +616,9 @@ export function createLedger(options = {}) {
         completion_tokens: m.completion_tokens,
         offloaded_file_bytes: m.offloaded_file_bytes,
         avg_latency_ms: m.calls > 0 ? Math.round(m.total_latency_ms / m.calls) : 0,
+        secret_calls: m.secret_calls,
+        secret_blocked_calls: m.secret_blocked_calls,
+        redactions_applied: m.redactions_applied,
         estimated_cost_usd: m.estimated_cost_usd,
         estimated_savings_usd: m.estimated_savings_usd,
       }))
@@ -651,6 +676,7 @@ export function createLedger(options = {}) {
         locality: e.locality || "local",
         tier: e.tier || "fast",
         ok: Boolean(e.ok),
+        aborted: Boolean(e.aborted),
         error_code: e.error_code || null,
         latency_ms: Number(e.latency_ms) || 0,
         prompt_tokens: Number(e.prompt_tokens) || 0,
@@ -668,8 +694,6 @@ export function createLedger(options = {}) {
     });
 
     return {
-      ...(sessionId ? { session_id: sessionId } : {}),
-      ...(days !== null && days !== undefined ? { days } : {}),
       frontier_rates: {
         input_per_m: frontierInputPerM,
         output_per_m: frontierOutputPerM,
@@ -700,8 +724,35 @@ export function createLedger(options = {}) {
     };
   }
 
+  /** One row per local calendar day, oldest first, including days with no calls. */
+  function getDailyStats({ days = 14, now = Date.now() } = {}) {
+    const today = new Date(now);
+    // Built from the date each time, so a clock change on one day cannot shift the others.
+    const midnight = (daysAgo) =>
+      new Date(today.getFullYear(), today.getMonth(), today.getDate() - daysAgo).getTime();
+    const rows = [];
+    for (let i = days - 1; i >= 0; i -= 1) {
+      rows.push({ start: midnight(i), end: midnight(i - 1), entries: [] });
+    }
+    for (const entry of readEntries()) {
+      const ts = Date.parse(entry.ts || "");
+      rows.find((r) => ts >= r.start && ts < r.end)?.entries.push(entry);
+    }
+    return rows.map((r) => {
+      const s = summarizeEntries(r.entries, { maxModels: 0, maxRecentTasks: 0 });
+      const d = new Date(r.start);
+      return {
+        date: [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, "0")).join("-"),
+        calls: s.total_calls,
+        context_tokens_avoided: s.context_tokens_avoided,
+        estimated_savings_usd: s.total_estimated_savings_usd,
+      };
+    });
+  }
+
   return {
     ledgerPath,
+    getDailyStats,
     recordEvent,
     isCircuitOpen,
     isModelCooledDown,
