@@ -1234,10 +1234,49 @@ export function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
       ? deepClone(baseConfig.cloud_providers)
       : {};
     for (const [provider, patch] of Object.entries(cloudPatch)) {
-      mergedProviders[provider] = {
-        ...(isPlainObject(mergedProviders[provider]) ? mergedProviders[provider] : {}),
-        ...patch,
-      };
+      const prev = isPlainObject(mergedProviders[provider]) ? mergedProviders[provider] : {};
+      const next = { ...prev, ...patch };
+      const prevCostTier =
+        typeof prev.cost_tier === "string" ? prev.cost_tier.trim().toLowerCase() : "";
+      const prevFrontierCostTier =
+        typeof prev.frontier_cost_tier === "string"
+          ? prev.frontier_cost_tier.trim().toLowerCase()
+          : prevCostTier === "free"
+            ? "free"
+            : "";
+      const prevModel = typeof prev.model === "string" ? prev.model.trim() : "";
+      const nextModel = typeof patch.model === "string" ? patch.model.trim() : "";
+      const modelChanged = patch.model !== undefined && nextModel !== prevModel;
+      const prevFrontierModel =
+        typeof prev.frontier_model === "string" ? prev.frontier_model.trim() : "";
+      const nextFrontierModel =
+        typeof patch.frontier_model === "string" ? patch.frontier_model.trim() : "";
+      const frontierChanged =
+        patch.frontier_model !== undefined && nextFrontierModel !== prevFrontierModel;
+
+      const changedFreeModel = modelChanged && prevCostTier === "free";
+      const changedFreeFrontier = frontierChanged && prevFrontierCostTier === "free";
+      if (changedFreeModel) {
+        next.cost_tier = "low";
+        if (
+          !frontierChanged &&
+          prevFrontierCostTier === "free" &&
+          next.frontier_cost_tier === undefined
+        ) {
+          next.frontier_cost_tier = "free";
+        }
+      }
+      if (changedFreeFrontier) {
+        next.frontier_cost_tier = "frontier";
+      }
+      if ((changedFreeModel || changedFreeFrontier) && prevCostTier === "free") {
+        const retention =
+          typeof next.data_retention === "string" ? next.data_retention.trim().toLowerCase() : "";
+        if (next.public_only === undefined && retention !== "zdr" && retention !== "no_training") {
+          next.public_only = true;
+        }
+      }
+      mergedProviders[provider] = next;
     }
     result.cloud_providers = mergedProviders;
   }
