@@ -424,6 +424,8 @@ test("endpoints.mjs: detectCloudEnvKeys returns boolean flags only without leaki
     GEMINI_API_KEY: false,
     OPENROUTER_API_KEY: true,
     GROQ_API_KEY: false,
+    NVIDIA_API_KEY: false,
+    OPENCODE_API_KEY: false,
   });
 
   assert.ok(Object.values(detected).every((v) => typeof v === "boolean"));

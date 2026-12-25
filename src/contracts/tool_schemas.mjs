@@ -188,7 +188,7 @@ export const TOOLS = deepFreeze([
         cached_hardware: {
           type: "boolean",
           description:
-            "If true, reuse the last hardware reading at any age. For dashboard polling. Default false. Ignored when refresh is true.",
+            "If true, reuse the last hardware reading at any age. A failed GPU check is tried again after a minute. For dashboard polling. Default false. Ignored when refresh is true.",
         },
         include_hints: {
           type: "boolean",

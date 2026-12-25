@@ -150,7 +150,7 @@ Run fusion_critique on my staged diff across correctness and security lenses, th
 Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.
 ```
 
-The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh starts no GPU probe or other process while you work. Select **Refresh** to take a new reading. Buttons for presets, offloads, and critiques write a chat request that you review, and nothing is sent until you select **Send to chat**.
+The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh normally starts no GPU probe or other process while you work. Select **Refresh** to take a new reading. Buttons for presets, offloads, and critiques write a chat request that you review, and nothing is sent until you select **Send to chat**.
 
 ## Next steps
 

@@ -34,7 +34,7 @@ It runs **100% locally on the user's machine** (`$0.00` developer hosting) and w
 On startup and on `fusion_status` calls, `fusion-bridge` probes the host safely:
 - **Hardware & OS:** Detects OS (`win32`, `darwin`, `linux`), CPU/RAM, and GPU headroom across **NVIDIA** (`nvidia-smi`), **Apple Silicon** (unified memory via `sysctl`), **AMD** (`rocm-smi`), or graceful **`cpu-only`** fallback.
 - **Local Inference Servers:** Probes standard loopback endpoints (`llama-server :8080`, `ollama :11434` including `/api/tags` and `/api/show`, `lm-studio :1234`, `vllm :8000`) to discover installed models, context limits, and vision/tool capabilities.
-- **Cloud Provider Keys (Presence-Only):** Checks whether standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) are set without ever logging or exposing values.
+- **Cloud Provider Keys (Presence-Only):** Checks whether standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENCODE_API_KEY`) are set without ever logging or exposing values.
 - **Safe Unconfigured Default:** If a user skips onboarding completely, `fusion-bridge` defaults to **`$0.00` local-first mode** and never silently spends paid API keys.
 
 ### B. Optional Re-Runnable Onboarding (`npx fusion-bridge init`)
@@ -137,7 +137,7 @@ A host agent sends its whole conversation to the model again on every turn, so a
 - **Frontier prefix-cache protection:** Passing `file_paths` to `fusion_delegate` or `fusion_critique` keeps raw files and logs out of the primary agent prompt window, lowering replay cost across long multi-turn sessions.
 - **Local `llama-server` KV-cache reuse:** `config.json` configures `slot_prompt_similarity`, `cache_ram_mib`, `kv_unified` / `no_kv_unified`, checkpoints, and symmetric `q8_0` KV cache types. A per-port `start_lock` ensures concurrent sessions share one warm server instead of racing to spawn duplicates.
 - **Cloud cache hygiene:** Secondary Gemini fanout items send `cacheControl: "OFF"`, `claude-haiku-5-5` is guarded against inputs above `100,000` tokens, and `ledger.mjs` applies a KV-cache token floor (`Math.max(prompt_tokens, Math.ceil(offloaded_file_bytes / 4))`) so cached local delta counts never underreport savings.
-- **BYOK ZDR & live telemetry:** Cloud providers declare `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`), OpenRouter enforces wire-level `provider: { zdr: true, data_collection: "deny" }`, and `ui://fusion-bridge/dashboard.html` refreshes itself every 10 seconds by default. Each refresh sends `refresh: false` and `cached_hardware: true`, so it reuses the last hardware reading and starts no processes. **Refresh Live Data** and routed tasks take a new reading.
+- **BYOK ZDR & live telemetry:** Cloud providers declare `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`), OpenRouter enforces wire-level `provider: { zdr: true, data_collection: "deny" }`, and `ui://fusion-bridge/dashboard.html` refreshes itself every 10 seconds by default. Each refresh sends `refresh: false` and `cached_hardware: true`, so it reuses the last hardware reading and normally starts no processes. After a failed GPU check it tries again, at most once a minute. **Refresh Live Data** and routed tasks take a new reading.
 
 ---
 

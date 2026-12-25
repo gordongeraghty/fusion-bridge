@@ -1,4 +1,9 @@
-import { DEFAULT_CONFIG, validateConfig } from "./config_schema.mjs";
+import {
+  DEFAULT_CONFIG,
+  finalizePartialEnvConfig,
+  mapFusionEnvToPartialConfig,
+  validateConfig,
+} from "./config_schema.mjs";
 
 function deepFreeze(obj) {
   if (obj === null || typeof obj !== "object" || Object.isFrozen(obj)) {
@@ -248,22 +253,30 @@ export function resolveEnabledServices(
     const models = [cfgEntry?.model || brick.model, cfgEntry?.frontier_model || brick.frontier_model].filter(
       Boolean
     );
-    const effectiveCostTier = cfgEntry?.cost_tier || brick.cost_tier;
+    const paidModel = brick.cost_tier === "free" && cfgEntry ? findPaidModel(cfgEntry) : null;
+    const effectiveCostTier = paidModel
+      ? paidTierOf(cfgEntry) || "low"
+      : cfgEntry?.cost_tier || brick.cost_tier;
     const effectivePublicOnly =
-      brick.cost_tier === "free"
+      brick.cost_tier === "free" && !paidModel
         ? true
         : cfgEntry?.public_only !== undefined
           ? Boolean(cfgEntry.public_only)
           : brick.public_only;
+    const label = paidModel
+      ? `${providerKey} (paid model configured)`
+      : brick.label;
+    const billingIsolation = paidModel ? "paid_configured" : brick.billing_isolation;
 
     return {
       id: brick.id,
-      label: brick.label,
+      label,
       kind: brick.kind,
       locality: brick.locality,
       cost_tier: effectiveCostTier,
       public_only: effectivePublicOnly,
-      billing_isolation: brick.billing_isolation,
+      billing_isolation: billingIsolation,
+      ...(paidModel ? { paid_model: paidModel } : {}),
       enabled,
       key_present: keyPresent,
       reachable: enabled && keyPresent,
@@ -275,22 +288,54 @@ export function resolveEnabledServices(
   });
 }
 
+function tierOf(value, fallback) {
+  return typeof value === "string" ? value.trim().toLowerCase() : fallback;
+}
+
+function paidTierOf(entry) {
+  const tier = tierOf(entry.cost_tier, "low");
+  if (entry.model && tier !== "free") return tier;
+  const frontierTier = tierOf(entry.frontier_cost_tier, tier === "free" ? "free" : "frontier");
+  if (entry.frontier_model && frontierTier !== "free") return frontierTier;
+  return null;
+}
+
 function hasEnabledPaidCloudProvider(cloudProviders) {
   if (!isPlainObject(cloudProviders)) return false;
   for (const entry of Object.values(cloudProviders)) {
     if (!entry || entry.enabled !== true) continue;
-    const tier = typeof entry.cost_tier === "string" ? entry.cost_tier.toLowerCase() : "low";
-    if (tier !== "free") {
+    if (findPaidModel(entry)) {
       return true;
     }
   }
   return false;
 }
 
+function hasEnabledPaidAdapter(config) {
+  if (!config?.allow_adapters) return false;
+  const adapters = Array.isArray(config.adapters) ? config.adapters : [];
+  return adapters.some((adapter) => {
+    if (!adapter || adapter.enabled === false) return false;
+    return tierOf(adapter.capabilities?.cost_tier, "free") !== "free";
+  });
+}
+
+function hasActivePaidSpendSource(validatedConfig, env) {
+  if (hasEnabledPaidCloudProvider(validatedConfig.cloud_providers)) return true;
+  if (hasEnabledPaidAdapter(validatedConfig)) return true;
+  if (!env || typeof env !== "object") return false;
+  const envPartial = mapFusionEnvToPartialConfig(env);
+  if (Object.keys(envPartial).length === 0) return false;
+  if (envPartial.cloud_spend_opt_in === true) return true;
+  const merged = validateConfig(finalizePartialEnvConfig(envPartial, validatedConfig));
+  return (
+    hasEnabledPaidCloudProvider(merged.config.cloud_providers) ||
+    hasEnabledPaidAdapter(merged.config)
+  );
+}
+
 /** Returns the entry's first model that is not on the free tier, using validateConfig's tier defaults. */
 function findPaidModel(entry) {
-  const tierOf = (value, fallback) =>
-    typeof value === "string" ? value.trim().toLowerCase() : fallback;
   const tier = tierOf(entry.cost_tier, "low");
   if (entry.model && tier !== "free") return entry.model;
   const frontierTier = tierOf(entry.frontier_cost_tier, tier === "free" ? "free" : "frontier");
@@ -305,7 +350,7 @@ function findPaidModel(entry) {
 export function applyServiceBrickToggle(
   rawConfig = DEFAULT_CONFIG,
   serviceIds = [],
-  { enable = true, allowCloud = false, optInSpend = false, maxCostUsd } = {}
+  { enable = true, allowCloud = false, optInSpend = false, maxCostUsd, env = {} } = {}
 ) {
   const ids = Array.isArray(serviceIds)
     ? serviceIds.map((s) => String(s ?? "").trim().toLowerCase()).filter(Boolean)
@@ -403,6 +448,35 @@ export function applyServiceBrickToggle(
       };
     }
 
+    const prevTier = tierOf(prev.cost_tier, "low");
+    const prevFrontierTier = tierOf(
+      prev.frontier_cost_tier,
+      prevTier === "free" ? "free" : "frontier"
+    );
+    const hasExplicitModel = typeof prev.model === "string" && prev.model.trim().length > 0;
+    if (!isFree && prevTier === "free" && !hasExplicitModel) {
+      return {
+        ok: false,
+        errors: [
+          `cloud_providers.${providerKey} is marked cost_tier="free" with a blank model, so ${brick.id} will not substitute its paid default model (${brick.model}). Set an explicit model, or change cost_tier before enabling.`,
+        ],
+        warnings,
+        changed: [],
+        config: null,
+      };
+    }
+    if (!isFree && prevFrontierTier === "free" && prev.frontier_model === undefined && brick.frontier_model) {
+      return {
+        ok: false,
+        errors: [
+          `cloud_providers.${providerKey} has a free frontier tier with no frontier_model set, so ${brick.id} will not substitute its paid default frontier_model (${brick.frontier_model}). Set frontier_model explicitly (or ""), or change frontier_cost_tier before enabling.`,
+        ],
+        warnings,
+        changed: [],
+        config: null,
+      };
+    }
+
     next.cloud_providers[providerKey] = {
       // Start from the user's entry, then apply the service's own rules.
       ...prev,
@@ -414,7 +488,7 @@ export function applyServiceBrickToggle(
       cost_tier: isFree ? "free" : prev.cost_tier || brick.cost_tier,
       frontier_cost_tier: isFree
         ? "free"
-        : prev.frontier_cost_tier || brick.frontier_cost_tier,
+        : prev.frontier_cost_tier || (prevTier === "free" ? "free" : brick.frontier_cost_tier),
       // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
       // For the others, validateConfig works it out from data_retention and cost_tier if it is not set.
       ...(isFree ? { public_only: true } : {}),
@@ -427,8 +501,17 @@ export function applyServiceBrickToggle(
     changed.push({ id: brick.id, enabled: true, kind: "cloud" });
   }
 
+  // Resolve preset defaults before evaluating privacy and spend warnings/locks.
+  const preCheck = validateConfig(next);
+  const effectivePrivacyMode = preCheck.config.privacy_mode || "local-only";
+  const effectiveSpendOptIn = Boolean(preCheck.config.cloud_spend_opt_in);
+  const effectiveMaxCostUsd =
+    typeof preCheck.config.max_cost_usd === "number" && Number.isFinite(preCheck.config.max_cost_usd)
+      ? preCheck.config.max_cost_usd
+      : 0;
+
   // Enforce airlock & spend-cap invariants
-  if (enabledAnyCloud && (next.privacy_mode || "local-only") === "local-only") {
+  if (enabledAnyCloud && effectivePrivacyMode === "local-only") {
     if (allowCloud) {
       next.privacy_mode = "hybrid";
     } else {
@@ -438,19 +521,23 @@ export function applyServiceBrickToggle(
     }
   }
 
-  const paidEnabled = hasEnabledPaidCloudProvider(next.cloud_providers);
+  const paidEnabled = hasActivePaidSpendSource(preCheck.config, env);
   if (enable && enabledAnyPaidCloud) {
     if (optInSpend) {
       next.cloud_spend_opt_in = true;
       next.max_cost_usd =
         typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd) && maxCostUsd >= 0
           ? maxCostUsd
-          : typeof next.max_cost_usd === "number" && Number.isFinite(next.max_cost_usd) && next.max_cost_usd > 0
-            ? next.max_cost_usd
+          : effectiveMaxCostUsd > 0
+            ? effectiveMaxCostUsd
             : 0.5;
-    } else if (!next.cloud_spend_opt_in) {
+    } else if (!effectiveSpendOptIn) {
       warnings.push(
         "Paid cloud brick enabled without --opt-in-spend; cloud_spend_opt_in remains false and max_cost_usd remains $0.00."
+      );
+    } else if (effectiveMaxCostUsd <= 0) {
+      warnings.push(
+        "Paid cloud brick enabled without --opt-in-spend; cloud_spend_opt_in is true but max_cost_usd remains $0.00."
       );
     }
   } else if (!paidEnabled && !optInSpend) {

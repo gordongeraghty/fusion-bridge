@@ -1872,6 +1872,84 @@ describe("fusion_fanout Hardware-Safe Serialization & Progress Notifications", (
     }
   });
 
+  it("keeps compact fusion_status under 4 KB with many services, and drops the last rows only if it must", async () => {
+    const dir = makeTempDir("fusion-status-services-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      ledger.recordEvent({
+        session_id: "sess_many",
+        tool: "fusion_critique",
+        backend_id: "llama-server",
+        model: "qwen3.8-27b",
+        locality: "local",
+        tier: "deep",
+        ok: true,
+        prompt_tokens: 1500,
+        completion_tokens: 120,
+        latency_ms: 60340,
+        routing_reason: "explicit_tier:deep",
+        task_label: "critique [correctness, security, scope_drift]",
+      });
+      const names = ["openai", "anthropic", "gemini", "one", "two", "three"];
+      const update = {
+        update_available: true,
+        current_version: "2.4.1",
+        latest_version: "2.5.0",
+        last_checked_at: "2026-12-25T00:00:00.000Z",
+        message: "fusion-bridge 2.5.0 is available. Run npm install -g fusion-bridge@latest to update.",
+      };
+      const status = (count, notice = null) =>
+        runStatusTool(
+          {},
+          {
+            config: validateConfig({
+              active_preset: "cloud-multi-model",
+              privacy_mode: "cloud",
+              cloud_providers: Object.fromEntries(
+                names.slice(0, count).map((name) => [
+                  name,
+                  {
+                    enabled: true,
+                    base_url: "https://api.example.com/v1",
+                    api_key_env: "TEST_KEY",
+                    model: "vendor/some-fast-model-20b-instruct",
+                    frontier_model: "vendor/some-large-model-120b-instruct-v2",
+                    public_only: true,
+                  },
+                ])
+              ),
+            }).config,
+            ledger,
+            sessionId: "sess_many",
+            env: { TEST_KEY: "x" },
+            deps: {
+              probeHardware: async () => ({ ...COMPACT_STATUS_HARDWARE, free_vram_mib: 1000, power_source: "battery" }),
+              probeLocalEndpoints: async () => [
+                { id: "llama-server", reachable: true, cached: false, models: [] },
+                { id: "ollama", reachable: true, cached: false, models: [] },
+              ],
+              checkForUpdates: async () => notice,
+              detectCloudEnvKeys: () => Object.fromEntries([...names, "TEST_KEY"].map((name) => [name, true])),
+            },
+          }
+        );
+
+      const few = await status(3);
+      assert.equal(few.telemetry.recent_tasks.length, 1, "A reply that fits must keep its task");
+
+      for (const [name, notice, modelRows] of [["no notice", null, 1], ["update notice", update, 0]]) {
+        const many = await status(6, notice);
+        const bytes = Buffer.byteLength(JSON.stringify(many), "utf8");
+        assert.ok(many.capabilities.length >= 12, `Expected 12 cloud models, got ${many.capabilities.length}`);
+        assert.ok(bytes <= 4096, `${name}: expected <= 4096 bytes, got ${bytes}`);
+        assert.equal(many.telemetry.total_calls, 1);
+        assert.equal(many.telemetry.by_model.length, modelRows, name);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("v2.1.5: negotiates protocolVersion, captures clientInfo, keeps compact fusion_status <= 4 KB, and prevents fanout/delegate bloat", async () => {
     const dir = makeTempDir("fusion-v215-");
     try {
