@@ -20,6 +20,7 @@ import {
   buildEscalationPlan,
   isMuseGlimmerModel,
   isNgramModOnlySpec,
+  routeAndExecute,
 } from "../src/router/capability_router.mjs";
 import { capContextBudgetForBackend, MAGNITUDE_MAX_INPUT_TOKENS } from "../src/router/pack.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
@@ -784,4 +785,319 @@ test("managed llama-server start does not take gpu0.lease.lock when Magnitude is
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("ensureRunning gpu0 lease TTL covers startLock wait plus llama-server startup plus 30s grace", async () => {
+  const dir = makeTempDir();
+  try {
+    const presetPath = path.join(dir, "presets.ini");
+    fs.writeFileSync(presetPath, "[qwen3.8-27b]\nmodel = stub.gguf\n", "utf8");
+    const llamaCfg = {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      auto_manage: true,
+      idle_stop_ms: 900000,
+      llama_server_exe: "llama-server",
+      llama_models_preset: presetPath,
+      llama_models_max: 1,
+    };
+    const fakeProc = {
+      pid: 7171,
+      killed: false,
+      stderr: { on() {} },
+      once() {},
+      kill() {
+        this.killed = true;
+      },
+    };
+    const startupTimeoutMs = 4000;
+    let serverReady = false;
+    let observedExpiresAt = 0;
+    const mgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      pollIntervalMs: 5,
+      registerProcessHooks: false,
+      spawn: () => {
+        const lockJson = JSON.parse(fs.readFileSync(path.join(dir, "gpu0.lease.lock"), "utf8"));
+        observedExpiresAt = lockJson.expiresAt;
+        serverReady = true;
+        return fakeProc;
+      },
+      execFileSync: () => ({ stdout: "" }),
+      safeFetch: async (url) => {
+        if (String(url).endsWith("/models") && serverReady) {
+          return { ok: true, json: async () => ({ data: [{ id: "qwen3.8-27b" }] }) };
+        }
+        return { ok: false, status: 503, json: async () => ({}) };
+      },
+    });
+
+    const before = Date.now();
+    const res = await mgr.ensureRunning(llamaCfg, {
+      startupTimeoutMs,
+      requestTimeoutMs: 5000,
+      useGpuLease: true,
+    });
+    assert.equal(res.startedByUs, true);
+    const minExpected = before + startupTimeoutMs * 2 + 30_000;
+    assert.ok(
+      observedExpiresAt >= minExpected,
+      `Expected gpu0 lease expiresAt >= ${minExpected} (2*startupTimeoutMs + 30s grace), got ${observedExpiresAt} (delta=${observedExpiresAt - before}ms)`
+    );
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("withMagnitudeLease adds stop/idle-stop margin to gpu0 lease TTL", async () => {
+  const dir = makeTempDir();
+  try {
+    const errOut = captureStream();
+    const vramDrainTimeoutMs = 15_000;
+    const requestTimeoutMs = 150_000;
+    const startupTimeoutMs = 45_000;
+    let observedExpiresAt = 0;
+
+    const ttlMgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      vramDrainPollMs: 1,
+      vramDrainTimeoutMs,
+      stderr: errOut.stream,
+      execFileAsync: async () => ({ stdout: "" }),
+      probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 8000 }),
+    });
+    const before = Date.now();
+    await ttlMgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => {
+        const lockJson = JSON.parse(fs.readFileSync(path.join(dir, "gpu0.lease.lock"), "utf8"));
+        observedExpiresAt = lockJson.expiresAt;
+        return "ok";
+      },
+      { startupTimeoutMs, requestTimeoutMs, minFreeVramMib: 6500 }
+    );
+    const minExpectedTtl =
+      before +
+      Math.max(startupTimeoutMs, requestTimeoutMs) +
+      20_000 +
+      10_000 +
+      vramDrainTimeoutMs +
+      30_000;
+    assert.ok(
+      observedExpiresAt >= minExpectedTtl,
+      `Expected withMagnitudeLease expiresAt >= ${minExpectedTtl}, got ${observedExpiresAt} (delta=${observedExpiresAt - before}ms)`
+    );
+    assert.equal(errOut.text(), "");
+
+    let nanExpiresAt;
+    const nanBefore = Date.now();
+    await ttlMgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => {
+        const lockJson = JSON.parse(fs.readFileSync(path.join(dir, "gpu0.lease.lock"), "utf8"));
+        nanExpiresAt = lockJson.expiresAt;
+        return "ok";
+      },
+      { startupTimeoutMs: NaN, requestTimeoutMs: NaN, minFreeVramMib: 6500 }
+    );
+    assert.equal(typeof nanExpiresAt, "number");
+    assert.ok(
+      Number.isFinite(nanExpiresAt) &&
+        nanExpiresAt >= nanBefore + 150_000 + 20_000 + 10_000 + vramDrainTimeoutMs + 30_000,
+      `Expected finite positive fallback expiresAt for NaN timeouts, got ${nanExpiresAt}`
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("withMagnitudeLease surfaces incomplete VRAM drain instead of silently ignoring it", async () => {
+  const dir = makeTempDir();
+  try {
+    // 1. When drainMagnitudeVram returns { drained: false }, surface warning on stderr and object result.
+    const drainErrOut = captureStream();
+    const drainMgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      vramDrainPollMs: 1,
+      vramDrainTimeoutMs: 25,
+      stderr: drainErrOut.stream,
+      execFileAsync: async () => ({ stdout: "" }),
+      probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 512 }),
+    });
+    const objRes = await drainMgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => ({ text: "ok" }),
+      { minFreeVramMib: 6500 }
+    );
+    assert.equal(objRes.text, "ok");
+    assert.equal(objRes.vram_drain_warning?.code, "VRAM_DRAIN_FAILED");
+    assert.equal(objRes.vram_drain_warning?.drained, false);
+    assert.equal(objRes.vram_drain_warning?.free_vram_mib, 512);
+    assert.equal(objRes.vram_drain_warning?.min_free_vram_mib, 6500);
+    assert.ok(objRes.vram_drain_warning?.attempts >= 1);
+    assert.match(drainErrOut.text(), /VRAM_DRAIN_FAILED/);
+    assert.match(drainErrOut.text(), /512/);
+    assert.match(drainErrOut.text(), /6500/);
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+
+    // 2. When fn() throws and drain also fails, preserve original error and attach warning.
+    const throwErrOut = captureStream();
+    const throwMgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      vramDrainPollMs: 1,
+      vramDrainTimeoutMs: 25,
+      stderr: throwErrOut.stream,
+      execFileAsync: async () => ({ stdout: "" }),
+      probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 256 }),
+    });
+    await assert.rejects(
+      () =>
+        throwMgr.withMagnitudeLease(
+          { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+          async () => {
+            throw new Error("boom");
+          },
+          { minFreeVramMib: 6500 }
+        ),
+      (err) => {
+        assert.equal(err.message, "boom");
+        assert.equal(err.vram_drain_warning?.code, "VRAM_DRAIN_FAILED");
+        assert.equal(err.vram_drain_warning?.free_vram_mib, 256);
+        return true;
+      }
+    );
+    assert.match(throwErrOut.text(), /VRAM_DRAIN_FAILED/);
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+
+    // 3. Extensible object with non-writable own vram_drain_warning must not throw or leak the lock,
+    //    and stderr: null must suppress process.stderr fallback writes.
+    const processStderrChunks = [];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk) => {
+      processStderrChunks.push(String(chunk));
+      return true;
+    };
+    try {
+      const roMgr = createLocalManager({
+        env: { FUSION_CONFIG_DIR: dir },
+        vramDrainPollMs: 1,
+        vramDrainTimeoutMs: 25,
+        stderr: null,
+        execFileAsync: async () => ({ stdout: "" }),
+        probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 128 }),
+      });
+      const roTarget = { text: "ok" };
+      Object.defineProperty(roTarget, "vram_drain_warning", {
+        value: null,
+        writable: false,
+        enumerable: true,
+        configurable: false,
+      });
+      const roRes = await roMgr.withMagnitudeLease(
+        { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+        async () => roTarget,
+        { minFreeVramMib: 6500 }
+      );
+      assert.equal(roRes.text, "ok");
+      assert.equal(roRes.vram_drain_warning, null);
+      assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+      assert.equal(processStderrChunks.join(""), "");
+    } finally {
+      process.stderr.write = origWrite;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("routeAndExecute forwards vram_drain_warning on direct success and lastResult fallback", async () => {
+  const warning = {
+    code: "VRAM_DRAIN_FAILED",
+    message: "drain failed",
+    drained: false,
+    free_vram_mib: 512,
+    min_free_vram_mib: 6500,
+    attempts: 1,
+  };
+  const magCandidate = {
+    candidate_id: "mag-1",
+    backend_id: "magnitude",
+    provider: "magnitude",
+    backend: "magnitude",
+    base_url: "http://127.0.0.1:10100/v1",
+    model: "mag-model",
+    locality: "local",
+    cost_tier: "free",
+    tier: "fast",
+    context_window: 32768,
+    enabled: true,
+    backendConfig: { id: "magnitude", backend: "magnitude", base_url: "http://127.0.0.1:10100/v1" },
+  };
+  const config = validateConfig({ active_preset: "local-only" }).config;
+  const directRes = await routeAndExecute(
+    { task: "Check warning", tier: "fast" },
+    {
+      config,
+      candidates: [magCandidate],
+      hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+      localManager: {
+        withMagnitudeLease: async (_cfg, fn) => ({ ...(await fn()), vram_drain_warning: warning }),
+      },
+      deps: {
+        callLlm: async (req) => ({
+          ok: true,
+          model: req.model,
+          text: "ok",
+          usage: { promptTokens: 1, completionTokens: 1 },
+          estimatedCostUsd: 0,
+          latencyMs: 1,
+        }),
+      },
+    }
+  );
+  assert.deepEqual(directRes.vram_drain_warning, warning);
+
+  const fallbackCandidate = {
+    ...magCandidate,
+    candidate_id: "mag-2",
+    backend_id: "backup",
+    provider: "llama-server",
+    backend: "llama-server",
+    base_url: "http://127.0.0.1:8080/v1",
+    model: "backup-model",
+    backendConfig: { id: "backup", backend: "llama-server", base_url: "http://127.0.0.1:8080/v1" },
+  };
+  const fallbackRes = await routeAndExecute(
+    {
+      task: "Check lastResult warning",
+      tier: "fast",
+      escalate: true,
+      shouldEscalate: (_res, _cand, idx) => ({ escalate: idx === 0, reason: "retry" }),
+    },
+    {
+      config,
+      candidates: [magCandidate, fallbackCandidate],
+      hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+      localManager: {
+        withMagnitudeLease: async (_cfg, fn) => ({ ...(await fn()), vram_drain_warning: warning }),
+      },
+      deps: {
+        callLlm: async (req) => {
+          if (req.model === "backup-model") throw new Error("backup down");
+          return {
+            ok: true,
+            model: req.model,
+            text: "ok",
+            usage: { promptTokens: 1, completionTokens: 1 },
+            estimatedCostUsd: 0,
+            latencyMs: 1,
+          };
+        },
+      },
+    }
+  );
+  assert.deepEqual(fallbackRes.vram_drain_warning, warning);
 });

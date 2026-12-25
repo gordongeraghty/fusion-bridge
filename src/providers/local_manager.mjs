@@ -312,6 +312,12 @@ function addTaskkillPids(pids, output) {
   }
 }
 
+const MAGNITUDE_STOP_TIMEOUT_MS = 10_000;
+const MAGNITUDE_IDLE_STOP_GRACE_MS = 20_000;
+const GPU_LEASE_GRACE_MS = 30_000;
+const positiveMs = (v, fallback) =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+
 /**
  * Factory for local inference server lifecycle management (llama-server Router Mode + Ollama).
  * Supports dependency injection for deterministic unit testing with zero real processes.
@@ -325,12 +331,23 @@ export function createLocalManager(deps = {}) {
   const validateBaseUrlImpl = deps.validateBaseUrl || validateBaseUrl;
   const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
   const probeHardwareImpl = deps.probeHardware || probeHardware;
+  const stderrImpl = deps.stderr === undefined ? process.stderr : deps.stderr;
   const platform = deps.platform || process.platform;
   const env = deps.env || process.env;
   const pollIntervalMs = deps.pollIntervalMs ?? 350;
   const vramDrainPollMs = deps.vramDrainPollMs ?? 400;
-  const vramDrainTimeoutMs = deps.vramDrainTimeoutMs ?? 15000;
+  const vramDrainTimeoutMs = positiveMs(deps.vramDrainTimeoutMs, 15000);
   const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
+
+  function computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs) {
+    return (
+      Math.max(positiveMs(startupTimeoutMs, 45_000), positiveMs(requestTimeoutMs, 150_000)) +
+      MAGNITUDE_IDLE_STOP_GRACE_MS +
+      MAGNITUDE_STOP_TIMEOUT_MS +
+      vramDrainTimeoutMs +
+      GPU_LEASE_GRACE_MS
+    );
+  }
   const sleepSync =
     deps.sleepSync ||
     ((ms) => {
@@ -625,7 +642,7 @@ export function createLocalManager(deps = {}) {
     try {
       await execFileAsyncImpl(magnitudeExe, ["models", "stop"], {
         windowsHide: true,
-        timeout: 10000,
+        timeout: MAGNITUDE_STOP_TIMEOUT_MS,
       });
     } catch {
       // Best-effort stop; still verify free VRAM below before releasing the lease.
@@ -664,7 +681,7 @@ export function createLocalManager(deps = {}) {
     { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, minFreeVramMib = 4096 } = {}
   ) {
     const leasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
-    const leaseTtlMs = Math.max(startupTimeoutMs, requestTimeoutMs) + vramDrainTimeoutMs + 30_000;
+    const leaseTtlMs = computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs);
     const leaseLock = await acquireStartLock(leasePath, {
       timeoutMs: leaseTtlMs,
       leaseTtlMs,
@@ -685,26 +702,67 @@ export function createLocalManager(deps = {}) {
     }
 
     let ranFn = false;
+    let fnResult;
+    let fnErr = null;
+    let fnThrew = false;
     try {
       await stopIdleLlamaServersAsync();
       ranFn = true;
-      return await fn();
+      fnResult = await fn();
+    } catch (err) {
+      fnThrew = true;
+      fnErr = err;
     } finally {
       if (ranFn) {
         // Do not forward caller signal so VRAM drain completes before releasing the GPU 0 lease.
-        await drainMagnitudeVram({
+        const drainResult = await drainMagnitudeVram({
           magnitudeExe: backendCfg?.magnitude_exe || "magnitude",
           minFreeVramMib,
         });
+        if (drainResult && drainResult.drained === false) {
+          const warning = {
+            code: "VRAM_DRAIN_FAILED",
+            message: `GPU 0 VRAM drain incomplete after stopping magnitude (free ${drainResult.free_vram_mib} MiB < required ${minFreeVramMib} MiB after ${drainResult.attempts} attempt(s)).`,
+            drained: false,
+            free_vram_mib: drainResult.free_vram_mib,
+            min_free_vram_mib: minFreeVramMib,
+            attempts: drainResult.attempts,
+          };
+          try {
+            if (stderrImpl && typeof stderrImpl.write === "function") {
+              stderrImpl.write(
+                `[fusion-bridge] Warning: ${warning.message} (code=${warning.code})\n`
+              );
+            }
+          } catch {
+            // Do not mask fn result or error if stderr is closed.
+          }
+          const target = fnThrew ? fnErr : fnResult;
+          if (
+            target &&
+            typeof target === "object" &&
+            !Object.isFrozen(target) &&
+            Object.isExtensible(target)
+          ) {
+            try {
+              target.vram_drain_warning = warning;
+            } catch {
+              // Ignore non-writable property or throwing setter so the lease lock always releases.
+            }
+          }
+        }
       }
       await leaseLock.release();
     }
+    if (fnThrew) throw fnErr;
+    return fnResult;
   }
 
   async function ensureRunning(
     backendCfg,
     { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, useGpuLease = false } = {}
   ) {
+    startupTimeoutMs = positiveMs(startupTimeoutMs, 45_000);
     const baseUrl = String(backendCfg?.base_url || "").replace(/\/+$/, "");
     assertValidUrl(baseUrl, validateBaseUrlImpl);
 
@@ -763,11 +821,10 @@ export function createLocalManager(deps = {}) {
         // Coordinate GPU 0 ownership with withMagnitudeLease only when Magnitude is switched on.
         if (useGpuLease) {
           const gpuLeasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
-          const gpuLeaseWaitMs =
-            Math.max(startupTimeoutMs, requestTimeoutMs) + vramDrainTimeoutMs + 30_000;
+          const gpuLeaseWaitMs = computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs);
           gpuLeaseLock = await acquireStartLock(gpuLeasePath, {
             timeoutMs: gpuLeaseWaitMs,
-            leaseTtlMs: startupTimeoutMs + 30_000,
+            leaseTtlMs: startupTimeoutMs * 2 + GPU_LEASE_GRACE_MS,
             pollIntervalMs,
             signal,
             fsImpl,

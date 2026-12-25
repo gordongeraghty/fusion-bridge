@@ -20,6 +20,7 @@ Fusion Bridge writes configuration and operational state exclusively to your loc
 - `ledger.jsonl`: An append-only local audit log recording tool invocations, token counts, latency, model identifiers, and estimated USD cost so `fusion_status` and the local HTML dashboard can report spend and savings. Prompts and code snippets are not remotely synced.
 - `update-check.json` (optional cache): Stores the timestamp and latest version string from a periodic npm registry check (at most once every 24 hours when update checks are enabled).
 - `llama-server-<port>.lock` (temporary): Written while Fusion Bridge starts a local `llama-server`, so that two sessions do not start it twice. Holds a process ID, a random token, and an expiry time. It is removed when startup ends. A crash can leave it behind until the next start.
+- `gpu0.lease.lock` (temporary, opt-in): Written only when the opt-in `magnitude` backend is enabled (with `lease_guard` not set to `false`), to coordinate managed `llama-server` starts and Magnitude runs on GPU 0. Holds a process ID, a random token, and an expiry time. It is removed when the start or run ends. A crash can leave it behind until the next acquisition.
 
 You can inspect or delete these local files at any time.
 
