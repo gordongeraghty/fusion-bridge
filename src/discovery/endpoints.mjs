@@ -9,6 +9,8 @@ export const STANDARD_CLOUD_ENV_KEYS = Object.freeze([
   "GEMINI_API_KEY",
   "OPENROUTER_API_KEY",
   "GROQ_API_KEY",
+  "NVIDIA_API_KEY",
+  "OPENCODE_API_KEY",
 ]);
 
 const STANDARD_LOCAL_SERVERS = Object.freeze([
@@ -61,7 +63,9 @@ export function clearEndpointCache() {
  *   ANTHROPIC_API_KEY: boolean,
  *   GEMINI_API_KEY: boolean,
  *   OPENROUTER_API_KEY: boolean,
- *   GROQ_API_KEY: boolean
+ *   GROQ_API_KEY: boolean,
+ *   NVIDIA_API_KEY: boolean,
+ *   OPENCODE_API_KEY: boolean
  * }}
  */
 export function detectCloudEnvKeys(env = process.env) {

@@ -5,6 +5,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- `fusion_status` and the dashboard's Cloud keys list now show whether `NVIDIA_API_KEY` and `OPENCODE_API_KEY` are set. This is a presence check only and does not turn a provider on.
 - Auto-refresh ticker (`Off`, `5s`, `10s` default, `30s`) in `assets/dashboard.html` that pauses when hidden, an **Active Backends & ZDR Guard** chip strip, and a collapsible **Starter Prompts** drawer.
 - `fusion_status` accepts `cached_hardware: true`, which reuses the last hardware reading at any age. The dashboard sends it on each auto-refresh, so a refresh starts no GPU probe or other process.
 - `fusion_status` lists `public_only: true` for backends that accept only public requests, in compact replies too.
