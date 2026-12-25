@@ -1218,6 +1218,9 @@ export async function routeAndExecute(request, runtime = {}) {
 
       const isMagnitudeCand =
         candidate.locality === "local" && isMagnitudeBackend(candidate.backendConfig || candidate);
+      const magnitudeEnabled = (config.local_backends || []).some(
+        (b) => b?.enabled !== false && isMagnitudeBackend(b) && b?.lease_guard !== false
+      );
       const res =
         isMagnitudeCand &&
         candidate.backendConfig?.lease_guard !== false &&
@@ -1231,7 +1234,9 @@ export async function routeAndExecute(request, runtime = {}) {
           : candidate.locality === "local" && candidate.backendConfig?.auto_manage && localManager
             ? await localManager.withManagedBackend(candidate.backendConfig, invoke, {
                 signal,
+                requestTimeoutMs: config.timeout_ms || 150000,
                 idleStopMs: effectiveIdleStopMs,
+                useGpuLease: magnitudeEnabled,
               })
             : await invoke();
 
