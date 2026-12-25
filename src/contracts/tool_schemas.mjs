@@ -356,6 +356,11 @@ export const TOOLS = deepFreeze([
           maxLength: 256,
           description: "Pin a model id on the selected backend.",
         },
+        has_json_tools: {
+          type: "boolean",
+          description:
+            "If true, route away from ngram-mod-only presets (llama.cpp#33299) and honor single-tool-per-turn hints.",
+        },
       },
     },
   },

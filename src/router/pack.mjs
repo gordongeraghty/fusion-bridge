@@ -33,6 +33,24 @@ const TEST_OR_DOC_RE =
 const SECURITY_CONTENT_RE =
   /\b(?:eval\(|new Function|execFile|spawn\(|child_process|SELECT\s+.+\s+FROM|INSERT\s+INTO|password|secret|token|authorization|bearer|redirect|ssrf|airlock|sanitize|redact|jwt|crypto|hmac|verify|chmod|sql)\b/i;
 
+export const MAGNITUDE_MAX_INPUT_TOKENS = 30_000;
+
+/**
+ * Caps context character budget for opt-in backends with strict input ceilings (e.g. magnitude <= 30K tokens).
+ */
+export function capContextBudgetForBackend(backendOrId, maxChars) {
+  const isMagnitude =
+    typeof backendOrId === "string"
+      ? backendOrId.trim().toLowerCase() === "magnitude"
+      : backendOrId &&
+        (String(backendOrId.backend || backendOrId.id || "").toLowerCase() === "magnitude" ||
+          /:10100(?:\/|$)/.test(String(backendOrId.base_url || "")));
+  if (isMagnitude) {
+    return Math.min(maxChars, MAGNITUDE_MAX_INPUT_TOKENS * 3);
+  }
+  return maxChars;
+}
+
 /**
  * Deterministic token estimator (~4 chars/token for text, ~768 tokens/image).
  */

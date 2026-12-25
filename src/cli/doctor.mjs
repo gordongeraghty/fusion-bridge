@@ -7,7 +7,7 @@ import {
 } from "../contracts/config_schema.mjs";
 import { getRegisteredTools } from "../contracts/tool_schemas.mjs";
 import { readPackageVersion } from "../contracts/version.mjs";
-import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
+import { detectCloudEnvKeys, parseLlamaModelsPreset, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
 import { isLlamaServerBackend } from "../providers/local_manager.mjs";
@@ -647,6 +647,147 @@ async function runLiveEndpointsAndAdaptersCheck({ config, env, offline, deps }) 
   };
 }
 
+/**
+ * Lints a parsed llama-models.ini preset against known llama.cpp failure modes.
+ */
+export function lintLlamaModelsPreset(preset, { platform = process.platform } = {}) {
+  const sections = preset?.sections && typeof preset.sections === "object" ? preset.sections : {};
+  const findings = [];
+  const errors = [];
+  const warnings = [];
+
+  const push = (finding) => {
+    findings.push(finding);
+    if (finding.severity === "error") errors.push(finding);
+    else warnings.push(finding);
+  };
+
+  for (const [name, sec] of Object.entries(sections)) {
+    if (!sec || typeof sec !== "object") continue;
+    const identity = `${name} ${sec.model || ""}`;
+    const specLower = String(sec.spec_type || "").toLowerCase();
+
+    if (/gemma[-_ ]?4/i.test(identity) && Boolean(sec.mmproj) && /\bdraft-mtp\b/.test(specLower)) {
+      push({
+        code: "ERR_GEMMA4_MMPROJ_MTP",
+        severity: "error",
+        section: name,
+        issue: "llama.cpp#30698",
+        message: `[${name}] combines Gemma 4 + mmproj + draft-mtp (startup GGML_ASSERT abort).`,
+      });
+    }
+
+    if (specLower.includes(",") && specLower.includes("draft-mtp") && specLower.includes("ngram-mod")) {
+      push({
+        code: "WARN_SPEC_STACKING",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#23184",
+        message: `[${name}] stacks draft-mtp,ngram-mod; independent draft streams add verification overhead.`,
+      });
+    }
+
+    if (
+      /muse[-_ ]?glimmer/i.test(identity) &&
+      /\bdraft-dflash2\b/.test(specLower) &&
+      typeof sec.spec_draft_n_max === "number" &&
+      sec.spec_draft_n_max > 4
+    ) {
+      push({
+        code: "WARN_GLIMMER_DFLASH2_TOOLS",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#35393",
+        message: `[${name}] pairs muse-glimmer + draft-dflash2 with spec-draft-n-max=${sec.spec_draft_n_max} (>4).`,
+      });
+    }
+
+    if (
+      platform === "win32" &&
+      sec.n_gpu_layers !== "0" &&
+      sec.cache_type_k === "q8_0" &&
+      sec.cache_type_v === "q4_0"
+    ) {
+      push({
+        code: "WARN_ASYMMETRIC_CUDA_FA_KV",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#31213",
+        message: `[${name}] uses asymmetric q8_0/q4_0 KV cache on Windows CUDA (slow F16 fallback).`,
+      });
+    }
+
+    if (/gemma[-_ ]?4[-_ ]?26b/i.test(identity) && sec.swa_full === true) {
+      push({
+        code: "WARN_SWA_FULL_VRAM",
+        severity: "warn",
+        section: name,
+        message: `[${name}] enables swa-full on Gemma 4 26B (7,480 MiB KV vs 839 MiB bounded SWA at 64K).`,
+      });
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings, findings };
+}
+
+function runLlamaPresetLintCheck({ config, deps }) {
+  const fsImpl = deps.fs ?? fs;
+  const platform = deps.platform ?? process.platform;
+  const backends = Array.isArray(config?.local_backends) ? config.local_backends : [];
+  const targets = backends.filter(
+    (b) =>
+      b &&
+      b.enabled !== false &&
+      isLlamaServerBackend(b) &&
+      typeof b.llama_models_preset === "string" &&
+      b.llama_models_preset.trim().length > 0 &&
+      fsImpl.existsSync(b.llama_models_preset)
+  );
+
+  if (targets.length === 0) {
+    return {
+      id: "llama-preset-lint",
+      name: "llama-models.ini Speculative & KV Lint",
+      status: "skipped",
+      ok: true,
+      details: "No enabled llama-server preset INI found to lint.",
+      remediation: null,
+    };
+  }
+
+  const allErrors = [];
+  const allWarnings = [];
+  const allFindings = [];
+  for (const backend of targets) {
+    const preset = parseLlamaModelsPreset(backend.llama_models_preset, { fsImpl });
+    if (!preset) continue;
+    const lint = lintLlamaModelsPreset(preset, { platform });
+    allErrors.push(...lint.errors);
+    allWarnings.push(...lint.warnings);
+    allFindings.push(...lint.findings);
+  }
+
+  const ok = allErrors.length === 0;
+  const warnText =
+    allWarnings.length > 0
+      ? ` Warnings (${allWarnings.length}): ${allWarnings.map((w) => `${w.code}: ${w.message}`).join(" | ")}`
+      : "";
+
+  return {
+    id: "llama-preset-lint",
+    name: "llama-models.ini Speculative & KV Lint",
+    status: ok ? "pass" : "fail",
+    ok,
+    details: ok
+      ? `Linted ${targets.length} preset file(s) with 0 error(s).${warnText}`
+      : `Preset lint failed: ${allErrors.map((e) => `${e.code}: ${e.message}`).join(" | ")}${warnText}`,
+    remediation: ok
+      ? null
+      : "Fix the reported llama-models.ini errors (e.g., remove draft-mtp from Gemma 4 sections with mmproj active).",
+    data: { findings: allFindings },
+  };
+}
+
 function formatDoctorReportText(report) {
   const lines = [];
   lines.push(
@@ -767,6 +908,9 @@ export async function runDoctor(options = {}) {
       deps,
     })
   );
+
+  // (d3) llama-models.ini speculative & KV cache lint (read-only, skipped when absent)
+  checks.push(runLlamaPresetLintCheck({ config: activeConfig, deps }));
 
   // (e) Local endpoint/model + configured adapter probe
   checks.push(

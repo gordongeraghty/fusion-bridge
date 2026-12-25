@@ -190,6 +190,59 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
     const parsedCtx = Number(vals["ctx-size"]);
     const ctxSize = Number.isInteger(parsedCtx) && parsedCtx > 0 ? parsedCtx : undefined;
 
+    const specType = String(vals["spec-type"] ?? "").trim();
+    const modelDraft = String(vals["model-draft"] ?? "").trim();
+    let modelDraftExists = false;
+    if (modelDraft) {
+      const resolvedDraft = path.isAbsolute(modelDraft) ? modelDraft : path.resolve(presetDir, modelDraft);
+      try {
+        modelDraftExists = Boolean(fsImpl.existsSync(resolvedDraft));
+      } catch {
+        modelDraftExists = false;
+      }
+    }
+    const rawDraftNMax = String(vals["spec-draft-n-max"] ?? "").trim();
+    const parsedDraftNMax = Number(rawDraftNMax);
+    const specDraftNMax =
+      rawDraftNMax !== "" && Number.isInteger(parsedDraftNMax) && parsedDraftNMax > 0
+        ? parsedDraftNMax
+        : undefined;
+    const rawDraftPMin = String(vals["spec-draft-p-min"] ?? "").trim();
+    const parsedDraftPMin = Number(rawDraftPMin);
+    const specDraftPMin =
+      rawDraftPMin !== "" &&
+      Number.isFinite(parsedDraftPMin) &&
+      parsedDraftPMin >= 0 &&
+      parsedDraftPMin <= 1
+        ? parsedDraftPMin
+        : undefined;
+    const rawMoeCacheFit = String(vals["moe-cache-fit"] ?? "").trim();
+    const moeCacheFit = rawMoeCacheFit !== "" ? /^(1|true|yes|on)$/i.test(rawMoeCacheFit) : undefined;
+    const rawCtxCkpts = String(vals["ctx-checkpoints"] ?? "").trim();
+    const parsedCtxCkpts = Number(rawCtxCkpts);
+    const ctxCheckpoints =
+      rawCtxCkpts !== "" && Number.isInteger(parsedCtxCkpts) && parsedCtxCkpts >= 0
+        ? parsedCtxCkpts
+        : undefined;
+    const rawMinStep = String(vals["checkpoint-min-step"] ?? "").trim();
+    const parsedMinStep = Number(rawMinStep);
+    const checkpointMinStep =
+      rawMinStep !== "" && Number.isInteger(parsedMinStep) && parsedMinStep >= 0
+        ? parsedMinStep
+        : undefined;
+    const rawCacheRam = String(vals["cache-ram"] ?? "").trim();
+    const parsedCacheRam = Number(rawCacheRam);
+    const cacheRam =
+      rawCacheRam !== "" &&
+      Number.isFinite(parsedCacheRam) &&
+      (parsedCacheRam >= 0 || parsedCacheRam === -1)
+        ? parsedCacheRam
+        : undefined;
+    const rawSwaFull = String(vals["swa-full"] ?? "").trim();
+    const swaFull = rawSwaFull !== "" ? /^(1|true|yes|on)$/i.test(rawSwaFull) : undefined;
+    const cacheTypeK = String(vals["cache-type-k"] ?? "").trim().toLowerCase();
+    const cacheTypeV = String(vals["cache-type-v"] ?? "").trim().toLowerCase();
+
     sections[sectionName] = {
       model,
       mmproj,
@@ -198,6 +251,17 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
       n_gpu_layers: nGpuLayers,
       cpu_offload: cpuOffload,
       ...(ctxSize !== undefined ? { ctx_size: ctxSize } : {}),
+      ...(specType ? { spec_type: specType } : {}),
+      ...(modelDraft ? { model_draft: modelDraft, model_draft_exists: modelDraftExists } : {}),
+      ...(specDraftNMax !== undefined ? { spec_draft_n_max: specDraftNMax } : {}),
+      ...(specDraftPMin !== undefined ? { spec_draft_p_min: specDraftPMin } : {}),
+      ...(moeCacheFit !== undefined ? { moe_cache_fit: moeCacheFit } : {}),
+      ...(ctxCheckpoints !== undefined ? { ctx_checkpoints: ctxCheckpoints } : {}),
+      ...(checkpointMinStep !== undefined ? { checkpoint_min_step: checkpointMinStep } : {}),
+      ...(cacheRam !== undefined ? { cache_ram: cacheRam } : {}),
+      ...(swaFull !== undefined ? { swa_full: swaFull } : {}),
+      ...(cacheTypeK ? { cache_type_k: cacheTypeK } : {}),
+      ...(cacheTypeV ? { cache_type_v: cacheTypeV } : {}),
     };
   }
 
@@ -426,6 +490,7 @@ function extractOpenAiModelDescriptor(
     ...(vramMib !== undefined ? { vram_mib: vramMib } : {}),
     ...(fileSizeMib !== undefined ? { file_size_mib: fileSizeMib } : {}),
     ...(presetSection?.cpu_offload ? { cpu_offload: true } : {}),
+    ...(presetSection?.spec_type ? { spec_type: presetSection.spec_type } : {}),
     resident_in_vram: residentInVram,
     locality: "local",
     cost_tier: "free",
@@ -662,7 +727,32 @@ async function probeSingleLocalTarget(target, options) {
       });
     }
 
-    // OpenAI-compatible local endpoints (llama-server :8080, lm-studio :1234, vllm :8000)
+    // OpenAI-compatible local endpoints (llama-server :8080, lm-studio :1234, vllm :8000, opt-in magnitude :10100)
+    const isMagnitude =
+      target.backend === "magnitude" ||
+      target.id === "magnitude" ||
+      /:10100(?:\/|$)/.test(target.base_url);
+    if (isMagnitude) {
+      const rootUrl = getRootOriginUrl(target.base_url);
+      const healthRes = await fetchJsonWithAbort(`${rootUrl}/health`, {
+        signal: controller.signal,
+        fetchImpl,
+      });
+      if (!healthRes.ok) {
+        if (useNegativeCache && !parentSignal?.aborted) {
+          negativeEndpointCache.set(cacheKey, Date.now() + negativeCacheTtlMs);
+        }
+        return buildEndpointSummary(target, {
+          reachable: false,
+          cached: false,
+          aborted: false,
+          latency_ms: Date.now() - startedAt,
+          error: `HTTP ${healthRes.status} on /health`,
+          models: [],
+        });
+      }
+    }
+
     const v1Base = getOpenAiV1BaseUrl(target.base_url);
     const modelsRes = await fetchJsonWithAbort(`${v1Base}/models`, {
       signal: controller.signal,
@@ -703,11 +793,16 @@ async function probeSingleLocalTarget(target, options) {
       })
       .map((item) => {
         const id = String(item?.id ?? item?.name ?? "").trim();
-        return extractOpenAiModelDescriptor(item, target.num_ctx, {
+        const desc = extractOpenAiModelDescriptor(item, target.num_ctx, {
           backend: target.backend,
           presetSection: preset?.sections?.[id] ?? null,
           hasPreset: Boolean(preset),
         });
+        if (isMagnitude && desc.context_window > 30000) {
+          desc.context_window = 30000;
+          desc.num_ctx = 30000;
+        }
+        return desc;
       });
 
     return buildEndpointSummary(target, {

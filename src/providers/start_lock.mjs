@@ -88,7 +88,7 @@ async function releaseLock(fsImpl, lockPath, token) {
  */
 export async function acquireStartLock(
   lockPath,
-  { timeoutMs, pollIntervalMs = 350, signal = null, fsImpl = fs } = {}
+  { timeoutMs, leaseTtlMs, pollIntervalMs = 350, signal = null, fsImpl = fs } = {}
 ) {
   const unavailable = { status: "unavailable", release: async () => {} };
   try {
@@ -97,11 +97,15 @@ export async function acquireStartLock(
     return unavailable;
   }
   const token = crypto.randomUUID();
+  const ttlMs =
+    typeof leaseTtlMs === "number" && Number.isFinite(leaseTtlMs) && leaseTtlMs > 0
+      ? leaseTtlMs
+      : timeoutMs + EXPIRY_GRACE_MS;
   const deadline = Date.now() + timeoutMs;
   let refusedCreates = 0;
   while (!signal?.aborted) {
     try {
-      const owner = { pid: process.pid, token, expiresAt: Date.now() + timeoutMs + EXPIRY_GRACE_MS };
+      const owner = { pid: process.pid, token, expiresAt: Date.now() + ttlMs };
       fsImpl.writeFileSync(lockPath, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
       return { status: "acquired", release: () => releaseLock(fsImpl, lockPath, token) };
     } catch (err) {

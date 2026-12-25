@@ -116,6 +116,11 @@ export async function runDelegateTool(args = {}, runtime = {}) {
       taskLabel,
       accept,
       constraints,
+      hasJsonTools: Boolean(
+        args.has_json_tools ||
+          runtime.hasJsonTools ||
+          (Array.isArray(args.tools) && args.tools.length > 0)
+      ),
       forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
       signal: runtime.signal,
       onProgress: runtime.onProgress,
