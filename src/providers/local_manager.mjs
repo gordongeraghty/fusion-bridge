@@ -315,6 +315,8 @@ function addTaskkillPids(pids, output) {
 const MAGNITUDE_STOP_TIMEOUT_MS = 10_000;
 const MAGNITUDE_IDLE_STOP_GRACE_MS = 20_000;
 const GPU_LEASE_GRACE_MS = 30_000;
+const positiveMs = (v, fallback) =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
 
 /**
  * Factory for local inference server lifecycle management (llama-server Router Mode + Ollama).
@@ -329,17 +331,17 @@ export function createLocalManager(deps = {}) {
   const validateBaseUrlImpl = deps.validateBaseUrl || validateBaseUrl;
   const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
   const probeHardwareImpl = deps.probeHardware || probeHardware;
-  const stderrImpl = deps.stderr || process.stderr;
+  const stderrImpl = deps.stderr === undefined ? process.stderr : deps.stderr;
   const platform = deps.platform || process.platform;
   const env = deps.env || process.env;
   const pollIntervalMs = deps.pollIntervalMs ?? 350;
   const vramDrainPollMs = deps.vramDrainPollMs ?? 400;
-  const vramDrainTimeoutMs = deps.vramDrainTimeoutMs ?? 15000;
+  const vramDrainTimeoutMs = positiveMs(deps.vramDrainTimeoutMs, 15000);
   const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
 
   function computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs) {
     return (
-      Math.max(startupTimeoutMs, requestTimeoutMs) +
+      Math.max(positiveMs(startupTimeoutMs, 45_000), positiveMs(requestTimeoutMs, 150_000)) +
       MAGNITUDE_IDLE_STOP_GRACE_MS +
       MAGNITUDE_STOP_TIMEOUT_MS +
       vramDrainTimeoutMs +
@@ -727,9 +729,11 @@ export function createLocalManager(deps = {}) {
             attempts: drainResult.attempts,
           };
           try {
-            stderrImpl?.write?.(
-              `[fusion-bridge] Warning: ${warning.message} (code=${warning.code})\n`
-            );
+            if (stderrImpl && typeof stderrImpl.write === "function") {
+              stderrImpl.write(
+                `[fusion-bridge] Warning: ${warning.message} (code=${warning.code})\n`
+              );
+            }
           } catch {
             // Do not mask fn result or error if stderr is closed.
           }
@@ -740,7 +744,11 @@ export function createLocalManager(deps = {}) {
             !Object.isFrozen(target) &&
             Object.isExtensible(target)
           ) {
-            target.vram_drain_warning = warning;
+            try {
+              target.vram_drain_warning = warning;
+            } catch {
+              // Ignore non-writable property or throwing setter so the lease lock always releases.
+            }
           }
         }
       }
@@ -754,6 +762,7 @@ export function createLocalManager(deps = {}) {
     backendCfg,
     { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, useGpuLease = false } = {}
   ) {
+    startupTimeoutMs = positiveMs(startupTimeoutMs, 45_000);
     const baseUrl = String(backendCfg?.base_url || "").replace(/\/+$/, "");
     assertValidUrl(baseUrl, validateBaseUrlImpl);
 

@@ -20,6 +20,7 @@ import {
   buildEscalationPlan,
   isMuseGlimmerModel,
   isNgramModOnlySpec,
+  routeAndExecute,
 } from "../src/router/capability_router.mjs";
 import { capContextBudgetForBackend, MAGNITUDE_MAX_INPUT_TOKENS } from "../src/router/pack.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
@@ -879,12 +880,35 @@ test("withMagnitudeLease adds stop/idle-stop margin to gpu0 lease TTL", async ()
       { startupTimeoutMs, requestTimeoutMs, minFreeVramMib: 6500 }
     );
     const minExpectedTtl =
-      before + Math.max(startupTimeoutMs, requestTimeoutMs) + vramDrainTimeoutMs + 10_000 + 30_000;
+      before +
+      Math.max(startupTimeoutMs, requestTimeoutMs) +
+      20_000 +
+      10_000 +
+      vramDrainTimeoutMs +
+      30_000;
     assert.ok(
       observedExpiresAt >= minExpectedTtl,
       `Expected withMagnitudeLease expiresAt >= ${minExpectedTtl}, got ${observedExpiresAt} (delta=${observedExpiresAt - before}ms)`
     );
     assert.equal(errOut.text(), "");
+
+    let nanExpiresAt;
+    const nanBefore = Date.now();
+    await ttlMgr.withMagnitudeLease(
+      { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+      async () => {
+        const lockJson = JSON.parse(fs.readFileSync(path.join(dir, "gpu0.lease.lock"), "utf8"));
+        nanExpiresAt = lockJson.expiresAt;
+        return "ok";
+      },
+      { startupTimeoutMs: NaN, requestTimeoutMs: NaN, minFreeVramMib: 6500 }
+    );
+    assert.equal(typeof nanExpiresAt, "number");
+    assert.ok(
+      Number.isFinite(nanExpiresAt) &&
+        nanExpiresAt >= nanBefore + 150_000 + 20_000 + 10_000 + vramDrainTimeoutMs + 30_000,
+      `Expected finite positive fallback expiresAt for NaN timeouts, got ${nanExpiresAt}`
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -947,7 +971,133 @@ test("withMagnitudeLease surfaces incomplete VRAM drain instead of silently igno
     );
     assert.match(throwErrOut.text(), /VRAM_DRAIN_FAILED/);
     assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+
+    // 3. Extensible object with non-writable own vram_drain_warning must not throw or leak the lock,
+    //    and stderr: null must suppress process.stderr fallback writes.
+    const processStderrChunks = [];
+    const origWrite = process.stderr.write.bind(process.stderr);
+    process.stderr.write = (chunk) => {
+      processStderrChunks.push(String(chunk));
+      return true;
+    };
+    try {
+      const roMgr = createLocalManager({
+        env: { FUSION_CONFIG_DIR: dir },
+        vramDrainPollMs: 1,
+        vramDrainTimeoutMs: 25,
+        stderr: null,
+        execFileAsync: async () => ({ stdout: "" }),
+        probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 128 }),
+      });
+      const roTarget = { text: "ok" };
+      Object.defineProperty(roTarget, "vram_drain_warning", {
+        value: null,
+        writable: false,
+        enumerable: true,
+        configurable: false,
+      });
+      const roRes = await roMgr.withMagnitudeLease(
+        { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+        async () => roTarget,
+        { minFreeVramMib: 6500 }
+      );
+      assert.equal(roRes.text, "ok");
+      assert.equal(roRes.vram_drain_warning, null);
+      assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+      assert.equal(processStderrChunks.join(""), "");
+    } finally {
+      process.stderr.write = origWrite;
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("routeAndExecute forwards vram_drain_warning on direct success and lastResult fallback", async () => {
+  const warning = {
+    code: "VRAM_DRAIN_FAILED",
+    message: "drain failed",
+    drained: false,
+    free_vram_mib: 512,
+    min_free_vram_mib: 6500,
+    attempts: 1,
+  };
+  const magCandidate = {
+    candidate_id: "mag-1",
+    backend_id: "magnitude",
+    provider: "magnitude",
+    backend: "magnitude",
+    base_url: "http://127.0.0.1:10100/v1",
+    model: "mag-model",
+    locality: "local",
+    cost_tier: "free",
+    tier: "fast",
+    context_window: 32768,
+    enabled: true,
+    backendConfig: { id: "magnitude", backend: "magnitude", base_url: "http://127.0.0.1:10100/v1" },
+  };
+  const config = validateConfig({ active_preset: "local-only" }).config;
+  const directRes = await routeAndExecute(
+    { task: "Check warning", tier: "fast" },
+    {
+      config,
+      candidates: [magCandidate],
+      hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+      localManager: {
+        withMagnitudeLease: async (_cfg, fn) => ({ ...(await fn()), vram_drain_warning: warning }),
+      },
+      deps: {
+        callLlm: async (req) => ({
+          ok: true,
+          model: req.model,
+          text: "ok",
+          usage: { promptTokens: 1, completionTokens: 1 },
+          estimatedCostUsd: 0,
+          latencyMs: 1,
+        }),
+      },
+    }
+  );
+  assert.deepEqual(directRes.vram_drain_warning, warning);
+
+  const fallbackCandidate = {
+    ...magCandidate,
+    candidate_id: "mag-2",
+    backend_id: "backup",
+    provider: "llama-server",
+    backend: "llama-server",
+    base_url: "http://127.0.0.1:8080/v1",
+    model: "backup-model",
+    backendConfig: { id: "backup", backend: "llama-server", base_url: "http://127.0.0.1:8080/v1" },
+  };
+  const fallbackRes = await routeAndExecute(
+    {
+      task: "Check lastResult warning",
+      tier: "fast",
+      escalate: true,
+      shouldEscalate: (_res, _cand, idx) => ({ escalate: idx === 0, reason: "retry" }),
+    },
+    {
+      config,
+      candidates: [magCandidate, fallbackCandidate],
+      hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+      localManager: {
+        withMagnitudeLease: async (_cfg, fn) => ({ ...(await fn()), vram_drain_warning: warning }),
+      },
+      deps: {
+        callLlm: async (req) => {
+          if (req.model === "backup-model") throw new Error("backup down");
+          return {
+            ok: true,
+            model: req.model,
+            text: "ok",
+            usage: { promptTokens: 1, completionTokens: 1 },
+            estimatedCostUsd: 0,
+            latencyMs: 1,
+          };
+        },
+      },
+    }
+  );
+  assert.deepEqual(fallbackRes.vram_drain_warning, warning);
 });

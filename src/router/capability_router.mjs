@@ -1327,6 +1327,7 @@ export async function routeAndExecute(request, runtime = {}) {
         latency_ms: res.latencyMs ?? Date.now() - attemptStart,
         fallback_used: Boolean(res.fallbackUsed),
         reasoning_retry_used: Boolean(res.reasoningRetryUsed),
+        ...(res.vram_drain_warning ? { vram_drain_warning: res.vram_drain_warning } : {}),
       };
     } catch (err) {
       lastError = err;
@@ -1418,6 +1419,9 @@ export async function routeAndExecute(request, runtime = {}) {
       secret_detected: secretDetected,
       estimated_cost_usd: cumulativeEstimatedCostUsd,
       latency_ms: lastResult.latencyMs ?? 0,
+      ...(lastResult.vram_drain_warning
+        ? { vram_drain_warning: lastResult.vram_drain_warning }
+        : {}),
     };
   }
 
