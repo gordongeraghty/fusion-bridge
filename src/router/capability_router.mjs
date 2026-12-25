@@ -1,3 +1,4 @@
+import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
   parseLlamaModelsPreset,
@@ -1097,9 +1098,10 @@ export async function routeAndExecute(request, runtime = {}) {
         : candidate.locality === "cloud"
           ? 4096
           : 2048;
-    const baseTimeoutMs = config.timeout_ms || 150000;
+    const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
+    const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
     let candidateTimeoutMs =
-      openaiPlan && candidateMaxTokens >= 16000
+      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
         ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
         : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;

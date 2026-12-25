@@ -544,4 +544,151 @@ describe("Ticket 13: OpenAI reasoning_effort routing and safeguards", () => {
     assert.equal(routed.truncated, true);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it("preserves user-configured shorter timeout_ms on deep/frontier OpenAI calls", async () => {
+    const dir = makeTempDir("fb-t13-timeout-");
+    try {
+      const seenTimeouts = [];
+      const ledger = createLedger({ configDir: dir });
+      const config = validateConfig({
+        active_preset: "budget-hybrid",
+        max_cost_usd: 0.5,
+        timeout_ms: 30000,
+      }).config;
+      const runtime = {
+        config,
+        ledger,
+        candidates: makeOpenAICandidates(),
+        hardware: { gpu_count: 0, power_source: "ac" },
+        deps: {
+          probeHardware: async () => ({ gpu_count: 0, power_source: "ac" }),
+          callLlm: async (req) => {
+            seenTimeouts.push(req.timeoutMs);
+            return {
+              ok: true,
+              model: req.model,
+              text: "ok",
+              finishReason: "stop",
+              usage: { promptTokens: 5, completionTokens: 5 },
+              estimatedCostUsd: 0.001,
+              latencyMs: 1,
+            };
+          },
+        },
+      };
+
+      await runDelegateTool({ task: "deep analysis", tier: "deep" }, runtime);
+      assert.equal(seenTimeouts.at(-1), 30000, "explicit timeout_ms: 30000 must not be raised to 300000");
+
+      await runDelegateTool({ task: "frontier analysis", tier: "frontier" }, runtime);
+      assert.equal(seenTimeouts.at(-1), 30000, "explicit timeout_ms: 30000 must not be raised on frontier");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("normalizes Claude max_tokens and Gemini MAX_TOKENS finish reasons to length", async () => {
+    const claudeRes = await callLlm(
+      {
+        provider: "anthropic",
+        baseUrl: "https://api.anthropic.com/v1",
+        apiKey: "sk-ant-test",
+        model: "claude-sonnet-5-6",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        locality: "cloud",
+        costTier: "low",
+      },
+      {
+        safeFetch: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            model: "claude-sonnet-5-6",
+            content: [{ type: "text", text: "partial claude output" }],
+            stop_reason: "max_tokens",
+            usage: { input_tokens: 10, output_tokens: 50 },
+          }),
+        }),
+      }
+    );
+    assert.equal(claudeRes.finishReason, "length");
+
+    const geminiRes = await callLlm(
+      {
+        provider: "gemini",
+        baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+        apiKey: "gem-test",
+        model: "gemini-3.8-flash",
+        systemPrompt: "sys",
+        userPrompt: "usr",
+        locality: "cloud",
+        costTier: "low",
+      },
+      {
+        safeFetch: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [
+              {
+                content: { parts: [{ text: "partial gemini output" }] },
+                finishReason: "MAX_TOKENS",
+              },
+            ],
+            usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 50 },
+          }),
+        }),
+      }
+    );
+    assert.equal(geminiRes.finishReason, "length");
+
+    const dir = makeTempDir("fb-t13-vendor-trunc-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      const config = validateConfig({ active_preset: "budget-hybrid", max_cost_usd: 0.5 }).config;
+      const routed = await routeAndExecute(
+        { toolName: "fusion_delegate", task: "test", tier: "fast" },
+        {
+          config,
+          ledger,
+          candidates: [
+            {
+              candidate_id: "anthropic-fast",
+              backend_id: "anthropic",
+              backend: "anthropic",
+              provider: "anthropic",
+              base_url: "https://api.anthropic.com/v1",
+              api_key: "sk-ant-test",
+              model: "claude-haiku-5-5",
+              locality: "cloud",
+              cost_tier: "low",
+              tier: "fast",
+              context_window: 200000,
+              modalities: ["text"],
+              data_retention: "no_training",
+            },
+          ],
+          hardware: { gpu_count: 0, power_source: "ac" },
+          deps: {
+            probeHardware: async () => ({ gpu_count: 0, power_source: "ac" }),
+            safeFetch: async () => ({
+              ok: true,
+              status: 200,
+              json: async () => ({
+                model: "claude-haiku-5-5",
+                content: [{ type: "text", text: "partial" }],
+                stop_reason: "max_tokens",
+                usage: { input_tokens: 5, output_tokens: 10 },
+              }),
+            }),
+          },
+        }
+      );
+      assert.equal(routed.finish_reason, "length");
+      assert.equal(routed.truncated, true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

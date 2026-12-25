@@ -655,8 +655,9 @@ async function callAnthropic({
       .map((b) => b.text)
       .join("\n")
       .trim();
-    const finishReason = data?.stop_reason || "";
-    const reasoningExhausted = !rawText && finishReason === "max_tokens";
+    const rawFinishReason = data?.stop_reason || "";
+    const reasoningExhausted = !rawText && rawFinishReason === "max_tokens";
+    const finishReason = rawFinishReason === "max_tokens" ? "length" : rawFinishReason;
 
     return {
       model: data?.model || model,
@@ -748,8 +749,9 @@ async function callGemini({
       .map((p) => p.text)
       .join("\n")
       .trim();
-    const finishReason = candidate?.finishReason || "";
-    const reasoningExhausted = !rawText && finishReason === "MAX_TOKENS";
+    const rawFinishReason = candidate?.finishReason || "";
+    const reasoningExhausted = !rawText && rawFinishReason === "MAX_TOKENS";
+    const finishReason = rawFinishReason === "MAX_TOKENS" ? "length" : rawFinishReason;
 
     return {
       model,
