@@ -13,6 +13,8 @@ On startup and `fusion_status` calls, Fusion Bridge probes these loopback endpoi
 | LM Studio | `http://127.0.0.1:1234/v1` | OpenAI-compatible local server |
 | vLLM | `http://127.0.0.1:8000/v1` | OpenAI-compatible local GPU server |
 
+**Community-reported server:** [colibri](https://github.com/JustVugg/colibri) (Apache-2.0) is community-reported and not tested by this project. Its documented OpenAI-compatible address is `http://127.0.0.1:8000/v1`. Because Fusion Bridge already probes that address for vLLM, `colibri` will probably show up as `vllm`. Keep it bound to `127.0.0.1`, never `0.0.0.0`. Each model keeps its own licence.
+
 ### `llama-server` Router Mode
 
 To run a fast daily model and a deep coding or critique model behind one `llama-server` process, copy [examples/llama-server/llama-models.ini.example](../examples/llama-server/llama-models.ini.example) to `~/.config/fusion-bridge/llama-models.ini` and update the `model =` paths to your GGUF files.
