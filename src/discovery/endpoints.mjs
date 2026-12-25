@@ -728,10 +728,15 @@ async function probeSingleLocalTarget(target, options) {
     }
 
     // OpenAI-compatible local endpoints (llama-server :8080, lm-studio :1234, vllm :8000, opt-in magnitude :10100)
+    let isMagnitudePort = false;
+    try {
+      const parsed = new URL(target.base_url || "");
+      isMagnitudePort = isLoopbackUrl(target.base_url) && parsed.port === "10100";
+    } catch {
+      isMagnitudePort = false;
+    }
     const isMagnitude =
-      target.backend === "magnitude" ||
-      target.id === "magnitude" ||
-      /:10100(?:\/|$)/.test(target.base_url);
+      target.backend === "magnitude" || target.id === "magnitude" || isMagnitudePort;
     if (isMagnitude) {
       const rootUrl = getRootOriginUrl(target.base_url);
       const healthRes = await fetchJsonWithAbort(`${rootUrl}/health`, {

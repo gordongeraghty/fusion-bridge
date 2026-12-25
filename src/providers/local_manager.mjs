@@ -600,7 +600,13 @@ export function createLocalManager(deps = {}) {
     for (const entry of managed.values()) {
       if (!entry?.isLlamaRouter) continue;
       if (!entry.proc && !entry.readyPromise) continue;
-      if (entry.activeCalls > 0 || Boolean(entry.readyPromise) || (await isServerExternallyBusy(entry))) {
+      const busy =
+        entry.activeCalls > 0 ||
+        Boolean(entry.readyPromise) ||
+        (await isServerExternallyBusy(entry));
+      if (!entry.proc && !entry.readyPromise) continue;
+      // Re-check activeCalls/readyPromise after the async /slots probe so a concurrent call is never killed.
+      if (busy || entry.activeCalls > 0 || Boolean(entry.readyPromise)) {
         const err = new Error(
           `Cannot hand GPU 0 to magnitude: llama-server (${entry.backendId}) is currently busy.`
         );

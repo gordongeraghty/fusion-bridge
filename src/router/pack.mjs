@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isLoopbackUrl } from "../safety/ssrf.mjs";
 
 const DIFF_HEADER_RE = /^diff --git\s+"?a\/(.+?)"?\s+"?b\/(.+?)"?$/i;
 
@@ -39,12 +40,21 @@ export const MAGNITUDE_MAX_INPUT_TOKENS = 30_000;
  * Caps context character budget for opt-in backends with strict input ceilings (e.g. magnitude <= 30K tokens).
  */
 export function capContextBudgetForBackend(backendOrId, maxChars) {
-  const isMagnitude =
-    typeof backendOrId === "string"
-      ? backendOrId.trim().toLowerCase() === "magnitude"
-      : backendOrId &&
-        (String(backendOrId.backend || backendOrId.id || "").toLowerCase() === "magnitude" ||
-          /:10100(?:\/|$)/.test(String(backendOrId.base_url || "")));
+  let isMagnitude = false;
+  if (typeof backendOrId === "string") {
+    isMagnitude = backendOrId.trim().toLowerCase() === "magnitude";
+  } else if (backendOrId) {
+    if (String(backendOrId.backend || backendOrId.id || "").toLowerCase() === "magnitude") {
+      isMagnitude = true;
+    } else {
+      try {
+        const parsed = new URL(backendOrId.base_url || "");
+        isMagnitude = isLoopbackUrl(backendOrId.base_url) && parsed.port === "10100";
+      } catch {
+        isMagnitude = false;
+      }
+    }
+  }
   if (isMagnitude) {
     return Math.min(maxChars, MAGNITUDE_MAX_INPUT_TOKENS * 3);
   }

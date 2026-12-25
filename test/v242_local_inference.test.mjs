@@ -311,6 +311,14 @@ test("T4: magnitude opt-in probe, 30K pack cap, GPU lease drain, and compact fus
   assert.equal(isMagnitudeBackend({ base_url: "http://127.0.0.1:10100/inference/v1" }), true);
   assert.equal(capContextBudgetForBackend("magnitude", 200_000), MAGNITUDE_MAX_INPUT_TOKENS * 3);
   assert.equal(capContextBudgetForBackend("llama-server", 200_000), 200_000);
+  assert.equal(
+    capContextBudgetForBackend({ base_url: "https://example.com:10100/inference/v1" }, 200_000),
+    200_000
+  );
+  assert.equal(
+    capContextBudgetForBackend({ base_url: "http://127.0.0.1:10100/inference/v1" }, 200_000),
+    MAGNITUDE_MAX_INPUT_TOKENS * 3
+  );
 
   const fetchedUrls = [];
   const probed = await probeLocalEndpoints(
@@ -427,7 +435,7 @@ test("T4: magnitude opt-in probe, 30K pack cap, GPU lease drain, and compact fus
   assert.ok(statusBytes <= 3896, `Expected compact status <= 3896 bytes, got ${statusBytes}`);
 });
 
-test("Goldfish P0/P1 regressions: lease TTL, abort-safe drain, config preservation, parallel_tool_calls, schema", async () => {
+test("magnitude config, lease TTL, abort-safe drain, parallel_tool_calls, and has_json_tools schema", async () => {
   // 1. validateConfig preserves magnitude_exe & lease_guard
   const magCfg = validateConfig({
     local_backends: [
@@ -530,6 +538,108 @@ test("Goldfish P0/P1 regressions: lease TTL, abort-safe drain, config preservati
     assert.deepEqual(stopCalls, [["magnitude", "models", "stop"]]);
     assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("withMagnitudeLease aborts handoff with GPU_LEASE_BUSY if llama-server becomes busy during /slots probe", async () => {
+  const dir = makeTempDir();
+  let killed = false;
+  let releaseConcurrent;
+  const concurrentDone = new Promise((resolve) => {
+    releaseConcurrent = resolve;
+  });
+  let concurrentPromise = null;
+  try {
+    const presetPath = path.join(dir, "presets.ini");
+    fs.writeFileSync(presetPath, "[qwen3.8-27b]\nmodel = stub.gguf\n", "utf8");
+    const llamaCfg = {
+      id: "llama-server",
+      backend: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      enabled: true,
+      auto_manage: true,
+      idle_stop_ms: 900000,
+      llama_server_exe: "llama-server",
+      llama_models_preset: presetPath,
+      llama_models_max: 1,
+    };
+    let spawned = false;
+    let sawSlotsProbe = false;
+    const fakeProc = {
+      pid: 4242,
+      killed: false,
+      stderr: { on() {} },
+      once() {},
+      kill() {
+        killed = true;
+        this.killed = true;
+      },
+    };
+    const mgr = createLocalManager({
+      env: { FUSION_CONFIG_DIR: dir },
+      pollIntervalMs: 1,
+      vramDrainPollMs: 1,
+      vramDrainTimeoutMs: 100,
+      registerProcessHooks: false,
+      spawn: () => {
+        spawned = true;
+        return fakeProc;
+      },
+      execFileSync: () => ({ stdout: "" }),
+      execFileAsync: async () => ({ stdout: "" }),
+      probeHardware: async () => ({ accelerator: "nvidia", free_vram_mib: 8000 }),
+      safeFetch: async (url) => {
+        const u = String(url);
+        if (u.endsWith("/models")) {
+          if (!spawned) return { ok: false, status: 503, json: async () => ({}) };
+          return {
+            ok: true,
+            json: async () => ({ data: [{ id: "qwen3.8-27b", status: { value: "loaded" } }] }),
+          };
+        }
+        if (u.includes("/slots?")) {
+          sawSlotsProbe = true;
+          // Simulate a concurrent withManagedBackend call arriving during the /slots probe.
+          if (!concurrentPromise) {
+            concurrentPromise = mgr.withManagedBackend(llamaCfg, async () => {
+              await concurrentDone;
+              return "concurrent-ok";
+            }, { idleStopMs: 900000 });
+            await new Promise((r) => setTimeout(r, 10));
+          }
+          return { ok: true, json: async () => [{ is_processing: false, state: 0 }] };
+        }
+        return { ok: true, json: async () => ({}) };
+      },
+    });
+
+    // Bring llama-server up and let it go idle.
+    await mgr.withManagedBackend(llamaCfg, async () => "warmup", { idleStopMs: 900000 });
+    assert.equal(spawned, true, "expected warmup to spawn managed llama-server");
+
+    let magRan = false;
+    await assert.rejects(
+      () =>
+        mgr.withMagnitudeLease(
+          { id: "magnitude", backend: "magnitude", magnitude_exe: "magnitude" },
+          async () => {
+            magRan = true;
+          },
+          { minFreeVramMib: 6500 }
+        ),
+      (err) => err?.code === "GPU_LEASE_BUSY"
+    );
+
+    assert.equal(sawSlotsProbe, true, "expected /slots probe to run during handoff");
+
+    assert.equal(magRan, false, "magnitude callback must not run while llama-server became busy");
+    assert.equal(killed, false, "llama-server must not be killed after becoming busy during /slots");
+    releaseConcurrent();
+    assert.equal(await concurrentPromise, "concurrent-ok");
+    assert.equal(fs.existsSync(path.join(dir, "gpu0.lease.lock")), false);
+  } finally {
+    releaseConcurrent();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
