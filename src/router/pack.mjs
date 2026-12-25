@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isLoopbackUrl } from "../safety/ssrf.mjs";
 
 const DIFF_HEADER_RE = /^diff --git\s+"?a\/(.+?)"?\s+"?b\/(.+?)"?$/i;
 
@@ -32,6 +33,33 @@ const TEST_OR_DOC_RE =
 
 const SECURITY_CONTENT_RE =
   /\b(?:eval\(|new Function|execFile|spawn\(|child_process|SELECT\s+.+\s+FROM|INSERT\s+INTO|password|secret|token|authorization|bearer|redirect|ssrf|airlock|sanitize|redact|jwt|crypto|hmac|verify|chmod|sql)\b/i;
+
+export const MAGNITUDE_MAX_INPUT_TOKENS = 30_000;
+
+/**
+ * Caps context character budget for opt-in backends with strict input ceilings (e.g. magnitude <= 30K tokens).
+ */
+export function capContextBudgetForBackend(backendOrId, maxChars) {
+  let isMagnitude = false;
+  if (typeof backendOrId === "string") {
+    isMagnitude = backendOrId.trim().toLowerCase() === "magnitude";
+  } else if (backendOrId) {
+    if (String(backendOrId.backend || backendOrId.id || "").toLowerCase() === "magnitude") {
+      isMagnitude = true;
+    } else {
+      try {
+        const parsed = new URL(backendOrId.base_url || "");
+        isMagnitude = isLoopbackUrl(backendOrId.base_url) && parsed.port === "10100";
+      } catch {
+        isMagnitude = false;
+      }
+    }
+  }
+  if (isMagnitude) {
+    return Math.min(maxChars, MAGNITUDE_MAX_INPUT_TOKENS * 3);
+  }
+  return maxChars;
+}
 
 /**
  * Deterministic token estimator (~4 chars/token for text, ~768 tokens/image).

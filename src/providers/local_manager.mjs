@@ -3,8 +3,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getConfigDir } from "../contracts/config_schema.mjs";
+import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 import { acquireStartLock } from "./start_lock.mjs";
+
+const ALLOWED_ACTIVE_SPEC_TYPES = new Set([
+  "draft-mtp",
+  "ngram-mod",
+  "draft-dflash",
+  "draft-dflash2",
+]);
 
 const execFileAsync = promisify(execFile);
 const EXCLUDED_LOCAL_MODEL_RE = /embed|mmproj|rerank|whisper|tts/i;
@@ -34,6 +42,17 @@ export function isOllamaBackend(backendCfg = {}) {
   try {
     const parsed = new URL(backendCfg.base_url || "");
     return isLoopbackUrl(backendCfg.base_url) && parsed.port === "11434";
+  } catch {
+    return false;
+  }
+}
+
+export function isMagnitudeBackend(backendCfg = {}) {
+  const kind = String(backendCfg?.backend || backendCfg?.id || "").toLowerCase();
+  if (kind === "magnitude") return true;
+  try {
+    const parsed = new URL(backendCfg?.base_url || "");
+    return isLoopbackUrl(backendCfg?.base_url) && parsed.port === "10100";
   } catch {
     return false;
   }
@@ -130,52 +149,82 @@ export function buildLlamaServerSpawnArgs(backendCfg = {}, { port = "8080", slee
       backendCfg.kv_quant_k !== undefined ||
       backendCfg.kv_quant_v !== undefined
   );
-  if (!hasHybridOpts) {
-    return args;
-  }
-
-  const kvK = String(backendCfg.kv_quant_k || "q8_0");
-  const kvV = String(backendCfg.kv_quant_v || "q8_0");
-  if (kvK !== kvV && backendCfg.cpu_only !== true) {
-    throw new Error(
-      `Asymmetric llama-server KV quantization (-ctk ${kvK} -ctv ${kvV}) is disallowed on GPU profiles; use symmetric q8_0/q8_0 or set cpu_only: true.`
-    );
-  }
-  if (backendCfg.cpu_only === true) {
-    args.push("-ngl", "0", "-ctk", kvK, "-ctv", kvV);
-  } else {
-    args.push("-ctk", kvK, "-ctv", kvV, "-fa", "on");
-  }
-
-  const ctxCheckpoints = Number.isInteger(backendCfg.ctx_checkpoints) ? backendCfg.ctx_checkpoints : 16;
-  const minStep = Number.isInteger(backendCfg.checkpoint_min_step) ? backendCfg.checkpoint_min_step : 1024;
-  args.push("--ctx-checkpoints", String(ctxCheckpoints), "--checkpoint-min-step", String(minStep));
-
-  const parallel = Number.isInteger(backendCfg.parallel) ? backendCfg.parallel : 1;
-  const cacheRamMib = Number(backendCfg.cache_ram_mib) || 0;
-  // cache_ram_mib -1 means no limit in llama.cpp, so only 0 (or unset) skips the slot flags.
-  if (parallel >= 2 && cacheRamMib !== 0) {
-    args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib));
-    if (backendCfg.kv_unified !== false) args.push("--kv-unified");
-    args.push("--cache-idle-slots");
-  } else if (backendCfg.kv_unified === true && backendCfg.no_kv_unified !== true) {
-    args.push("--kv-unified");
-  }
-  // Gemma 4 evals: Ollama #18442 causes ~50% EOS loops under -np 4 with a unified KV buffer, so no_kv_unified
-  // forces separate per-slot KV buffers (-np 1 --no-kv-unified). It wins over any kv_unified hint.
-  if (backendCfg.no_kv_unified === true) {
-    for (let i = args.length - 1; i >= 0; i -= 1) {
-      if (args[i] === "--kv-unified") args.splice(i, 1);
+  if (hasHybridOpts) {
+    const kvK = String(backendCfg.kv_quant_k || "q8_0");
+    const kvV = String(backendCfg.kv_quant_v || "q8_0");
+    if (kvK !== kvV && backendCfg.cpu_only !== true) {
+      throw new Error(
+        `Asymmetric llama-server KV quantization (-ctk ${kvK} -ctv ${kvV}) is disallowed on GPU profiles; use symmetric q8_0/q8_0 or set cpu_only: true.`
+      );
     }
-    args.push("--no-kv-unified");
-  }
-  // llama.cpp default --slot-prompt-similarity 0.10 misses 38K-token diffs (f_sim ~ 0.009); allow a lower override.
-  if (backendCfg.slot_prompt_similarity !== undefined && backendCfg.slot_prompt_similarity !== null) {
-    const sim = Number(backendCfg.slot_prompt_similarity);
-    if (!Number.isFinite(sim) || sim < 0 || sim > 1) {
-      throw new Error("slot_prompt_similarity must be a number between 0 and 1.");
+    if (backendCfg.cpu_only === true) {
+      args.push("-ngl", "0", "-ctk", kvK, "-ctv", kvV);
+    } else {
+      args.push("-ctk", kvK, "-ctv", kvV, "-fa", "on");
     }
-    args.push("--slot-prompt-similarity", String(sim));
+
+    const ctxCheckpoints = Number.isInteger(backendCfg.ctx_checkpoints) ? backendCfg.ctx_checkpoints : 16;
+    const minStep = Number.isInteger(backendCfg.checkpoint_min_step) ? backendCfg.checkpoint_min_step : 1024;
+    args.push("--ctx-checkpoints", String(ctxCheckpoints), "--checkpoint-min-step", String(minStep));
+
+    const parallel = Number.isInteger(backendCfg.parallel) ? backendCfg.parallel : 1;
+    const cacheRamMib = Number(backendCfg.cache_ram_mib) || 0;
+    // cache_ram_mib -1 means no limit in llama.cpp, so only 0 (or unset) skips the slot flags.
+    if (parallel >= 2 && cacheRamMib !== 0) {
+      args.push("--parallel", String(parallel), "--cache-ram", String(cacheRamMib));
+      if (backendCfg.kv_unified !== false) args.push("--kv-unified");
+      args.push("--cache-idle-slots");
+    } else if (parallel === 1 && cacheRamMib !== 0) {
+      args.push("--parallel", "1", "--cache-ram", String(cacheRamMib));
+    } else if (backendCfg.kv_unified === true && backendCfg.no_kv_unified !== true) {
+      args.push("--kv-unified");
+    }
+    // Gemma 4 evals: Ollama #18442 causes ~50% EOS loops under -np 4 with a unified KV buffer, so no_kv_unified
+    // forces separate per-slot KV buffers (-np 1 --no-kv-unified). It wins over any kv_unified hint.
+    if (backendCfg.no_kv_unified === true) {
+      for (let i = args.length - 1; i >= 0; i -= 1) {
+        if (args[i] === "--kv-unified") args.splice(i, 1);
+      }
+      args.push("--no-kv-unified");
+    }
+    // llama.cpp default --slot-prompt-similarity 0.10 misses 38K-token diffs (f_sim ~ 0.009); allow a lower override.
+    if (backendCfg.slot_prompt_similarity !== undefined && backendCfg.slot_prompt_similarity !== null) {
+      const sim = Number(backendCfg.slot_prompt_similarity);
+      if (!Number.isFinite(sim) || sim < 0 || sim > 1) {
+        throw new Error("slot_prompt_similarity must be a number between 0 and 1.");
+      }
+      args.push("--slot-prompt-similarity", String(sim));
+    }
+  }
+
+  if (backendCfg.spec_type !== undefined && backendCfg.spec_type !== null) {
+    const specType = String(backendCfg.spec_type).trim().toLowerCase();
+    if (specType && specType !== "none") {
+      if (!ALLOWED_ACTIVE_SPEC_TYPES.has(specType)) {
+        throw new Error(`Invalid spec_type "${backendCfg.spec_type}".`);
+      }
+      args.push("--spec-type", specType);
+    }
+  }
+  if (typeof backendCfg.model_draft === "string" && backendCfg.model_draft.trim().length > 0) {
+    args.push("--model-draft", backendCfg.model_draft.trim());
+  }
+  if (backendCfg.spec_draft_n_max !== undefined && backendCfg.spec_draft_n_max !== null) {
+    const nMax = Number(backendCfg.spec_draft_n_max);
+    if (!Number.isInteger(nMax) || nMax < 1 || nMax > 16) {
+      throw new Error("spec_draft_n_max must be an integer between 1 and 16.");
+    }
+    args.push("--spec-draft-n-max", String(nMax));
+  }
+  if (backendCfg.spec_draft_p_min !== undefined && backendCfg.spec_draft_p_min !== null) {
+    const pMin = Number(backendCfg.spec_draft_p_min);
+    if (!Number.isFinite(pMin) || pMin < 0 || pMin > 1) {
+      throw new Error("spec_draft_p_min must be a number between 0 and 1.");
+    }
+    args.push("--spec-draft-p-min", String(pMin));
+  }
+  if (backendCfg.moe_cache_fit === true) {
+    args.push("--moe-cache-fit");
   }
   return args;
 }
@@ -263,6 +312,12 @@ function addTaskkillPids(pids, output) {
   }
 }
 
+const MAGNITUDE_STOP_TIMEOUT_MS = 10_000;
+const MAGNITUDE_IDLE_STOP_GRACE_MS = 20_000;
+const GPU_LEASE_GRACE_MS = 30_000;
+const positiveMs = (v, fallback) =>
+  typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+
 /**
  * Factory for local inference server lifecycle management (llama-server Router Mode + Ollama).
  * Supports dependency injection for deterministic unit testing with zero real processes.
@@ -275,10 +330,24 @@ export function createLocalManager(deps = {}) {
   const safeFetchImpl = deps.safeFetch || safeFetch;
   const validateBaseUrlImpl = deps.validateBaseUrl || validateBaseUrl;
   const isLoopbackImpl = deps.isLoopbackUrl || isLoopbackUrl;
+  const probeHardwareImpl = deps.probeHardware || probeHardware;
+  const stderrImpl = deps.stderr === undefined ? process.stderr : deps.stderr;
   const platform = deps.platform || process.platform;
   const env = deps.env || process.env;
   const pollIntervalMs = deps.pollIntervalMs ?? 350;
+  const vramDrainPollMs = deps.vramDrainPollMs ?? 400;
+  const vramDrainTimeoutMs = positiveMs(deps.vramDrainTimeoutMs, 15000);
   const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
+
+  function computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs) {
+    return (
+      Math.max(positiveMs(startupTimeoutMs, 45_000), positiveMs(requestTimeoutMs, 150_000)) +
+      MAGNITUDE_IDLE_STOP_GRACE_MS +
+      MAGNITUDE_STOP_TIMEOUT_MS +
+      vramDrainTimeoutMs +
+      GPU_LEASE_GRACE_MS
+    );
+  }
   const sleepSync =
     deps.sleepSync ||
     ((ms) => {
@@ -544,7 +613,156 @@ export function createLocalManager(deps = {}) {
     }
   }
 
-  async function ensureRunning(backendCfg, { signal = null, startupTimeoutMs = 45000 } = {}) {
+  async function stopIdleLlamaServersAsync() {
+    for (const entry of managed.values()) {
+      if (!entry?.isLlamaRouter) continue;
+      if (!entry.proc && !entry.readyPromise) continue;
+      const busy =
+        entry.activeCalls > 0 ||
+        Boolean(entry.readyPromise) ||
+        (await isServerExternallyBusy(entry));
+      if (!entry.proc && !entry.readyPromise) continue;
+      // Re-check activeCalls/readyPromise after the async /slots probe so a concurrent call is never killed.
+      if (busy || entry.activeCalls > 0 || Boolean(entry.readyPromise)) {
+        const err = new Error(
+          `Cannot hand GPU 0 to magnitude: llama-server (${entry.backendId}) is currently busy.`
+        );
+        err.code = "GPU_LEASE_BUSY";
+        throw err;
+      }
+      await stopEntryAsync(entry);
+    }
+  }
+
+  async function drainMagnitudeVram({
+    magnitudeExe = "magnitude",
+    minFreeVramMib = 4096,
+    signal = null,
+  } = {}) {
+    try {
+      await execFileAsyncImpl(magnitudeExe, ["models", "stop"], {
+        windowsHide: true,
+        timeout: MAGNITUDE_STOP_TIMEOUT_MS,
+      });
+    } catch {
+      // Best-effort stop; still verify free VRAM below before releasing the lease.
+    }
+
+    const deadline = Date.now() + vramDrainTimeoutMs;
+    let attempts = 0;
+    let freeVramMib = 0;
+    let drained = false;
+    do {
+      attempts += 1;
+      try {
+        const hw = await probeHardwareImpl({ refresh: true, signal });
+        if (!hw || hw.accelerator === "cpu-only") {
+          drained = true;
+          break;
+        }
+        freeVramMib = Number(hw.free_vram_mib ?? 0);
+        if (freeVramMib >= minFreeVramMib) {
+          drained = true;
+          break;
+        }
+      } catch {
+        // Retry until deadline.
+      }
+      if (signal?.aborted || Date.now() >= deadline) break;
+      await new Promise((r) => setTimeout(r, vramDrainPollMs));
+    } while (Date.now() < deadline);
+
+    return { drained, free_vram_mib: freeVramMib, attempts };
+  }
+
+  async function withMagnitudeLease(
+    backendCfg,
+    fn,
+    { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, minFreeVramMib = 4096 } = {}
+  ) {
+    const leasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
+    const leaseTtlMs = computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs);
+    const leaseLock = await acquireStartLock(leasePath, {
+      timeoutMs: leaseTtlMs,
+      leaseTtlMs,
+      pollIntervalMs,
+      signal,
+      fsImpl,
+    });
+    if (signal?.aborted) {
+      await leaseLock.release();
+      throw startupCancelledError();
+    }
+    if (leaseLock.status === "timeout") {
+      const err = new Error(
+        `Timed out waiting for GPU 0 lease (${leasePath}) before starting magnitude.`
+      );
+      err.code = "GPU_LEASE_TIMEOUT";
+      throw err;
+    }
+
+    let ranFn = false;
+    let fnResult;
+    let fnErr = null;
+    let fnThrew = false;
+    try {
+      await stopIdleLlamaServersAsync();
+      ranFn = true;
+      fnResult = await fn();
+    } catch (err) {
+      fnThrew = true;
+      fnErr = err;
+    } finally {
+      if (ranFn) {
+        // Do not forward caller signal so VRAM drain completes before releasing the GPU 0 lease.
+        const drainResult = await drainMagnitudeVram({
+          magnitudeExe: backendCfg?.magnitude_exe || "magnitude",
+          minFreeVramMib,
+        });
+        if (drainResult && drainResult.drained === false) {
+          const warning = {
+            code: "VRAM_DRAIN_FAILED",
+            message: `GPU 0 VRAM drain incomplete after stopping magnitude (free ${drainResult.free_vram_mib} MiB < required ${minFreeVramMib} MiB after ${drainResult.attempts} attempt(s)).`,
+            drained: false,
+            free_vram_mib: drainResult.free_vram_mib,
+            min_free_vram_mib: minFreeVramMib,
+            attempts: drainResult.attempts,
+          };
+          try {
+            if (stderrImpl && typeof stderrImpl.write === "function") {
+              stderrImpl.write(
+                `[fusion-bridge] Warning: ${warning.message} (code=${warning.code})\n`
+              );
+            }
+          } catch {
+            // Do not mask fn result or error if stderr is closed.
+          }
+          const target = fnThrew ? fnErr : fnResult;
+          if (
+            target &&
+            typeof target === "object" &&
+            !Object.isFrozen(target) &&
+            Object.isExtensible(target)
+          ) {
+            try {
+              target.vram_drain_warning = warning;
+            } catch {
+              // Ignore non-writable property or throwing setter so the lease lock always releases.
+            }
+          }
+        }
+      }
+      await leaseLock.release();
+    }
+    if (fnThrew) throw fnErr;
+    return fnResult;
+  }
+
+  async function ensureRunning(
+    backendCfg,
+    { signal = null, startupTimeoutMs = 45000, requestTimeoutMs = 150000, useGpuLease = false } = {}
+  ) {
+    startupTimeoutMs = positiveMs(startupTimeoutMs, 45_000);
     const baseUrl = String(backendCfg?.base_url || "").replace(/\/+$/, "");
     assertValidUrl(baseUrl, validateBaseUrlImpl);
 
@@ -578,6 +796,7 @@ export function createLocalManager(deps = {}) {
     installProcessCleanupHandlers();
     entry.lastStderr = "";
     let startLock = null;
+    let gpuLeaseLock = null;
 
     // Resolves to true when this manager started the server, or false when another session did.
     entry.readyPromise = (async () => {
@@ -598,6 +817,27 @@ export function createLocalManager(deps = {}) {
         const sleepSec = Math.max(60, Math.ceil(idleMs / 1000));
         exe = backendCfg.llama_server_exe || "llama-server";
         spawnArgs = buildLlamaServerSpawnArgs(backendCfg, { port, sleepSec });
+
+        // Coordinate GPU 0 ownership with withMagnitudeLease only when Magnitude is switched on.
+        if (useGpuLease) {
+          const gpuLeasePath = path.join(getConfigDir(env), "gpu0.lease.lock");
+          const gpuLeaseWaitMs = computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs);
+          gpuLeaseLock = await acquireStartLock(gpuLeasePath, {
+            timeoutMs: gpuLeaseWaitMs,
+            leaseTtlMs: startupTimeoutMs * 2 + GPU_LEASE_GRACE_MS,
+            pollIntervalMs,
+            signal,
+            fsImpl,
+          });
+          if (signal?.aborted) throw startupCancelledError();
+          if (gpuLeaseLock.status === "timeout") {
+            const err = new Error(
+              `Timed out waiting for GPU 0 lease (${gpuLeasePath}) before starting llama-server.`
+            );
+            err.code = "GPU_LEASE_TIMEOUT";
+            throw err;
+          }
+        }
 
         // Sessions that use the same config folder share this lock. It is held from before the spawn until /models answers.
         const lockPath = path.join(getConfigDir(env), `llama-server-${port}.lock`);
@@ -677,17 +917,28 @@ export function createLocalManager(deps = {}) {
     } finally {
       entry.readyPromise = null;
       await startLock?.release();
+      await gpuLeaseLock?.release();
     }
   }
 
-  async function withManagedBackend(backendCfg, fn, { signal = null, startupTimeoutMs = 45000, idleStopMs } = {}) {
+  async function withManagedBackend(
+    backendCfg,
+    fn,
+    {
+      signal = null,
+      startupTimeoutMs = 45000,
+      requestTimeoutMs = 150000,
+      idleStopMs,
+      useGpuLease = false,
+    } = {}
+  ) {
     const key = backendCfg?.id || backendCfg?.base_url || "local";
     const entry = getOrCreateEntry(key, backendCfg);
     clearIdleTimer(entry);
     entry.activeCalls += 1;
     try {
       if (backendCfg?.auto_manage) {
-        await ensureRunning(backendCfg, { signal, startupTimeoutMs });
+        await ensureRunning(backendCfg, { signal, startupTimeoutMs, requestTimeoutMs, useGpuLease });
       }
       return await fn();
     } finally {
@@ -799,6 +1050,8 @@ export function createLocalManager(deps = {}) {
   return {
     ensureRunning,
     withManagedBackend,
+    withMagnitudeLease,
+    drainMagnitudeVram,
     probeReachableModels,
     isNegativeCached,
     clearNegativeCache,

@@ -396,6 +396,7 @@ async function callOpenAICompatible({
   useLegacyMaxTokens,
   responseFormat = null,
   omitResponseFormat = false,
+  parallelToolCalls = null,
   parentSignal,
   safeFetchImpl,
   sanitizeErrFn,
@@ -450,6 +451,9 @@ async function callOpenAICompatible({
 
     if (responseFormat === "json" && !omitResponseFormat) {
       payload.response_format = { type: "json_object" };
+    }
+    if (parallelToolCalls === false) {
+      payload.parallel_tool_calls = false;
     }
 
     if (isOpenRouterEndpoint(baseUrl)) {
@@ -800,6 +804,7 @@ export async function callLlm(request, deps = {}) {
     reasoningEffort = null,
     clampHydrogenThinking = true,
     responseFormat = null,
+    parallelToolCalls = null,
     maxCostUsd = null,
     spentCostUsd = 0,
     signal = null,
@@ -941,6 +946,7 @@ export async function callLlm(request, deps = {}) {
       useLegacyMaxTokens,
       responseFormat,
       omitResponseFormat,
+      parallelToolCalls,
       parentSignal: signal,
       safeFetchImpl,
       sanitizeErrFn: sanitizeErrImpl,

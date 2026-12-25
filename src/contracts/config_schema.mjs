@@ -11,6 +11,13 @@ export const COST_TIERS = Object.freeze(["free", "low", "frontier"]);
 export const DATA_RETENTION_POLICIES = Object.freeze(["zdr", "no_training", "trains_or_logs"]);
 export const ON_BATTERY_POLICIES = Object.freeze(["allow", "fast_only", "prefer_cloud", "block_local"]);
 export const ROUTING_ROLES = Object.freeze(["fast", "deep", "critique", "fallback"]);
+export const LLAMA_SPEC_TYPES = Object.freeze([
+  "none",
+  "draft-mtp",
+  "ngram-mod",
+  "draft-dflash",
+  "draft-dflash2",
+]);
 
 function isOpenRouterBaseUrl(rawUrl) {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
@@ -262,6 +269,31 @@ const LLAMA_TUNING_FIELD_RULES = [
     isValid: (v) => typeof v === "string" && v.trim().length > 0,
     expected: "a non-empty string",
   },
+  {
+    fields: ["spec_type"],
+    isValid: (v) => typeof v === "string" && LLAMA_SPEC_TYPES.includes(v.trim().toLowerCase()),
+    expected: `one of [${LLAMA_SPEC_TYPES.join(", ")}]`,
+  },
+  {
+    fields: ["model_draft"],
+    isValid: (v) => typeof v === "string" && v.trim().length > 0,
+    expected: "a non-empty string",
+  },
+  {
+    fields: ["spec_draft_n_max"],
+    isValid: (v) => Number.isInteger(v) && v >= 1 && v <= 16,
+    expected: "an integer between 1 and 16",
+  },
+  {
+    fields: ["spec_draft_p_min"],
+    isValid: (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1,
+    expected: "a number between 0 and 1",
+  },
+  {
+    fields: ["moe_cache_fit"],
+    isValid: (v) => typeof v === "boolean",
+    expected: "a boolean",
+  },
 ];
 
 /**
@@ -281,7 +313,12 @@ function applyLlamaTuningFields(item, entry, label, errors) {
         if (startsLlamaServer) errors.push(`${label}.${field} must be ${expected}.`);
         continue;
       }
-      entry[field] = typeof value === "string" ? value.trim() : value;
+      entry[field] =
+        typeof value === "string"
+          ? field === "spec_type"
+            ? value.trim().toLowerCase()
+            : value.trim()
+          : value;
     }
   }
 
@@ -389,6 +426,20 @@ function validateLocalBackends(rawBackends, errors) {
         errors.push(`${label}.llama_models_max must be a positive integer.`);
       }
       entry.llama_models_max = modelsMax;
+    }
+    if (item.magnitude_exe !== undefined || entry.backend === "magnitude") {
+      const magExe = item.magnitude_exe ?? "magnitude";
+      if (typeof magExe !== "string" || magExe.trim().length === 0) {
+        errors.push(`${label}.magnitude_exe must be a non-empty string.`);
+      }
+      entry.magnitude_exe = typeof magExe === "string" && magExe.trim() ? magExe.trim() : "magnitude";
+    }
+    if (item.lease_guard !== undefined) {
+      if (typeof item.lease_guard !== "boolean") {
+        errors.push(`${label}.lease_guard must be a boolean.`);
+      } else {
+        entry.lease_guard = item.lease_guard;
+      }
     }
 
     for (const vramField of ["vram_mib", "fast_vram_mib", "deep_vram_mib"]) {
