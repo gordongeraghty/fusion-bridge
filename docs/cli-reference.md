@@ -46,7 +46,7 @@ fusion-bridge --help
 
 Checks live GPU and CPU headroom, battery and thermal status, local model servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and session, 7-day, and all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`, `scorecard`, and with `verbose: true` also `telemetry_daily`, the last 14 local days). It also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
 
-- Parameters: `refresh` (boolean, bypasses endpoint and hardware caches), `cached_hardware` (boolean, reuses the last hardware reading at any age, for dashboard polling), `include_hints` (boolean, defaults to `false` in compact mode and `true` when `verbose` is `true`), `verbose` (boolean, defaults to `false` for `<= 4 KB` compact summary).
+- Parameters: `refresh` (boolean, bypasses endpoint and hardware caches), `cached_hardware` (boolean, reuses the last hardware reading at any age, for dashboard polling; after a failed GPU check it probes again, at most once a minute), `include_hints` (boolean, defaults to `false` in compact mode and `true` when `verbose` is `true`), `verbose` (boolean, defaults to `false` for `<= 4 KB` compact summary).
 - Annotations: `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: true`.
 
 ### `fusion_delegate`

@@ -8,6 +8,8 @@ const defaultExecFileAsync = promisify(execFile);
 
 const MIB = 1024 * 1024;
 const HARDWARE_CACHE_TTL_MS = 7500;
+// How long a poll (`anyAge`) accepts a reading taken while a GPU tool failed.
+const FAILED_PROBE_RETRY_MS = 60_000;
 let hardwareCache = { timestamp: 0, value: null };
 
 export function clearHardwareCache() {
@@ -323,7 +325,8 @@ async function probeDarwinUnifiedMemory(execFn, cpuModel, arch, totalRamMib, fre
  * or graceful cpu-only fallback. Never throws when GPU tools are absent (G6).
  *
  * Readings are cached for HARDWARE_CACHE_TTL_MS. `anyAge` accepts an older cached reading, so a caller
- * that polls never starts nvidia-smi or PowerShell. It still probes when nothing is cached yet.
+ * that polls does not start nvidia-smi or PowerShell. It still probes when nothing is cached yet, and
+ * FAILED_PROBE_RETRY_MS after a GPU tool failed.
  *
  * @param {{ execImpl?: Function, platform?: string, arch?: string, osMod?: typeof os, timeoutMs?: number, refresh?: boolean, anyAge?: boolean }} options
  * @returns {Promise<{
@@ -432,7 +435,9 @@ export async function probeHardware(options = {}) {
     options.execImpl || options.osMod || options.platform || options.arch || options.fsImpl
   );
 
-  const cacheUsable = options.anyAge || Date.now() - hardwareCache.timestamp < HARDWARE_CACHE_TTL_MS;
+  const pollMaxAgeMs = hardwareCache.gpuToolFailed ? FAILED_PROBE_RETRY_MS : Infinity;
+  const cacheUsable =
+    Math.abs(Date.now() - hardwareCache.timestamp) < (options.anyAge ? pollMaxAgeMs : HARDWARE_CACHE_TTL_MS);
   if (!options.refresh && !hasCustomMock && hardwareCache.value && cacheUsable) {
     return hardwareCache.value;
   }
@@ -477,6 +482,8 @@ export async function probeHardware(options = {}) {
 
   const powerState = await probePowerState({ platform, execFn, fsImpl, timeoutMs: Math.min(timeoutMs, 2000) });
 
+  // True when nvidia-smi or rocm-smi is installed but gave no GPU, so the reading may miss one.
+  let gpuToolFailed = false;
   const buildResult = ({ accelerator, gpu_vendor, unified_memory, gpus }) => {
     const totalVramMib = gpus.reduce((sum, g) => sum + (g.total_vram_mib || 0), 0);
     const freeVramMib = gpus.reduce((sum, g) => sum + (g.free_vram_mib || 0), 0);
@@ -506,7 +513,7 @@ export async function probeHardware(options = {}) {
       gpu_temp_c: maxTempC,
     };
     if (!hasCustomMock) {
-      hardwareCache = { timestamp: Date.now(), value: result };
+      hardwareCache = { timestamp: Date.now(), value: result, gpuToolFailed };
     }
     return result;
   };
@@ -550,8 +557,9 @@ export async function probeHardware(options = {}) {
         gpus: nvidiaGpus,
       });
     }
-  } catch {
-    // nvidia-smi unavailable
+    gpuToolFailed = true;
+  } catch (err) {
+    if (err?.code !== "ENOENT") gpuToolFailed = true;
   }
 
   // Probe AMD ROCm via rocm-smi (linux / win32)
@@ -571,8 +579,9 @@ export async function probeHardware(options = {}) {
         gpus: amdGpus,
       });
     }
-  } catch {
-    // rocm-smi unavailable
+    gpuToolFailed = true;
+  } catch (err) {
+    if (err?.code !== "ENOENT") gpuToolFailed = true;
   }
 
   return buildResult({

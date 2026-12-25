@@ -43,7 +43,7 @@ Cloud providers are **never called** in `local-only` mode (`max_cost_usd: 0.0`).
 
 BYOK means "bring your own key". ZDR means "zero data retention": the provider does not store your prompts.
 
-- **Private work** (`internal`, the default) can use providers marked `no_training` or `zdr`.
+- **Private work** (`internal`, the default) can use providers marked `no_training` or `zdr`. A paid provider with no mark is treated as `no_training`, so mark each one.
 - **Public work** (`public`) can also use free tiers that train on or log prompts.
 - **Detected secrets, `confidential`, and `local_only` work** never goes to any cloud provider.
 
