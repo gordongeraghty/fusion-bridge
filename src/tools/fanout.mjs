@@ -5,6 +5,8 @@ import { computeSafeFanoutConcurrency, runBoundedFanout } from "../router/queue.
 import { arbitrateCritiques, runCritiqueTool } from "./critique.mjs";
 import { runDelegateTool } from "./delegate.mjs";
 
+const FANOUT_REPLY_WARNING_CHARS = 8000;
+
 function inferFanoutLocality(config, runtime) {
   if (config?.privacy_mode === "cloud") return "cloud";
   if (Array.isArray(runtime?.candidates) && runtime.candidates.length > 0) {
@@ -225,7 +227,7 @@ export async function runFanoutTool(args = {}, runtime = {}) {
     latency_ms: Date.now() - startedAt,
   });
 
-  return {
+  const result = {
     ok: succeededCount > 0,
     mode,
     effective_concurrency: effectiveConcurrency,
@@ -236,4 +238,15 @@ export async function runFanoutTool(args = {}, runtime = {}) {
     ...(arbitrated ? { arbitrated } : {}),
     provenance,
   };
+
+  const replyChars = JSON.stringify(result).length;
+  if (replyChars > FANOUT_REPLY_WARNING_CHARS) {
+    return {
+      ok: result.ok,
+      warning: `Combined reply is ${replyChars} characters (over ${FANOUT_REPLY_WARNING_CHARS}); request fewer items per call to avoid truncation or file offloading.`,
+      ...result,
+    };
+  }
+
+  return result;
 }
