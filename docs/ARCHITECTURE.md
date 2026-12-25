@@ -34,7 +34,7 @@ It runs **100% locally on the user's machine** (`$0.00` developer hosting) and w
 On startup and on `fusion_status` calls, `fusion-bridge` probes the host safely:
 - **Hardware & OS:** Detects OS (`win32`, `darwin`, `linux`), CPU/RAM, and GPU headroom across **NVIDIA** (`nvidia-smi`), **Apple Silicon** (unified memory via `sysctl`), **AMD** (`rocm-smi`), or graceful **`cpu-only`** fallback.
 - **Local Inference Servers:** Probes standard loopback endpoints (`llama-server :8080`, `ollama :11434` including `/api/tags` and `/api/show`, `lm-studio :1234`, `vllm :8000`) to discover installed models, context limits, and vision/tool capabilities.
-- **Cloud Provider Keys (Presence-Only):** Checks whether standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`) are set without ever logging or exposing values.
+- **Cloud Provider Keys (Presence-Only):** Checks whether standard environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `NVIDIA_API_KEY`, `OPENCODE_API_KEY`) are set without ever logging or exposing values.
 - **Safe Unconfigured Default:** If a user skips onboarding completely, `fusion-bridge` defaults to **`$0.00` local-first mode** and never silently spends paid API keys.
 
 ### B. Optional Re-Runnable Onboarding (`npx fusion-bridge init`)
