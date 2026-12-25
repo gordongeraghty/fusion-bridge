@@ -2384,3 +2384,57 @@ describe("fusion_fanout image items", () => {
       assert.equal((await run({})).res.effective_concurrency, 4);
     }));
 });
+
+describe("fusion_fanout reply size warning", () => {
+  it("omits warning when combined reply is at or under 8,000 characters and adds a front warning when over 8,000 characters", async () => {
+    const dir = makeTempDir("fusion-fanout-size-");
+    try {
+      const ledger = createLedger({ configDir: dir });
+      const config = validateConfig({ active_preset: "local-only" }).config;
+      const candidates = makeMockCandidates().filter((c) => c.locality === "local");
+      const makeRuntime = (replyText) => ({
+        config,
+        ledger,
+        candidates,
+        hardware: COMPACT_STATUS_HARDWARE,
+        deps: {
+          probeHardware: async () => COMPACT_STATUS_HARDWARE,
+          callLlm: async () => ({
+            ok: true,
+            model: candidates[0].model,
+            text: replyText,
+            finishReason: "stop",
+            usage: { promptTokens: 20, completionTokens: 200 },
+            estimatedCostUsd: 0,
+            latencyMs: 5,
+          }),
+        },
+      });
+
+      const smallRes = await runFanoutTool(
+        { items: [{ id: "small-1", task: "summarize" }] },
+        makeRuntime("short reply")
+      );
+      assert.equal(smallRes.ok, true);
+      assert.equal("warning" in smallRes, false);
+      assert.ok(JSON.stringify(smallRes).length <= 8000);
+
+      const largeRes = await runFanoutTool(
+        {
+          items: [1, 2, 3, 4].map((n) => ({ id: `big-${n}`, task: `summarize ${n}` })),
+        },
+        makeRuntime("x".repeat(2200))
+      );
+      assert.equal(largeRes.ok, true);
+      assert.equal(typeof largeRes.warning, "string");
+      assert.match(largeRes.warning, /8,?000/);
+      assert.match(largeRes.warning, /fewer items/i);
+      const keys = Object.keys(largeRes);
+      assert.ok(keys.indexOf("warning") <= 1, `expected warning near front of reply, got keys: ${keys.join(",")}`);
+      assert.ok(JSON.stringify(largeRes).length > 8000);
+      assert.equal(largeRes.items.length, 4);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
