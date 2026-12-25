@@ -445,36 +445,13 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
-    const rawCostTier = rawEntry.cost_tier ?? base.cost_tier ?? "low";
-    const previewCostTier =
-      typeof rawCostTier === "string" ? rawCostTier.trim().toLowerCase() : rawCostTier;
-    const previewFrontierCostTier =
-      rawEntry.frontier_cost_tier !== undefined
-        ? typeof rawEntry.frontier_cost_tier === "string"
-          ? rawEntry.frontier_cost_tier.trim().toLowerCase()
-          : rawEntry.frontier_cost_tier
-        : previewCostTier === "free"
-          ? "free"
-          : "frontier";
-
     const merged = {
       enabled: rawEntry.enabled ?? base.enabled,
       base_url: rawEntry.base_url ?? base.base_url,
-      // Never substitute a paid default model onto an entry labelled cost_tier="free".
-      model:
-        rawEntry.model !== undefined
-          ? rawEntry.model
-          : previewCostTier === "free" && base.model
-            ? ""
-            : base.model,
-      frontier_model:
-        rawEntry.frontier_model !== undefined
-          ? rawEntry.frontier_model
-          : previewFrontierCostTier === "free" && base.frontier_model
-            ? ""
-            : base.frontier_model,
+      model: rawEntry.model ?? base.model,
+      frontier_model: rawEntry.frontier_model ?? base.frontier_model,
       api_key_env: rawEntry.api_key_env ?? base.api_key_env,
-      cost_tier: rawCostTier,
+      cost_tier: rawEntry.cost_tier ?? base.cost_tier ?? "low",
       frontier_cost_tier: rawEntry.frontier_cost_tier ?? base.frontier_cost_tier,
       public_only: rawEntry.public_only,
       data_retention: rawEntry.data_retention,
@@ -504,20 +481,28 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
-    const normalizedCostTier =
+    const statedCostTier =
       typeof merged.cost_tier === "string" ? merged.cost_tier.trim().toLowerCase() : merged.cost_tier;
-    if (typeof normalizedCostTier !== "string" || !COST_TIERS.includes(normalizedCostTier)) {
+    const markedFree = statedCostTier === "free";
+    // A free mark covers only the models that the entry names. The defaults we fill in are paid.
+    const normalizedCostTier =
+      markedFree && rawEntry.model == null && base.model ? "low" : statedCostTier;
+    if (typeof statedCostTier !== "string" || !COST_TIERS.includes(statedCostTier)) {
       errors.push(`cloud_providers.${name}.cost_tier must be one of: ${COST_TIERS.join(", ")}.`);
     }
 
-    const effectiveFrontierCostTier =
+    const statedFrontierCostTier =
       merged.frontier_cost_tier !== undefined
         ? typeof merged.frontier_cost_tier === "string"
           ? merged.frontier_cost_tier.trim().toLowerCase()
           : merged.frontier_cost_tier
-        : normalizedCostTier === "free"
+        : markedFree
           ? "free"
           : "frontier";
+    const effectiveFrontierCostTier =
+      statedFrontierCostTier === "free" && rawEntry.frontier_model == null && base.frontier_model
+        ? "frontier"
+        : statedFrontierCostTier;
     if (
       typeof effectiveFrontierCostTier !== "string" ||
       !COST_TIERS.includes(effectiveFrontierCostTier)
@@ -571,7 +556,7 @@ function validateCloudProviders(rawProviders, errors) {
         ? rawEntry.public_only
         : normalizedDataRetention === "zdr" || normalizedDataRetention === "no_training"
           ? false
-          : normalizedDataRetention === "trains_or_logs" || normalizedCostTier === "free"
+          : normalizedDataRetention === "trains_or_logs" || markedFree
             ? true
             : false;
     if (typeof effectivePublicOnly !== "boolean") {
@@ -605,12 +590,12 @@ function validateCloudProviders(rawProviders, errors) {
       ...(rawEntry.cost_tier !== undefined || normalizedCostTier !== "low"
         ? { cost_tier: normalizedCostTier }
         : {}),
-      ...(rawEntry.frontier_cost_tier !== undefined || normalizedCostTier === "free"
+      ...(rawEntry.frontier_cost_tier !== undefined || markedFree
         ? { frontier_cost_tier: effectiveFrontierCostTier }
         : {}),
       ...(rawEntry.public_only !== undefined ||
       rawEntry.data_retention !== undefined ||
-      normalizedCostTier === "free"
+      markedFree
         ? { public_only: effectivePublicOnly }
         : {}),
       ...(rawEntry.data_retention !== undefined &&

@@ -571,91 +571,91 @@ test("fusion-bridge services CLI supports list, enable, disable, --dry-run, and 
   }
 });
 
-test("cost-label (a): free-tier hand-written gemini/openai/anthropic with blank or omitted model refuses to substitute paid default", async () => {
-  for (const id of ["gemini", "openai", "anthropic"]) {
-    const cases = [
-      { cost_tier: "free", model: "", data_retention: "trains_or_logs" },
-      { cost_tier: "free", model: "   ", data_retention: "no_training" },
-      { cost_tier: "free", data_retention: "zdr", enforce_zdr: true },
-      { cost_tier: "free", model: `${id}-free-custom`, data_retention: "trains_or_logs" },
-      { cost_tier: "low", model: `${id}-paid-custom`, frontier_cost_tier: "free" },
-    ];
-    for (const entry of cases) {
-      const res = applyServiceBrickToggle(
-        { privacy_mode: "hybrid", cloud_providers: { [id]: entry } },
-        [id],
-        { enable: true, allowCloud: true }
-      );
-      assert.equal(
-        res.ok,
-        false,
-        `${id} with ${JSON.stringify(entry)} must refuse instead of substituting paid default model`
-      );
-      assert.equal(res.config, null);
-    }
+test("a free mark never covers a default model that validateConfig fills in", () => {
+  const load = (entry, name = "openai") => {
+    const first = validateConfig({ cloud_providers: { [name]: { enabled: true, ...entry } } });
+    assert.deepEqual(first.errors, []);
+    // Saving and loading again changes nothing.
+    assert.deepEqual(validateConfig(first.config).config, first.config);
+    return first.config.cloud_providers[name];
+  };
+  const marks = (entry, name) => {
+    const { cost_tier = "low", frontier_cost_tier = "frontier", public_only = false } = load(entry, name);
+    return [cost_tier, frontier_cost_tier, public_only];
+  };
 
-    // Direct validateConfig must also never substitute a paid default model onto a free entry
-    const directOmitted = validateConfig({
-      cloud_providers: { [id]: { enabled: true, cost_tier: "free" } },
-    });
-    assert.equal(
-      directOmitted.ok,
-      false,
-      `validateConfig must refuse ${id} enabled with cost_tier="free" and omitted model`
-    );
-
-    const directFrontier = validateConfig({
-      cloud_providers: {
-        [id]: { enabled: true, cost_tier: "free", model: `${id}-free-custom` },
-      },
-    });
-    assert.equal(directFrontier.ok, true);
-    assert.equal(
-      directFrontier.config.cloud_providers[id].frontier_model,
-      "",
-      `validateConfig must not substitute paid default frontier_model onto free ${id}`
-    );
+  for (const name of ["openai", "anthropic", "gemini"]) {
+    // An entry marked free still takes public work only.
+    assert.deepEqual(marks({ cost_tier: " Free " }, name), ["low", "frontier", true]);
+    assert.deepEqual(marks({ cost_tier: "free", model: null }, name), ["low", "frontier", true]);
+    assert.deepEqual(marks({ cost_tier: "free", frontier_cost_tier: "free" }, name), ["low", "frontier", true]);
+    assert.deepEqual(marks({ cost_tier: "free", model: "my/free" }, name), ["free", "frontier", true]);
+    assert.deepEqual(marks({ cost_tier: "free", frontier_model: "my/free" }, name), ["low", "free", true]);
+    assert.deepEqual(marks({ frontier_cost_tier: "free", frontier_model: null }, name), ["low", "frontier", false]);
+    assert.deepEqual(marks({ cost_tier: "free", data_retention: "no_training" }, name), ["low", "frontier", false]);
   }
 
-  // CLI end-to-end with temp config folder: refuses and leaves config untouched
-  const tmpDir = makeTempDir("fusion-bridge-cost-a-");
-  const cfgPath = path.join(tmpDir, "config.json");
-  try {
-    const initial = {
-      schema_version: 1,
-      privacy_mode: "hybrid",
-      cloud_spend_opt_in: false,
-      max_cost_usd: 0,
-      cloud_providers: {
-        gemini: {
-          enabled: false,
-          cost_tier: "free",
-          model: "",
-          data_retention: "trains_or_logs",
-          enforce_zdr: false,
-        },
-      },
+  // Named models, turned-off frontier models, other marks and custom providers keep the user's marks.
+  assert.deepEqual(marks({ cost_tier: "free", model: "a", frontier_model: "b" }), ["free", "free", true]);
+  assert.deepEqual(marks({ cost_tier: "free", model: "a", frontier_model: "" }), ["free", "free", true]);
+  assert.deepEqual(marks({ cost_tier: "frontier" }), ["frontier", "frontier", false]);
+  const custom = { cost_tier: "free", model: "a", base_url: "https://api.example.com/v1" };
+  assert.deepEqual(marks(custom, "my-provider"), ["free", "free", true]);
+  const unnamed = { ...custom, enabled: false, model: undefined };
+  assert.deepEqual(marks(unnamed, "my-provider"), ["free", "free", true]);
+});
+
+test("enabling a paid service never keeps a free mark on a model it fills in", () => {
+  for (const id of ["openai", "anthropic", "gemini"]) {
+    const brick = getServiceBrick(id);
+    const enable = (entry) => {
+      const result = applyServiceBrickToggle({ cloud_providers: { [id]: entry } }, [id], {
+        enable: true,
+        allowCloud: true,
+      });
+      assert.deepEqual(result.errors, []);
+      const { ok, config } = validateConfig(result.config);
+      assert.equal(ok, true);
+      return { entry: config.cloud_providers[id], saved: result.config.cloud_providers[id], result };
     };
-    fs.writeFileSync(cfgPath, `${JSON.stringify(initial, null, 2)}\n`);
-    const out = createCaptureStream();
-    const code = await runCli(
-      ["services", "enable", "gemini", "--allow-cloud", "--json", "--config", cfgPath],
-      {
-        env: { FUSION_CONFIG_DIR: tmpDir },
-        stdout: out.stream,
-        stderr: createCaptureStream().stream,
-      }
-    );
-    assert.equal(code, 1);
-    const payload = JSON.parse(out.getText());
-    assert.equal(payload.ok, false);
-    const saved = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
-    assert.equal(saved.cloud_providers.gemini.enabled, false);
-    assert.equal(saved.cloud_providers.gemini.model, "");
-    assert.equal(saved.cloud_providers.gemini.data_retention, "trains_or_logs");
-    assert.equal(saved.cloud_providers.gemini.enforce_zdr, false);
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+
+    for (const blank of [{}, { model: "" }, { model: null, frontier_model: null }]) {
+      const { entry, saved, result } = enable({ enabled: false, cost_tier: " Free ", ...blank });
+      assert.equal(entry.model, brick.model);
+      assert.equal(saved.cost_tier, brick.cost_tier);
+      assert.equal(saved.frontier_cost_tier, brick.frontier_cost_tier);
+      // A free entry takes public work only. Correcting its price must not open it to private work.
+      assert.equal(entry.public_only, true);
+      assert.ok(result.warnings.some((w) => w.includes(`cloud_providers.${id}`) && w.includes(brick.model)));
+      assert.equal(result.config.max_cost_usd, 0);
+    }
+
+    // The frontier model has its own mark.
+    const frontier = enable({ model: "my/free-model", cost_tier: "free", frontier_cost_tier: "free" });
+    assert.equal(frontier.entry.frontier_model, brick.frontier_model);
+    assert.equal(frontier.saved.frontier_cost_tier, brick.frontier_cost_tier);
+    assert.equal(frontier.saved.cost_tier, "free");
+
+    // Another services command saves the whole config, so it must not turn the default into a named free model.
+    const saved = applyServiceBrickToggle({ cloud_providers: { [id]: { cost_tier: "free" } } }, ["ollama"]);
+    const later = enable(saved.config.cloud_providers[id]);
+    assert.equal(later.saved.cost_tier, "low");
+    assert.equal(later.saved.frontier_cost_tier, "frontier");
+    assert.equal(later.entry.public_only, true);
+
+    // The user's own privacy settings and named models stay as they are.
+    assert.equal(enable({ cost_tier: "free", data_retention: "zdr" }).entry.public_only, false);
+    assert.equal(enable({ cost_tier: "free", public_only: false }).entry.public_only, false);
+    const named = enable({
+      model: "my/free-model",
+      frontier_model: "my/free-frontier",
+      cost_tier: "free",
+      frontier_cost_tier: "free",
+    });
+    assert.equal(named.saved.cost_tier, "free");
+    assert.equal(named.saved.frontier_cost_tier, "free");
+    assert.ok(!named.result.warnings.some((w) => w.includes("marked free")));
+    assert.equal(enable({}).entry.public_only ?? false, false);
   }
 });
 

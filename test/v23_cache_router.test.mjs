@@ -18,7 +18,11 @@ import { detectAdvisoryTestExploitWarnings } from "../src/tools/critique.mjs";
 
 import { callLlm } from "../src/providers/llm_client.mjs";
 import { buildLlamaServerSpawnArgs, resolveLlamaSlotParams } from "../src/providers/local_manager.mjs";
-import { buildCandidateDescriptors, filterEligibleCandidates } from "../src/router/capability_router.mjs";
+import {
+  buildCandidateDescriptors,
+  filterEligibleCandidates,
+  routeAndExecute,
+} from "../src/router/capability_router.mjs";
 import { createRepoDifficultyEstimator, scoreZoneTUEscalation } from "../src/router/difficulty.mjs";
 import {
   applyModelPolicyRedirects,
@@ -767,4 +771,278 @@ test("default config output and llama-server spawn args are unchanged when no sl
 test("config/routing_policy.v1.json is an exact copy of the built-in routing policy", () => {
   const copy = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config", "routing_policy.v1.json"), "utf8"));
   assert.deepEqual(copy, DEFAULT_ROUTING_POLICY);
+});
+
+test("redirected retired models drop a free mark under $0 spend lock while keeping public_only and real free models working", async () => {
+  const hw = {
+    platform: "linux",
+    accelerator: "nvidia",
+    gpu_count: 1,
+    total_vram_mib: 12288,
+    free_vram_mib: 10000,
+    total_ram_mib: 32768,
+    free_ram_mib: 20000,
+    power_source: "ac",
+  };
+  const env = { TEST_CLOUD_KEY: "test-key" };
+  const makeConfig = (providerEntry) => {
+    const res = validateConfig({
+      privacy_mode: "hybrid",
+      cloud_spend_opt_in: false,
+      max_cost_usd: 0,
+      local_backends: [],
+      cloud_providers: {
+        custom: {
+          enabled: true,
+          base_url: "https://api.example.com/v1",
+          api_key_env: "TEST_CLOUD_KEY",
+          cost_tier: "free",
+          ...providerEntry,
+        },
+      },
+    });
+    assert.deepEqual(res.errors, []);
+    return res.config;
+  };
+
+  for (const [from, to] of Object.entries(DEFAULT_ROUTING_POLICY.deprecated_model_redirects)) {
+    for (const variant of [from, from.toUpperCase()]) {
+      // 1. Deep slot (model) redirected: loses free mark, stays public_only, blocked at $0
+      {
+        const config = makeConfig({ model: variant, frontier_model: "" });
+        const candidates = buildCandidateDescriptors({ config, env });
+        assert.equal(candidates.length, 1);
+        assert.equal(candidates[0].model, to, `${variant} deep should redirect to ${to}`);
+        assert.equal(candidates[0].cost_tier, "low", `${variant} deep must not keep cost_tier="free"`);
+        assert.equal(candidates[0].public_only, true, `${variant} deep must keep public_only=true`);
+
+        let calls = 0;
+        await assert.rejects(
+          () =>
+            routeAndExecute(
+              {
+                task: "summarize",
+                content: "public text",
+                tier: "deep",
+                confidentiality: "public",
+              },
+              {
+                config,
+                hardware: hw,
+                discoveredEndpoints: [],
+                env,
+                deps: {
+                  callLlm: async () => {
+                    calls += 1;
+                    return { ok: true, model: to, text: "should not run", usage: { promptTokens: 1, completionTokens: 1 }, estimatedCostUsd: 0, latencyMs: 1 };
+                  },
+                },
+              }
+            ),
+          (err) => {
+            assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
+            assert.equal(err.rejected[0].code, "CLOUD_SPEND_OPT_IN_REQUIRED");
+            return true;
+          },
+          `${variant} deep must not dispatch under $0 spend lock`
+        );
+        assert.equal(calls, 0, `${variant} deep must not dispatch under $0 spend lock`);
+      }
+
+      // 2. Frontier slot (frontier_model) redirected: loses free mark, stays public_only, blocked at $0
+      {
+        const config = {
+          privacy_mode: "hybrid",
+          cloud_spend_opt_in: false,
+          max_cost_usd: 0,
+          local_backends: [],
+          cloud_providers: {
+            custom: {
+              enabled: true,
+              base_url: "https://api.example.com/v1",
+              api_key_env: "TEST_CLOUD_KEY",
+              model: "",
+              frontier_model: variant,
+              cost_tier: "free",
+              frontier_cost_tier: "free",
+              public_only: true,
+            },
+          },
+        };
+        const candidates = buildCandidateDescriptors({ config, env });
+        assert.equal(candidates.length, 1);
+        assert.equal(candidates[0].model, to, `${variant} frontier should redirect to ${to}`);
+        assert.equal(candidates[0].cost_tier, "frontier", `${variant} frontier must not keep cost_tier="free"`);
+        assert.equal(candidates[0].public_only, true, `${variant} frontier must keep public_only=true`);
+
+        let calls = 0;
+        await assert.rejects(
+          () =>
+            routeAndExecute(
+              {
+                task: "summarize",
+                content: "public text",
+                tier: "frontier",
+                confidentiality: "public",
+              },
+              {
+                config,
+                candidates,
+                hardware: hw,
+                env,
+                deps: {
+                  callLlm: async () => {
+                    calls += 1;
+                    return { ok: true, model: to, text: "should not run", usage: { promptTokens: 1, completionTokens: 1 }, estimatedCostUsd: 0, latencyMs: 1 };
+                  },
+                },
+              }
+            ),
+          (err) => {
+            assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
+            assert.equal(err.rejected[0].code, "CLOUD_SPEND_OPT_IN_REQUIRED");
+            return true;
+          },
+          `${variant} frontier must not dispatch under $0 spend lock`
+        );
+        assert.equal(calls, 0, `${variant} frontier must not dispatch under $0 spend lock`);
+      }
+
+      // 3. Free deep -> redirected frontier: deep keeps free mark, frontier becomes paid, NO fallback edge
+      {
+        const config = makeConfig({
+          model: "my/free-deep",
+          frontier_model: variant,
+          frontier_cost_tier: "free",
+        });
+        const candidates = buildCandidateDescriptors({ config, env });
+        const deepCand = candidates.find((c) => c.tier === "deep");
+        const frontierCand = candidates.find((c) => c.tier === "frontier");
+        assert.equal(deepCand.cost_tier, "free");
+        assert.equal(deepCand.fallback_model, "", `${variant}: free deep must not fall back to redirected frontier`);
+        assert.equal(deepCand.fallback_cost_tier, "");
+        assert.equal(deepCand.public_only, true);
+        assert.equal(frontierCand.cost_tier, "frontier");
+        assert.equal(frontierCand.fallback_model, "my/free-deep");
+        assert.equal(frontierCand.fallback_cost_tier, "free");
+        assert.equal(frontierCand.public_only, true);
+
+        const dispatched = [];
+        const result = await routeAndExecute(
+          {
+            task: "summarize",
+            content: "public text",
+            tier: "deep",
+            confidentiality: "public",
+            escalate: true,
+          },
+          {
+            config,
+            hardware: hw,
+            discoveredEndpoints: [],
+            env,
+            deps: {
+              callLlm: async (req) => {
+                dispatched.push(req.model);
+                return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
+              },
+            },
+          }
+        );
+        assert.equal(result.ok, true);
+        assert.deepEqual(dispatched, ["my/free-deep"], `${variant}: only genuinely free deep model may run`);
+      }
+
+      // 4. Redirected deep -> free frontier: deep becomes paid, frontier keeps free mark, NO fallback edge to deep
+      {
+        const config = makeConfig({
+          model: variant,
+          frontier_model: "my/free-frontier",
+          frontier_cost_tier: "free",
+        });
+        const candidates = buildCandidateDescriptors({ config, env });
+        const deepCand = candidates.find((c) => c.tier === "deep");
+        const frontierCand = candidates.find((c) => c.tier === "frontier");
+        assert.equal(deepCand.cost_tier, "low");
+        assert.equal(deepCand.fallback_model, "my/free-frontier");
+        assert.equal(deepCand.fallback_cost_tier, "free");
+        assert.equal(deepCand.public_only, true);
+        assert.equal(frontierCand.cost_tier, "free");
+        assert.equal(frontierCand.fallback_model, "", `${variant}: free frontier must not fall back to redirected deep`);
+        assert.equal(frontierCand.fallback_cost_tier, "");
+        assert.equal(frontierCand.public_only, true);
+
+        const dispatched = [];
+        const result = await routeAndExecute(
+          {
+            task: "summarize",
+            content: "public text",
+            tier: "deep",
+            confidentiality: "public",
+            escalate: true,
+          },
+          {
+            config,
+            hardware: hw,
+            discoveredEndpoints: [],
+            env,
+            deps: {
+              callLlm: async (req) => {
+                dispatched.push(req.model);
+                return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
+              },
+            },
+          }
+        );
+        assert.equal(result.ok, true);
+        assert.deepEqual(dispatched, ["my/free-frontier"], `${variant}: only genuinely free frontier model may run`);
+      }
+    }
+  }
+
+  // 5. Genuinely free non-redirected model still routes normally and keeps public_only: true
+  const freeConfig = makeConfig({ model: "openrouter/free", frontier_model: "" });
+  const dispatched = [];
+  const freeResult = await routeAndExecute(
+    { task: "summarize", content: "public text", tier: "deep", confidentiality: "public" },
+    {
+      config: freeConfig,
+      hardware: hw,
+      discoveredEndpoints: [],
+      env,
+      deps: {
+        callLlm: async (req) => {
+          dispatched.push(req.model);
+          return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
+        },
+      },
+    }
+  );
+  assert.equal(freeResult.ok, true);
+  assert.deepEqual(dispatched, ["openrouter/free"]);
+
+  // Internal traffic stays blocked on a redirected free-marked entry (public_only is not relaxed)
+  await assert.rejects(
+    () =>
+      routeAndExecute(
+        { task: "summarize", content: "internal note", tier: "deep", confidentiality: "internal" },
+        {
+          config: makeConfig({ model: "gpt-4o", frontier_model: "" }),
+          hardware: hw,
+          discoveredEndpoints: [],
+          env,
+          deps: {
+            callLlm: async () => {
+              throw new Error("must not call cloud for internal request");
+            },
+          },
+        }
+      ),
+    (err) => {
+      assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
+      assert.equal(err.rejected[0].code, "PRIVACY_AIRLOCK_BLOCKED");
+      assert.match(err.rejected[0].reason, /public_only/);
+      return true;
+    }
+  );
 });

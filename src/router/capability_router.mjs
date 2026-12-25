@@ -223,15 +223,24 @@ export function buildCandidateDescriptors({
     const publicOnly =
       def.public_only !== undefined ? Boolean(def.public_only) : providerCostTier === "free";
 
+    const deepRedirect = def.model
+      ? applyModelPolicyRedirects(def.model, config.routing_policy)
+      : { model: "", redirectedFrom: null };
+    const frontierRedirect = def.frontier_model
+      ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy)
+      : { model: "", redirectedFrom: null };
+    const effectiveDeepCostTier =
+      providerCostTier === "free" && deepRedirect.redirectedFrom ? "low" : providerCostTier;
+    const effectiveFrontierCostTier =
+      frontierCostTier === "free" && frontierRedirect.redirectedFrom ? "frontier" : frontierCostTier;
+
     if (def.model) {
-      const redirectedDeep = applyModelPolicyRedirects(def.model, config.routing_policy).model;
-      const redirectedFrontier = def.frontier_model
-        ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model
-        : "";
+      const redirectedDeep = deepRedirect.model;
+      const redirectedFrontier = frontierRedirect.model;
       const canFallbackToFrontier =
         redirectedFrontier &&
         redirectedFrontier !== redirectedDeep &&
-        costRank(frontierCostTier) <= costRank(providerCostTier);
+        costRank(effectiveFrontierCostTier) <= costRank(effectiveDeepCostTier);
       candidates.push({
         candidate_id: `${providerName}:deep`,
         backend_id: providerName,
@@ -241,10 +250,10 @@ export function buildCandidateDescriptors({
         api_key: apiKey,
         model: redirectedDeep,
         fallback_model: canFallbackToFrontier ? redirectedFrontier : "",
-        fallback_cost_tier: canFallbackToFrontier ? frontierCostTier : "",
+        fallback_cost_tier: canFallbackToFrontier ? effectiveFrontierCostTier : "",
         modalities: inferModalities(redirectedDeep),
         locality: "cloud",
-        cost_tier: providerCostTier,
+        cost_tier: effectiveDeepCostTier,
         public_only: publicOnly,
         data_retention: def.data_retention ?? (publicOnly ? "trains_or_logs" : "no_training"),
         enforce_zdr: Boolean(def.enforce_zdr),
@@ -255,14 +264,12 @@ export function buildCandidateDescriptors({
     }
 
     if (def.frontier_model) {
-      const redirectedDeep = def.model
-        ? applyModelPolicyRedirects(def.model, config.routing_policy).model
-        : "";
-      const redirectedFrontier = applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model;
+      const redirectedDeep = deepRedirect.model;
+      const redirectedFrontier = frontierRedirect.model;
       const canFallbackToDeep =
         redirectedDeep &&
         redirectedDeep !== redirectedFrontier &&
-        costRank(providerCostTier) <= costRank(frontierCostTier);
+        costRank(effectiveDeepCostTier) <= costRank(effectiveFrontierCostTier);
       candidates.push({
         candidate_id: `${providerName}:frontier`,
         backend_id: providerName,
@@ -272,10 +279,10 @@ export function buildCandidateDescriptors({
         api_key: apiKey,
         model: redirectedFrontier,
         fallback_model: canFallbackToDeep ? redirectedDeep : "",
-        fallback_cost_tier: canFallbackToDeep ? providerCostTier : "",
+        fallback_cost_tier: canFallbackToDeep ? effectiveDeepCostTier : "",
         modalities: inferModalities(redirectedFrontier),
         locality: "cloud",
-        cost_tier: frontierCostTier,
+        cost_tier: effectiveFrontierCostTier,
         public_only: publicOnly,
         data_retention: def.data_retention ?? (publicOnly ? "trains_or_logs" : "no_training"),
         enforce_zdr: Boolean(def.enforce_zdr),
