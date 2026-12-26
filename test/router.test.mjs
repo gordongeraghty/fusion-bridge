@@ -469,6 +469,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
           const body = JSON.parse(opts.body);
           if (openaiCalls === 1) {
             assert.equal(body.chat_template_kwargs.preserve_thinking, false);
+            assert.equal("max_tokens" in body, false);
             return {
               ok: true,
               json: async () => ({
@@ -476,7 +477,7 @@ describe("Local Manager, LLM Client & Adapter Client (G5, G9, G10)", () => {
               }),
             };
           }
-          assert.ok(body.max_tokens >= 4096);
+          assert.equal("max_tokens" in body, false);
           return {
             ok: true,
             json: async () => ({

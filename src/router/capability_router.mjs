@@ -1158,7 +1158,7 @@ export async function routeAndExecute(request, runtime = {}) {
     const finalSystemPrompt = [effSystemPrompt, ...new Set(warnings)].filter(Boolean).join("\n\n");
     const finalUserPrompt = parts.join("\n\n");
 
-    const isPaidCandidate = candidate.cost_tier !== "free";
+    const isPaidCandidate = candidate.locality !== "local" && candidate.cost_tier !== "free";
     const intendedTier = floorDecision.contextFloorBumped
       ? floorDecision.effectiveTier
       : difficulty.recommendedTier;
@@ -1175,15 +1175,16 @@ export async function routeAndExecute(request, runtime = {}) {
     let candidateOpenAIEffort = openaiPlan ? openaiPlan.effort : null;
     let candidateMaxTokens = hasCallerMaxTokens
       ? maxTokens
-      : openaiPlan
-        ? openaiPlan.maxTokens
-        : candidate.locality === "cloud"
-          ? 4096
-          : 2048;
+      : isPaidCandidate
+        ? (openaiPlan ? openaiPlan.maxTokens : 4096)
+        : undefined;
     const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
     const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
     let candidateTimeoutMs =
-      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
+      !hasCustomTimeoutMs &&
+      openaiPlan &&
+      openaiPlan.timeoutMs > baseTimeoutMs &&
+      (!isPaidCandidate || candidateMaxTokens >= 16000)
         ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
         : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
@@ -1274,7 +1275,9 @@ export async function routeAndExecute(request, runtime = {}) {
             enforceZdr: Boolean(candidate.enforce_zdr),
             tier: candidate.tier,
             timeoutMs: candidateTimeoutMs,
-            ...(hasCallerMaxTokens || openaiPlan ? { maxTokens: candidateMaxTokens } : {}),
+            ...(hasCallerMaxTokens || (isPaidCandidate && openaiPlan)
+              ? { maxTokens: candidateMaxTokens }
+              : {}),
             maxCostUsd: effectiveMaxCost,
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,

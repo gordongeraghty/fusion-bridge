@@ -23,6 +23,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - OpenAI `gpt-6-luna` and `gpt-6.2-sol` calls now send task-scoped `reasoning_effort`, raise deep/frontier output token limits to `16000` (with budget fallback to `4096`/`medium`) and default timeout to `300s` (unless `timeout_ms` is set to a value other than the `150000` default), retry empty length-exhausted answers at lower effort, and mark truncated answers (`truncated: true`, normalizing Claude `max_tokens` and Gemini `MAX_TOKENS` to `"length"`).
 
 ### Changed
+- Free and local models no longer send a default output token limit (`max_tokens`, `max_completion_tokens`, `maxOutputTokens`, or `num_predict`) unless the caller sets an explicit limit. Paid cloud models keep their default output token limits, and request time limits (`timeout_ms`) remain unchanged on all routes.
 - `fusion_status` no longer returns `scorecard.ledger_path`, because the path contains your user name. `fusion-bridge stats --json` still prints it.
 - Verbose `fusion_status` replies show `data_retention` only when your config sets it, and `enforce_zdr` only for OpenRouter, which is the only service that gets the zero-retention rule. Before, an unmarked paid service looked like it promised not to train on your data. The dashboard now says "Data use not stated" for it. Routing and safety checks do not change.
 - The dashboard keeps its own dark and light colors and no longer follows the host theme.
