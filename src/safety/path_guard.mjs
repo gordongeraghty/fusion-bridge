@@ -88,9 +88,10 @@ const SENSITIVE_NESTED_DIRS = [
   [".gem", "credentials"],
 ];
 
+// `.native` returns the full long name on Windows, which is the form the name checks expect.
 function resolveWithExistingAncestor(targetAbsPath) {
   if (fs.existsSync(targetAbsPath)) {
-    return fs.realpathSync(targetAbsPath);
+    return fs.realpathSync.native(targetAbsPath);
   }
 
   const tailSegments = [];
@@ -103,10 +104,14 @@ function resolveWithExistingAncestor(targetAbsPath) {
     tailSegments.unshift(path.basename(current));
     current = parent;
     if (fs.existsSync(current)) {
-      const realAncestor = fs.realpathSync(current);
+      const realAncestor = fs.realpathSync.native(current);
       return path.join(realAncestor, ...tailSegments);
     }
   }
+}
+
+function isFilesystemRoot(absPath) {
+  return path.dirname(absPath) === absPath;
 }
 
 function hasSensitiveSegment(filePath) {
@@ -203,7 +208,8 @@ export function validateLocalFilePath(targetPath, options = {}) {
     }
     const absRoot = path.resolve(root.trim());
     const resolvedRoot = resolveWithExistingAncestor(absRoot);
-    if (options.allowedRoots === undefined && path.dirname(resolvedRoot) === resolvedRoot) {
+    // Check both forms: the root of a subst or mapped drive can resolve to an ordinary folder.
+    if (options.allowedRoots === undefined && (isFilesystemRoot(absRoot) || isFilesystemRoot(resolvedRoot))) {
       return {
         ok: false,
         reason: "Refusing filesystem root as implicit workspace directory; pass explicit allowedRoots.",
@@ -458,11 +464,11 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
       : process.cwd();
   let canonicalBaseDir = baseDir;
   try {
-    canonicalBaseDir = fsImpl.realpathSync(baseDir);
+    canonicalBaseDir = fsImpl.realpathSync.native(baseDir);
   } catch {
     canonicalBaseDir = baseDir;
   }
-  if (options.allowedRoots === undefined && path.dirname(canonicalBaseDir) === canonicalBaseDir) {
+  if (options.allowedRoots === undefined && (isFilesystemRoot(baseDir) || isFilesystemRoot(canonicalBaseDir))) {
     throw guardError(
       "Refusing filesystem root as implicit workspace directory; pass explicit allowedRoots.",
       "PATH_GUARD_BLOCKED"

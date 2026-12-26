@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -824,6 +825,77 @@ test("path_guard.mjs blocks expanded credential stores and omits os.tmpdir() def
   fs.writeFileSync(tmpPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
   const tmpCheck = validateLocalFilePath(tmpPng, { allowImagesOnly: true, mustExist: true });
   assert.equal(tmpCheck.ok, false);
+});
+
+test("path_guard.mjs resolves Windows 8.3 short names before it checks them", (t) => {
+  if (process.platform !== "win32") return t.skip("8.3 short names are Windows only");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-short-names-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const write = (...rel) => {
+    const abs = path.join(dir, ...rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, "secret-value=supersecret\n", "utf8");
+  };
+  const shortPath = (abs) =>
+    execFileSync("cmd.exe", ["/d", "/c", `for %I in ("${abs}") do @echo %~sI`], {
+      encoding: "utf8",
+      windowsVerbatimArguments: true,
+    }).trim();
+  const shortName = (name) => path.basename(shortPath(path.join(dir, name)));
+
+  write(".netrc");
+  write(".env");
+  write(".ssh", "config");
+  write(".kube", "config");
+  write("ordinary-long-name.txt");
+  if (shortName(".netrc") === ".netrc") return t.skip("this drive does not create 8.3 short names");
+
+  const options = { allowedRoots: [dir], baseDir: dir };
+  for (const rel of [
+    shortName(".netrc"),
+    shortName(".env"),
+    path.join(shortName(".ssh"), "config"),
+    path.join(shortName(".kube"), "config"),
+    // The file does not exist, but its folder does.
+    path.join(shortName(".ssh"), "missing"),
+  ]) {
+    for (const target of [rel, path.join(dir, rel)]) {
+      const check = validateLocalFilePath(target, options);
+      assert.equal(check.ok, false, `Expected validateLocalFilePath to block ${target}`);
+      assert.match(check.reason, /sensitive/);
+      assert.throws(
+        () => loadGuardedFilePaths([target], options),
+        (err) => err?.code === "PATH_GUARD_BLOCKED"
+      );
+    }
+  }
+
+  // Images go through the same guard.
+  write(".ssh", "photo.png");
+  const image = validateLocalFilePath(path.join(shortName(".ssh"), "photo.png"), { ...options, allowImagesOnly: true });
+  assert.equal(image.ok, false);
+  assert.match(image.reason, /sensitive/);
+
+  // Ordinary files still load, from a workspace that is itself given by its short path.
+  const shortDir = shortPath(dir);
+  const { loadedFiles } = loadGuardedFilePaths([shortName("ordinary-long-name.txt")], {
+    allowedRoots: [shortDir],
+    baseDir: shortDir,
+  });
+  assert.equal(loadedFiles[0].displayPath, "ordinary-long-name.txt");
+});
+
+test("path_guard.mjs refuses a drive root as implicit workspace, even when it maps to a folder", (t) => {
+  // A subst or mapped drive: its root is a drive root, but it resolves to an ordinary folder.
+  const cwd = process.cwd();
+  const root = path.parse(cwd).root;
+  t.mock.method(fs.realpathSync, "native", () => cwd);
+  t.after(() => process.chdir(cwd));
+  process.chdir(root);
+
+  assert.match(validateLocalFilePath("package.json").reason, /Refusing filesystem root/);
+  assert.throws(() => loadGuardedFilePaths(["package.json"]), /Refusing filesystem root/);
 });
 
 test("evaluateAirlock honors FUSION_OFFLINE=1 and fails closed on unknown modes (CWE-693 #13)", () => {
