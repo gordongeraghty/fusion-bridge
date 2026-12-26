@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { callLlm } from "../src/providers/llm_client.mjs";
 import { buildLocalInferenceGuardParams } from "../src/providers/local_manager.mjs";
@@ -12,7 +13,7 @@ import * as packMod from "../src/router/pack.mjs";
 import * as routingPolicyMod from "../src/router/routing_policy.mjs";
 import { loadGuardedFilePaths } from "../src/safety/path_guard.mjs";
 
-const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 const HW = Object.freeze({
   platform: "linux",
