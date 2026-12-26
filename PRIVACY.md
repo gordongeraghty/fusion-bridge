@@ -36,6 +36,7 @@ Outbound internet requests occur only under the following user-controlled condit
    - Google Gemini (`https://generativelanguage.googleapis.com`)
    - OpenRouter (`https://openrouter.ai`)
    - Groq (`https://api.groq.com`)
+   - NVIDIA NIM (`https://integrate.api.nvidia.com`)
    - Any custom OpenAI-compatible HTTPS endpoint you explicitly configure and allowlist.
    Data sent to third-party model providers is governed by each provider's respective privacy policy and your API account data-retention settings.
 2. **npm Registry Version Check (`registry.npmjs.org`):** When running `fusion_status` or interactive CLI commands outside `local-only` or offline mode, Fusion Bridge may query `` `https://registry.npmjs.org/fusion-bridge/latest` `` at most once per 24 hours to notify you of security or protocol updates. No user data or telemetry is sent beyond a standard HTTP `GET` request. Set `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1` (or run in default `local-only` / `--offline` mode) to disable this check completely.

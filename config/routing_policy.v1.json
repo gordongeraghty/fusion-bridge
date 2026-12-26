@@ -17,8 +17,20 @@
   "model_token_ceilings": {
     "claude-haiku-5-5": 100000
   },
+  "local_runaway_token_ceilings": {
+    "cascade-3": 16384,
+    "nemotron-labs-cascade-3": 16384,
+    "inkling-2": 16384
+  },
   "max_concurrency_single_gpu": 1,
   "preserve_warm_frontier_cache": true,
   "gemini4_secondary_lens_cache_control": "OFF",
-  "gemini4_hydrogen_max_thinking_level": "MEDIUM"
+  "gemini4_hydrogen_max_thinking_level": "MEDIUM",
+  "cascade_routing": {
+    "untrusted_zone_u_clamp": [
+      0.0,
+      0.45
+    ],
+    "typescript_monorepo_bias": 0.35
+  }
 }

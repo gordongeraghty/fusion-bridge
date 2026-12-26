@@ -2,7 +2,7 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-26
 
 ### Added
 - `fusion_status` and the dashboard's Cloud keys list now show whether `NVIDIA_API_KEY` and `OPENCODE_API_KEY` are set. This is a presence check only and does not turn a provider on.
@@ -19,8 +19,12 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion-bridge init --host opencode --offline` adds an offline OpenCode entry, and `fusion-bridge doctor` checks an existing OpenCode config for common mistakes.
 - `fusion_fanout` items accept `images` in `delegate` mode, with the same limits and safety checks as `fusion_delegate`.
 - `fusion_fanout` adds a warning at the front of the reply when the combined output exceeds 8,000 characters.
-- `fusion-bridge doctor` now lints `llama-models.ini` presets for speculative-decoding and KV-cache issues, `local_backends[]` accepts speculative options (`spec_type`, `model_draft`, `spec_draft_n_max`, `spec_draft_p_min`, `moe_cache_fit`), routing recognizes Muse Glimmer 30B, and the opt-in `magnitude` backend uses a `gpu0.lease.lock` file only when enabled.
+- `fusion-bridge doctor` now lints `llama-models.ini` presets for removed or outdated `llama.cpp` options, known speculative-decoding and KV-cache problems, and settings that are too large for low-memory PCs, paired with an updated `examples/llama-server/llama-models.ini.example`.
+- `local_backends[]` accepts speculative and MoE fit options (`spec_type`, `model_draft`, `spec_draft_n_max`, `spec_draft_p_min`, `moe_cache_fit`), routing recognizes Muse Glimmer 1.5 30B and X/Y/Z local model specializations (`gemma4-26b`, `qwen4-35b-a3b`, `muse-glimmer-30b`) with `nemochonk` and `cascade-3` wire guards, and the opt-in `magnitude` backend (`http://127.0.0.1:10100/inference/v1`, `30,000`-token cap, `drainMagnitudeVram`) uses `gpu0.lease.lock` only when enabled.
+- Cascade routing and policy parity (`config/routing_policy.v1.json`, `src/router/routing_policy.mjs`, `src/router/difficulty.mjs`, `src/safety/path_guard.mjs`): `scoreZoneTUEscalation` (`untrusted_zone_u_clamp: [0.0, 0.45]`, `typescript_monorepo_bias: 0.35`) and `detectStaticTypingFromPaths` run inside `gradeRequestDifficulty` for `tier: "auto"`, `loadGuardedFilePaths` sorts `file_paths`-generated `=== File: ... ===` blocks deterministically without reordering caller `content`, `no_qwen` is supported in `config.json`, and `local_runaway_token_ceilings` caps `cascade-3`, `nemotron-labs-cascade-3`, and `inkling-2` at `16384`.
 - OpenAI `gpt-6-luna` and `gpt-6.2-sol` calls now send task-scoped `reasoning_effort`, raise deep/frontier output token limits to `16000` (with budget fallback to `4096`/`medium`) and default timeout to `300s` (unless `timeout_ms` is set to a value other than the `150000` default), retry empty length-exhausted answers at lower effort, and mark truncated answers (`truncated: true`, normalizing Claude `max_tokens` and Gemini `MAX_TOKENS` to `"length"`).
+- Default output limit policy (`PR #50`): `free` cloud and `local` requests send no default `max_tokens`, `max_completion_tokens`, `maxOutputTokens`, or `num_predict` limit when omitted by the caller (subject to `local_runaway_token_ceilings` and `timeout_ms`), except Anthropic API calls which always send `max_tokens` (`4096` default when omitted) even when marked `free`; paid cloud routes keep `4096`/`16000`.
+- Synchronized root `docs/`, `PRIVACY.md`, `website/` Starlight pages, `.wolf/cerebrum.md`, Vale vocabulary, and OFS `v0.2.0` replay runner parity notes.
 
 ### Changed
 - `fusion_status` no longer returns `scorecard.ledger_path`, because the path contains your user name. `fusion-bridge stats --json` still prints it.
@@ -36,6 +40,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - `fusion-bridge services enable` and `services disable` now keep a cloud provider's `data_retention` and `enforce_zdr` settings, and no longer open a provider that was limited to public requests. This fault was only on `main`, never in an npm release. If you ran either command from `main`, check `data_retention`, `enforce_zdr`, and `public_only` in your `config.json`, because updating does not restore them.
 - `services enable openrouter-free`, `groq-free`, and `nvidia-nim` now refuse to run over an entry whose model is not marked free, and `services disable` now changes only `enabled` in a cloud provider's entry while keeping the $0 spend lock when no paid provider is left. This fault was only on `main`, never in an npm release. If you ran these commands from `main`, check `cost_tier` and `frontier_cost_tier` in your `config.json`.
 - Check any `cloud_providers` entry marked `"free"` in your `config.json`. A `"free"` mark now applies only to the exact model names written in the entry, so name both `model` and `frontier_model` if you use a free tier. Entries marked `"free"` that resolve to default models, environment overrides, or retired-model redirects are skipped with a warning and never dispatched as paid, even when paid use is switched on. Updating does not rewrite existing `config.json` entries.
+- On Windows, the file path guard now resolves every path to its full long name before it checks it, for files, folders, and images.
 - `cache_ram_mib: -1` (no limit) now reaches `llama-server` when `parallel` is 2 or more, and `kv_unified: false` stops `parallel` from adding `--kv-unified`.
 - The compact `fusion_status` reply now stays under 4 KB when memory is low, the PC is on battery, or model names are long. It leaves out the oldest `recent_tasks` rows, then the least-used `by_model` rows, until it fits. It drops the last row of each only when many services are on. A very long list of backends or adapters can still go over. The totals still count them, and `verbose: true` replies are unchanged.
 - The privacy page now lists the short-lived `llama-server-<port>.lock` file, which Fusion Bridge has written since v2.4.0.

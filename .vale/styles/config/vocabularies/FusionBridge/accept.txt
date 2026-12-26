@@ -86,3 +86,14 @@ cacheControl
 start_lock
 KV
 offload
+Qwen4
+ThinkingCap
+Glimmer
+Engram
+NemoChonk
+OpenMDW
+Strata
+Adreno
+dflash2
+ubatch
+repack

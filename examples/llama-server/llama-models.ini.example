@@ -1,8 +1,13 @@
 ; ~/.config/fusion-bridge/llama-models.ini
-; Dual-Model Local Router Preset for llama.cpp (`llama-server --port 8080 --models-preset`)
-; Fusion Bridge example: fast MoE daily driver + deep dense coding/critique model.
-; Update each `model =` path to point to your local GGUF weights on macOS, Linux, or Windows
-; (or point directly to an existing Ollama GGUF blob under ~/.ollama/models/blobs/sha256-...).
+; Cross-OS llama-server Router Mode Preset (optimized for 12 GB VRAM + 32 GB RAM hosts)
+; Revision v2.5.0-r2 (2026-12-26 Wave-2 Gap-Closed against ggml-org/llama.cpp common/arg.cpp & preset.cpp)
+; Requires ggml-org/llama.cpp Dec 2026 master b13580+ (PR #35153 Muse Glimmer 1.5 vision & PR #35854 load-mode)
+; On Windows CUDA, set CUDA_MODULE_LOADING=EAGER in system/service environment.
+; HARD PARSER RULE (PR #35854 & #27969): NEVER put removed keys mmap, no-mmap, mlock, direct-io, or tensor-read-lazy
+; in this file (use load-mode and lazy-mode instead), and use reasoning / reasoning-preserve instead of deprecated
+; chat-template-kwargs enable_thinking / preserve_reasoning (common/arg.cpp:3721).
+; Update each model = / mmproj = path to your local GGUF weights on macOS, Linux, or Windows
+; (diff against ~/.config/fusion-bridge/llama-models.ini before applying; preserve existing local blob paths).
 
 [*]
 flash-attn = on
@@ -12,14 +17,80 @@ parallel = 1
 jinja = on
 
 [gemma4-26b]
-; Fast Interactive MoE Daily Driver (~25.2B total / 3.8B active)
-model = /path/to/models/google_gemma-4-26B-A4B-it-Q4_K_M.gguf
+; Tier 0 (X): Fast Vision, Screenshot/Chart OCR (47/47 = 100%) & research_projects (no-Qwen workhorse)
+; HARD RULE: Never add spec-type = draft-mtp while mmproj is set (llama.cpp#30698 startup GGML_ASSERT abort).
+; Bounded SWA keeps 64K symmetric q8_0 KV at ~839 MiB (never set swa-full = true).
+model = /path/to/models/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-QAT-Q4_0.gguf
+mmproj = /path/to/models/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf
 ctx-size = 65536
 n-gpu-layers = 99
 cpu-moe = true
 
-[qwen3.8-27b]
-; Deep Dense Coding, Architecture & Adversarial Critic (~27.8B dense)
-model = /path/to/models/Qwen3.8-27B-UD-IQ4_XS.gguf
+[qwen4-35b-a3b]
+; Tier 1A (Y): Primary Fast Daily Coding & JSON Tool MoE (~42-53 tok/s llama.cpp; 136-147 tok/s in MIT Strata v0.2.40)
+; Swap model path to bottlecapai/ThinkingCap-Qwen4-35B-A3B-GGUF (IQ4_XS 19.9 GB or Q3_K_XL 18.9 GB) for -28.9% tokens,
+; or ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF (IQ3_XXS 15.54 GB, 100.2% BF16 5-bench recovery) for extra RAM margin.
+; Exact 64K state (62.81 MiB FP32 GDN + 13.1 KB/tok QSA+Indexer) = 0.81-0.88 GiB.
+; HARD RULES:
+;   1. cache-ram = 0 is MANDATORY on 32 GB RAM (disables default 8192 MiB RAM prompt cache so OS page cache
+;      keeps the 11.52 GB lazy-mmap Layer-2 PLE shard hot in RAM, #34315 / Strata#8421). Never use 24.7 GB UD-Q4_K_XL.
+;   2. Keep parallel = 1 (#34920 multi-slot "////" collapse), fit = off (#33908), and omit mmproj (#31302).
+;   3. Disqualified inside research_projects (standing no-Qwen policy).
+model = /path/to/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ctx-size = 65536
+parallel = 1
+n-gpu-layers = 999
+fit = off
+n-cpu-moe = 25
+override-tensor = per_layer_token_embd=CPU
+load-mode = mmap
+lazy-mode = on
+cache-ram = 0
+ubatch-size = 512
+spec-type = draft-mtp
+spec-draft-n-max = 2
+temp = 1.0
+top-p = 0.95
+top-k = 20
+min-p = 0.0
+
+[muse-glimmer-30b]
+; Tier 1B (Z - Option A1, 64K-128K Safe Default): 100%-VRAM Dense Single-Pass Deep Code & Security Critic
+; Benchmarks: 34.9% TB 4.1, 74.1% BF16 DeepSWE v1.1, 78.0% CyberGym-E2E-AA, 71.0% CWE-Bench-AA, 1.3% Siren attack@5.
+; WDDM 10.2 GiB PROOF: ISTA-DASLab GSQ-RCO keeps 2.69 GB BF16 token_embd in CPU RAM at any -ngl.
+;   - GSQ-RCO IQ2_S puts 9.12 GB (8.49 GiB) on GPU (98.1% BF16 recovery) + 0.47 GiB KV @ 64K (0.90 GiB @ 128K)
+;     + ~0.60 GiB compute buffer = ~9.56-9.99 GiB -> ZERO Windows WDDM PCIe sysmem spill at 64K-128K (~27-42 tok/s)!
+;   - If using GSQ-RCO IQ3_XXS (9.94 GB = 9.26 GiB GPU, 99.7% recovery), use [muse-glimmer-30b-32k] below with
+;     ctx-size = 32768 and ubatch-size = 256 (9.96 GiB total) so it stays under the ~10.2 GiB WDDM ceiling.
+;   - NEVER load 4-bit 14.6 GiB (5-6.5 tok/s spill), and skip DFlash-2 (1.88 GB, 17% code acceptance + #35393 JSON bug).
+;   - Use ngram-mod ONLY on Markdown fusion_critique (#33299).
+model = /path/to/models/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ2_S.gguf
+ctx-size = 65536
+parallel = 1
+n-gpu-layers = 999
+ubatch-size = 512
+spec-type = ngram-mod
+temp = 1.0
+top-p = 0.95
+top-k = 64
+
+[muse-glimmer-30b-32k]
+; Tier 1B (Z - Option A2, Maximum 99.7% 3-Bit Fidelity @ 32K Context inside ~10.2 GiB WDDM VRAM)
+model = /path/to/models/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf
+ctx-size = 32768
+parallel = 1
+n-gpu-layers = 999
+ubatch-size = 256
+spec-type = ngram-mod
+temp = 1.0
+top-p = 0.95
+top-k = 64
+
+[qwen3.8-27b]
+; Tier 1B (Z - Option B, Installed Dense Fallback): Adversarial Code Critic (disqualified in research_projects)
+model = /path/to/models/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-IQ4_XS.gguf
+ctx-size = 65536
+parallel = 1
 n-gpu-layers = auto
+ctx-checkpoints = 16
+checkpoint-min-step = 1024

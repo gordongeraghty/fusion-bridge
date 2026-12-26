@@ -23,15 +23,58 @@ import {
   MAGNITUDE_MAX_INPUT_TOKENS,
   packRequestContext,
 } from "./pack.mjs";
-import { applyModelPolicyRedirects, isModelDisqualifiedByPolicy } from "./routing_policy.mjs";
+import {
+  applyModelPolicyRedirects,
+  DEFAULT_ROUTING_POLICY,
+  getLocalRunawayTokenCeiling,
+  isModelDisallowedByRepoPolicy,
+  isModelDisqualifiedByPolicy,
+} from "./routing_policy.mjs";
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
 const COST_ORDER = { free: 0, low: 1, frontier: 2 };
 const MUSE_GLIMMER_RE = /muse[-_ ]?glimmer(?:[-_ ]?1\.5)?[-_ ]?30b/i;
+const MUSE_GLIMMER_3BIT_RE = /iq2_s|iq3_xxs/i;
+const MUSE_GLIMMER_IQ2_S_RE = /iq2_s/i;
+const MUSE_GLIMMER_4BIT_RE = /(?:^|[-_.])(?:ud-)?i?q4_[a-z0-9_]+/i;
+const MUSE_GLIMMER_IQ2_S_VRAM_MIB = 8694;
+const MUSE_GLIMMER_4BIT_VRAM_MIB = 14950;
 const MUSE_GLIMMER_IQ3_XXS_VRAM_MIB = 10763;
+const QWEN4_CODING_RE = /qwen4[-_ ]?35b|thinkingcap[-_ ]?qwen4/i;
+const GEMMA_MODEL_RE = /gemma[-_ ]?4/i;
+const QWEN38_MODEL_RE = /qwen3\.8/i;
 
 export function isMuseGlimmerModel(modelName) {
   return MUSE_GLIMMER_RE.test(String(modelName || ""));
+}
+
+export function isQwen4CodingModel(modelName) {
+  return QWEN4_CODING_RE.test(String(modelName || ""));
+}
+
+export function isGemmaModel(modelName) {
+  return GEMMA_MODEL_RE.test(String(modelName || ""));
+}
+
+export function isQwen38Model(modelName) {
+  return QWEN38_MODEL_RE.test(String(modelName || ""));
+}
+
+export function isStrataBackend(backendCfg = {}) {
+  const kind = String(backendCfg?.backend || backendCfg?.id || "").toLowerCase();
+  if (kind === "strata") return true;
+  try {
+    const parsed = new URL(backendCfg?.base_url || "");
+    return (
+      isLoopbackUrl(backendCfg.base_url) &&
+      parsed.port === "8080" &&
+      /strata/i.test(
+        `${backendCfg?.id || ""} ${backendCfg?.backend || ""} ${backendCfg?.label || ""} ${backendCfg?.name || ""}`
+      )
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function isNgramModOnlySpec(specType) {
@@ -168,11 +211,13 @@ export function buildCandidateDescriptors({
       }
     }
 
-    const provider = isLlamaServerBackend(backend)
-      ? "llama-server"
-      : isOllamaBackend(backend)
-        ? "ollama"
-        : backend.backend || "openai";
+    const provider = isStrataBackend(backend)
+      ? "strata"
+      : isLlamaServerBackend(backend)
+        ? "llama-server"
+        : isOllamaBackend(backend)
+          ? "ollama"
+          : backend.backend || "openai";
 
     const preset =
       provider === "llama-server" && backend.llama_models_preset
@@ -205,8 +250,13 @@ export function buildCandidateDescriptors({
         tier === "fast"
           ? backend.fast_vram_mib ?? backend.vram_mib
           : backend.deep_vram_mib ?? backend.vram_mib;
+      const defaultGlimmerVram = MUSE_GLIMMER_IQ2_S_RE.test(modelName)
+        ? MUSE_GLIMMER_IQ2_S_VRAM_MIB
+        : MUSE_GLIMMER_4BIT_RE.test(modelName)
+          ? MUSE_GLIMMER_4BIT_VRAM_MIB
+          : MUSE_GLIMMER_IQ3_XXS_VRAM_MIB;
       const resolvedVram =
-        Number(tierVram ?? meta?.vram_mib) || (isGlimmer ? MUSE_GLIMMER_IQ3_XXS_VRAM_MIB : undefined);
+        Number(tierVram ?? meta?.vram_mib) || (isGlimmer ? defaultGlimmerVram : undefined);
       const modalities = inferModalities(modelName, meta, { provider, presetSection });
       const specType = String(presetSection?.spec_type ?? meta?.spec_type ?? backend.spec_type ?? "").trim();
       const visionNote =
@@ -257,6 +307,15 @@ export function buildCandidateDescriptors({
       );
       for (const glimmerId of extraDeepIds) {
         addLocalCandidate("deep", glimmerId, `${backend.id}:deep:${glimmerId}`);
+      }
+    }
+
+    if (provider === "llama-server" || provider === "strata") {
+      const extraQwen4Ids = new Set(
+        modelIds.filter((id) => isQwen4CodingModel(id) && id !== deepModel && id !== fastModel)
+      );
+      for (const qwen4Id of extraQwen4Ids) {
+        addLocalCandidate("fast", qwen4Id, `${backend.id}:fast:${qwen4Id}`);
       }
     }
   }
@@ -394,6 +453,8 @@ export function filterEligibleCandidates({
   targetLocality = "auto",
   requestedBackendId = null,
   config = {},
+  noQwen,
+  disallowModelFamilies,
   hardware = null,
   ledger = null,
   localManager = null,
@@ -402,6 +463,9 @@ export function filterEligibleCandidates({
 } = {}) {
   const airlockImpl = deps.evaluateAirlock || evaluateAirlock;
   const headroomImpl = deps.checkHardwareHeadroom || checkHardwareHeadroom;
+  const effectiveNoQwen =
+    noQwen !== undefined ? Boolean(noQwen) : Boolean(config.no_qwen);
+  const effectiveDisallowFamilies = disallowModelFamilies;
   const managedState =
     typeof localManager?.getManagedState === "function"
       ? localManager.getManagedState()
@@ -439,6 +503,18 @@ export function filterEligibleCandidates({
     }
 
     const estPayloadTokens = Math.ceil(Math.max(0, Number(estimatedInputChars) || 0) / 4);
+    const repoDisallowed = isModelDisallowedByRepoPolicy(candidate.model, {
+      noQwen: effectiveNoQwen,
+      disallowFamilies: effectiveDisallowFamilies,
+    });
+    if (repoDisallowed.disallowed) {
+      rejected.push({
+        candidate_id: candidate.candidate_id,
+        reason: repoDisallowed.reason,
+        code: repoDisallowed.code,
+      });
+      continue;
+    }
     const policyDisq = isModelDisqualifiedByPolicy(candidate.model, estPayloadTokens, config.routing_policy);
     if (policyDisq.disqualified) {
       rejected.push({ candidate_id: candidate.candidate_id, reason: policyDisq.reason, code: policyDisq.code });
@@ -707,6 +783,10 @@ export function buildEscalationPlan(
     roleBinding = null,
     fallbackBinding = null,
     hasJsonTools = false,
+    hasImages = false,
+    noQwen = false,
+    toolName = "fusion_delegate",
+    isCodeOrToolWorkload = false,
   } = {}
 ) {
   const minRank = TIER_ORDER[effectiveTier] ?? 0;
@@ -722,6 +802,46 @@ export function buildEscalationPlan(
     if (spec === "draft-mtp") return 0;
     if (!isNgramModOnlySpec(spec)) return 1;
     return 2;
+  };
+
+  const isCritiqueOrDeepText =
+    toolName === "fusion_critique" || (effectiveTier === "deep" && !hasImages && !hasJsonTools);
+
+  const localWorkloadRank = (c) => {
+    const model = String(c?.model || "");
+    const hasVision = Array.isArray(c?.modalities) && c.modalities.includes("image");
+    if (noQwen === true) {
+      if (toolName === "fusion_critique" || effectiveTier === "deep") {
+        if (isMuseGlimmerModel(model)) return 0;
+        if (isGemmaModel(model)) return 1;
+        return 2;
+      }
+      if (isGemmaModel(model)) return 0;
+      return 1;
+    }
+    // X: multimodal / vision requests prefer Gemma 4 with image modality
+    if (hasImages) {
+      if (isGemmaModel(model) && hasVision) return 0;
+      if (hasVision) return 1;
+      return 2;
+    }
+    // Z: critique or deep non-vision non-tool runs prefer 3-bit Muse Glimmer; Qwen3.8 and non-3-bit Glimmer tie to preserve natural order
+    if (isCritiqueOrDeepText) {
+      if (isMuseGlimmerModel(model) && MUSE_GLIMMER_3BIT_RE.test(model)) return 0;
+      if (isQwen38Model(model) || isMuseGlimmerModel(model)) return 1;
+      if (isQwen4CodingModel(model)) return 3;
+      if (isGemmaModel(model)) return 5;
+      return 4;
+    }
+    // Y: coding or JSON-tool workloads prefer Qwen4 / ThinkingCap-Qwen4
+    if (isCodeOrToolWorkload || hasJsonTools) {
+      if (isQwen4CodingModel(model)) return 0;
+      if (isQwen38Model(model)) return 1;
+      if (isMuseGlimmerModel(model)) return 2;
+      if (isGemmaModel(model)) return 4;
+      return 3;
+    }
+    return 0;
   };
 
   pool.sort((a, b) => {
@@ -745,6 +865,10 @@ export function buildEscalationPlan(
     if (hasJsonTools) {
       const specDiff = toolSpecRank(a) - toolSpecRank(b);
       if (specDiff !== 0) return specDiff;
+    }
+    if (a.locality === "local" && b.locality === "local") {
+      const workloadDiff = localWorkloadRank(a) - localWorkloadRank(b);
+      if (workloadDiff !== 0) return workloadDiff;
     }
     return 0;
   });
@@ -802,6 +926,11 @@ export async function routeAndExecute(request, runtime = {}) {
     temperature = 0.1,
     responseFormat = null,
     filePathsCount = 0,
+    filePaths = [],
+    untrustedPromptCues = 0,
+    noQwen: reqNoQwen,
+    disallowModelFamilies: reqDisallowFamilies,
+    isCodeOrToolWorkload: reqIsCodeOrToolWorkload,
     accept = "",
     constraints = [],
     lenses = [],
@@ -826,6 +955,9 @@ export async function routeAndExecute(request, runtime = {}) {
     env = process.env,
     deps = {},
   } = runtime;
+
+  const effectiveNoQwen =
+    reqNoQwen !== undefined ? Boolean(reqNoQwen) : Boolean(config.no_qwen);
 
   const activeSessionId = sessionId ?? runtime.sessionId ?? null;
   const redactImpl = deps.redactSensitiveContent || redactSensitiveContent;
@@ -906,6 +1038,8 @@ export async function routeAndExecute(request, runtime = {}) {
     targetLocality,
     requestedBackendId: backendId,
     config,
+    noQwen: reqNoQwen,
+    disallowModelFamilies: reqDisallowFamilies,
     hardware,
     ledger,
     localManager,
@@ -962,6 +1096,9 @@ export async function routeAndExecute(request, runtime = {}) {
     payloadTokens,
     content,
     filePathsCount,
+    filePaths,
+    untrustedPromptCues,
+    routingPolicy: config.routing_policy || DEFAULT_ROUTING_POLICY,
     accept,
     constraints,
     lenses,
@@ -995,6 +1132,13 @@ export async function routeAndExecute(request, runtime = {}) {
         roles: config.roles,
       });
   const hasJsonTools = Boolean(rawHasJsonTools || (Array.isArray(tools) && tools.length > 0));
+  const isCodeOrToolWorkload = Boolean(
+    reqIsCodeOrToolWorkload !== undefined
+      ? reqIsCodeOrToolWorkload
+      : hasJsonTools ||
+        (Array.isArray(filePaths) && filePaths.length > 0) ||
+        /^diff --git\s+/m.test(String(content || ""))
+  );
   const plan = buildEscalationPlan(eligible, floorDecision.effectiveTier, {
     escalate: allowEscalation,
     maxEscalations: effectiveMaxEscalations,
@@ -1002,6 +1146,10 @@ export async function routeAndExecute(request, runtime = {}) {
     roleBinding,
     fallbackBinding,
     hasJsonTools,
+    hasImages,
+    noQwen: effectiveNoQwen,
+    toolName,
+    isCodeOrToolWorkload,
   });
 
   // When modelOverride names an eligible candidate, promote it to the front so its configured tier label is preserved
@@ -1038,6 +1186,10 @@ export async function routeAndExecute(request, runtime = {}) {
           roleBinding,
           fallbackBinding,
           hasJsonTools,
+          hasImages,
+          noQwen: effectiveNoQwen,
+          toolName,
+          isCodeOrToolWorkload,
         })
           .slice(1)
           .filter(
@@ -1086,6 +1238,15 @@ export async function routeAndExecute(request, runtime = {}) {
       throw overrideErr;
     }
     const activeModel = overrideRequested ? modelOverride.trim() : candidate.model;
+    const modelPolicy = { noQwen: effectiveNoQwen, disallowFamilies: reqDisallowFamilies };
+    if (overrideRequested) {
+      const blocked = isModelDisallowedByRepoPolicy(activeModel, modelPolicy);
+      if (blocked.disallowed) {
+        const policyErr = new Error(blocked.reason);
+        policyErr.code = blocked.code;
+        throw policyErr;
+      }
+    }
 
     if (
       attemptIdx > 0 &&
@@ -1138,27 +1299,27 @@ export async function routeAndExecute(request, runtime = {}) {
       keptFiles: packedRes.keptFiles,
     };
 
-    // Two-way indirect prompt-injection fencing (G8) on untrusted content/context
+    // Two-way indirect prompt-injection fencing (G8) with static prefix ahead of volatile task tail
     const parts = [];
     const warnings = [];
-    if (packedRes.task) {
-      parts.push(`## Task\n${packedRes.task}`);
+    if (packedRes.content) {
+      const fencedBody = wrapImpl(packedRes.content, { label: "UNTRUSTED_CONTENT" });
+      if (fencedBody.systemWarning) warnings.push(fencedBody.systemWarning);
+      parts.push(`## Content\n${fencedBody.fencedText}`);
     }
     if (packedRes.context) {
       const fencedCtx = wrapImpl(packedRes.context, { label: "UNTRUSTED_CONTEXT" });
       if (fencedCtx.systemWarning) warnings.push(fencedCtx.systemWarning);
       parts.push(`## Context\n${fencedCtx.fencedText}`);
     }
-    if (packedRes.content) {
-      const fencedBody = wrapImpl(packedRes.content, { label: "UNTRUSTED_CONTENT" });
-      if (fencedBody.systemWarning) warnings.push(fencedBody.systemWarning);
-      parts.push(`## Content\n${fencedBody.fencedText}`);
+    if (packedRes.task) {
+      parts.push(`## Task\n${packedRes.task}`);
     }
 
     const finalSystemPrompt = [effSystemPrompt, ...new Set(warnings)].filter(Boolean).join("\n\n");
     const finalUserPrompt = parts.join("\n\n");
 
-    const isPaidCandidate = candidate.cost_tier !== "free";
+    const isPaidCandidate = candidate.locality !== "local" && candidate.cost_tier !== "free";
     const intendedTier = floorDecision.contextFloorBumped
       ? floorDecision.effectiveTier
       : difficulty.recommendedTier;
@@ -1172,18 +1333,23 @@ export async function routeAndExecute(request, runtime = {}) {
     });
     const hasCallerMaxTokens =
       typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0;
+    const candidateRunawayCap =
+      !hasCallerMaxTokens && candidate.locality === "local"
+        ? getLocalRunawayTokenCeiling(activeModel, config.routing_policy)
+        : null;
     let candidateOpenAIEffort = openaiPlan ? openaiPlan.effort : null;
     let candidateMaxTokens = hasCallerMaxTokens
       ? maxTokens
-      : openaiPlan
-        ? openaiPlan.maxTokens
-        : candidate.locality === "cloud"
-          ? 4096
-          : 2048;
+      : isPaidCandidate
+        ? (openaiPlan ? openaiPlan.maxTokens : 4096)
+        : (candidateRunawayCap ?? undefined);
     const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
     const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
     let candidateTimeoutMs =
-      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
+      !hasCustomTimeoutMs &&
+      openaiPlan &&
+      openaiPlan.timeoutMs > baseTimeoutMs &&
+      (!isPaidCandidate || candidateMaxTokens >= 16000)
         ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
         : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
@@ -1263,7 +1429,11 @@ export async function routeAndExecute(request, runtime = {}) {
             apiKey: candidate.api_key,
             model: activeModel,
             // A caller-supplied model override never silently falls back to a different model.
-            fallbackModel: activeModel === candidate.model ? candidate.fallback_model : "",
+            fallbackModel:
+              activeModel === candidate.model &&
+              !isModelDisallowedByRepoPolicy(candidate.fallback_model, modelPolicy).disallowed
+                ? candidate.fallback_model
+                : "",
             fallbackCostTier: candidate.fallback_cost_tier ?? null,
             systemPrompt: finalSystemPrompt,
             userPrompt: finalUserPrompt,
@@ -1274,7 +1444,10 @@ export async function routeAndExecute(request, runtime = {}) {
             enforceZdr: Boolean(candidate.enforce_zdr),
             tier: candidate.tier,
             timeoutMs: candidateTimeoutMs,
-            ...(hasCallerMaxTokens || openaiPlan ? { maxTokens: candidateMaxTokens } : {}),
+            ...(hasCallerMaxTokens || (isPaidCandidate && openaiPlan) || candidateRunawayCap
+              ? { maxTokens: candidateMaxTokens }
+              : {}),
+            ...(config.routing_policy ? { routingPolicy: config.routing_policy } : {}),
             maxCostUsd: effectiveMaxCost,
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,

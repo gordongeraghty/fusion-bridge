@@ -1,4 +1,8 @@
+import { DEFAULT_ROUTING_POLICY } from "./routing_policy.mjs";
+
 const DIFF_FILE_LINE_RE = /^diff --git\s+/gm;
+const JS_STACK_FRAME_RE = /^\s*at\s+\S+\s+\(/gm;
+const PY_STACK_FRAME_RE = /^\s*File ".+", line \d+/gm;
 
 /**
  * Pure, deterministic structural + ledger-telemetry difficulty grader.
@@ -12,6 +16,9 @@ export function gradeRequestDifficulty({
   payloadTokens = 0,
   content = "",
   filePathsCount = 0,
+  filePaths = [],
+  untrustedPromptCues = 0,
+  routingPolicy = null,
   accept = "",
   constraints = [],
   lenses = [],
@@ -78,25 +85,99 @@ export function gradeRequestDifficulty({
   }
 
   // 6. Rolling in-memory ledger reliability telemetry (only after >= 5 samples)
+  let rel = null;
   if (ledger && typeof ledger.getModelReliability === "function" && fastCandidates.length > 0) {
     const primaryFast = fastCandidates[0];
-    const rel = ledger.getModelReliability(toolName, primaryFast.backend_id, primaryFast.model);
+    rel = ledger.getModelReliability(toolName, primaryFast.backend_id, primaryFast.model);
     if (rel && rel.total >= 5 && rel.issueRate >= 0.4) {
       score += 2;
       reasons.push(`fast_telemetry_issue_rate(${rel.issueRate})`);
     }
   }
 
-  if (score >= 2) {
+  // Zone-T uses trusted caller filePaths and ledger reliability only; untrusted content cues stay clamped in Zone-U.
+  const editedPathSet = new Set();
+  if (Array.isArray(filePaths)) {
+    for (const fp of filePaths) {
+      if (typeof fp === "string" && fp.trim()) editedPathSet.add(fp.trim());
+    }
+  }
+  const editedPaths = [...editedPathSet];
+
+  const parentDirs = new Set();
+  for (const p of editedPaths) {
+    const normalized = p.replace(/\\/g, "/");
+    const slashIdx = normalized.lastIndexOf("/");
+    parentDirs.add(slashIdx === -1 ? "." : normalized.slice(0, slashIdx) || "/");
+  }
+  const dirHunkScatter = parentDirs.size >= 2 ? parentDirs.size : 0;
+
+  const trustedBoundaryTokens =
+    constraintCount + (hasAccept ? 1 : 0) + (toolName === "fusion_critique" && lensCount >= 2 ? lensCount : 0);
+
+  let forgedContentHits = 0;
+  if (typeof content === "string" && content.length > 0) {
+    if (diffFileCount > 0 && diffFileCount < 4) {
+      forgedContentHits += diffFileCount;
+    }
+    const jsFrames = content.match(JS_STACK_FRAME_RE);
+    const pyFrames = content.match(PY_STACK_FRAME_RE);
+    forgedContentHits += (jsFrames ? jsFrames.length : 0) + (pyFrames ? pyFrames.length : 0);
+  }
+  const effectiveUntrustedCues = Math.max(0, Number(untrustedPromptCues) || 0) + forgedContentHits;
+
+  const effectiveTrajectoryShift =
+    rel && rel.total >= 5 && rel.issueRate >= 0.4 ? rel.issueRate * 2 : 0;
+
+  const defaultCascade = DEFAULT_ROUTING_POLICY.cascade_routing;
+  const policyCascade = routingPolicy?.cascade_routing;
+  const cascadeCfg = {
+    untrusted_zone_u_clamp: Array.isArray(policyCascade?.untrusted_zone_u_clamp)
+      ? policyCascade.untrusted_zone_u_clamp
+      : defaultCascade.untrusted_zone_u_clamp,
+    typescript_monorepo_bias:
+      policyCascade?.typescript_monorepo_bias ?? defaultCascade.typescript_monorepo_bias,
+  };
+
+  const typing = detectStaticTypingFromPaths(editedPaths);
+  let typedBonus = 0;
+  if (typing.staticTyped && typing.typedFileCount >= 2) {
+    typedBonus = Number(cascadeCfg.typescript_monorepo_bias) || 0;
+    reasons.push(`typed_monorepo(${typing.typedFileCount})`);
+  }
+
+  const zoneTU = scoreZoneTUEscalation({
+    dirHunkScatter,
+    trustedBoundaryTokens,
+    trajectoryShift: effectiveTrajectoryShift,
+    untrustedPromptCues: effectiveUntrustedCues,
+    typedBonus,
+    zoneUClamp: cascadeCfg.untrusted_zone_u_clamp,
+  });
+
+  const cascade = {
+    zoneT: zoneTU.zoneT,
+    zoneUClamped: zoneTU.zoneUClamped,
+    logOdds: zoneTU.logOdds,
+    staticTyped: typing.staticTyped,
+    typedFileCount: typing.typedFileCount,
+  };
+
+  if (score >= 2 || zoneTU.escalate) {
+    if (score < 2 && zoneTU.escalate && !reasons.includes("zone_tu")) {
+      reasons.push("zone_tu");
+    }
     return {
       recommendedTier: "deep",
       routingReason: `auto_deep:${reasons.join("+")}`,
+      cascade,
     };
   }
 
   return {
     recommendedTier: "fast",
     routingReason: reasons.length > 0 ? `auto_fast:${reasons.join("+")}` : "auto_fast_default",
+    cascade,
   };
 }
 
@@ -161,9 +242,16 @@ export function scoreZoneTUEscalation({
   stackTraceDepth = 0,
   trajectoryShift = 0,
   untrustedPromptCues = 0,
+  typedBonus = 0,
+  zoneUClamp = [0.0, 0.45],
   beta0 = -2.35,
   thresholdLogOdds = 0.0,
 } = {}) {
+  const rawMin = Array.isArray(zoneUClamp) ? Number(zoneUClamp[0]) : 0.0;
+  const rawMax = Array.isArray(zoneUClamp) ? Number(zoneUClamp[1]) : 0.45;
+  const clampMin = Number.isFinite(rawMin) ? Math.min(0.45, Math.max(0.0, rawMin)) : 0.0;
+  const clampMax = Number.isFinite(rawMax) ? Math.min(0.45, Math.max(clampMin, rawMax)) : 0.45;
+  const typedBonusVal = Math.max(0, Number(typedBonus) || 0);
   const zoneT =
     1.55 * Math.log1p(Math.max(0, Number(dirHunkScatter) || 0)) +
     1.30 * Math.log1p(Math.max(0, Number(nestingBranchDelta) || 0)) +
@@ -171,10 +259,10 @@ export function scoreZoneTUEscalation({
     1.20 * Math.log1p(Math.max(0, Number(stackTraceDepth) || 0)) +
     1.65 * Math.log1p(Math.max(0, Number(trajectoryShift) || 0));
   const zoneUClamped = Math.min(
-    0.45,
-    Math.max(0, 0.65 * Math.log1p(Math.max(0, Number(untrustedPromptCues) || 0)))
+    clampMax,
+    Math.max(clampMin, 0.65 * Math.log1p(Math.max(0, Number(untrustedPromptCues) || 0)))
   );
-  const logOdds = beta0 + zoneT + zoneUClamped;
+  const logOdds = beta0 + zoneT + typedBonusVal + zoneUClamped;
   const probability = 1 / (1 + Math.exp(-logOdds));
   return {
     logOdds,

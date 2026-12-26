@@ -887,6 +887,10 @@ export function validateConfig(raw = {}) {
   const maxGpuUtilPct = raw.max_gpu_util_pct ?? DEFAULT_CONFIG.max_gpu_util_pct;
   const timeoutMs = raw.timeout_ms ?? DEFAULT_CONFIG.timeout_ms;
   const maxEscalations = raw.max_escalations ?? DEFAULT_CONFIG.max_escalations;
+  const hasNoQwen = raw.no_qwen !== undefined;
+  if (hasNoQwen && typeof raw.no_qwen !== "boolean") {
+    errors.push('"no_qwen" must be a boolean.');
+  }
 
   if (typeof privacyMode !== "string" || !PRIVACY_MODES.includes(privacyMode)) {
     errors.push(`"privacy_mode" must be one of: ${PRIVACY_MODES.join(", ")}.`);
@@ -1021,6 +1025,7 @@ export function validateConfig(raw = {}) {
     custom_presets: normalizedCustomPresets,
     adapters: normalizedAdapters,
     ...(roles !== undefined ? { roles } : {}),
+    ...(typeof raw.no_qwen === "boolean" ? { no_qwen: raw.no_qwen } : {}),
   };
 
   attachSkippedFreeSlots(config, skippedSlots);
