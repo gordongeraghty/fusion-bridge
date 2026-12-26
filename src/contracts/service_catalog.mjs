@@ -453,45 +453,47 @@ export function applyServiceBrickToggle(
       prev.frontier_cost_tier,
       prevTier === "free" ? "free" : "frontier"
     );
-    const hasExplicitModel = typeof prev.model === "string" && prev.model.trim().length > 0;
-    if (!isFree && prevTier === "free" && !hasExplicitModel) {
-      return {
-        ok: false,
-        errors: [
-          `cloud_providers.${providerKey} is marked cost_tier="free" with a blank model, so ${brick.id} will not substitute its paid default model (${brick.model}). Set an explicit model, or change cost_tier before enabling.`,
-        ],
-        warnings,
-        changed: [],
-        config: null,
-      };
+    if (!isFree && !prev.model && prevTier === "free") {
+      warnings.push(
+        `cloud_providers.${providerKey} was marked free but named no model, so it now uses ${brick.model}, which is paid. To use a free model, set model and cost_tier in config.json.`
+      );
     }
-    if (!isFree && prevFrontierTier === "free" && prev.frontier_model === undefined && brick.frontier_model) {
-      return {
-        ok: false,
-        errors: [
-          `cloud_providers.${providerKey} has a free frontier tier with no frontier_model set, so ${brick.id} will not substitute its paid default frontier_model (${brick.frontier_model}). Set frontier_model explicitly (or ""), or change frontier_cost_tier before enabling.`,
-        ],
-        warnings,
-        changed: [],
-        config: null,
-      };
-    }
+    const prevRetention =
+      typeof prev.data_retention === "string" ? prev.data_retention.trim().toLowerCase() : "";
+    const preserveFreePublicOnly =
+      !isFree &&
+      prevTier === "free" &&
+      prev.public_only === undefined &&
+      prevRetention !== "zdr" &&
+      prevRetention !== "no_training";
 
     next.cloud_providers[providerKey] = {
       // Start from the user's entry, then apply the service's own rules.
       ...prev,
       enabled: true,
       base_url: prev.base_url || brick.base_url,
-      model: prev.model || brick.model,
-      frontier_model: prev.frontier_model !== undefined ? prev.frontier_model : brick.frontier_model,
+      // validateConfig fills in a paid service's default models, and never marks them free.
+      model: prev.model || (isFree ? brick.model : undefined),
+      frontier_model:
+        isFree && prev.frontier_model === undefined
+          ? brick.frontier_model
+          : !isFree && !prev.frontier_model && prevFrontierTier === "free"
+            ? undefined
+            : prev.frontier_model,
       api_key_env: prev.api_key_env || brick.api_key_env,
-      cost_tier: isFree ? "free" : prev.cost_tier || brick.cost_tier,
+      cost_tier: isFree
+        ? "free"
+        : !prev.model && prevTier === "free"
+          ? brick.cost_tier
+          : prev.cost_tier || brick.cost_tier,
       frontier_cost_tier: isFree
         ? "free"
-        : prev.frontier_cost_tier || (prevTier === "free" ? "free" : brick.frontier_cost_tier),
+        : !prev.frontier_model && prevFrontierTier === "free"
+          ? brick.frontier_cost_tier
+          : prev.frontier_cost_tier || (prevTier === "free" ? "free" : brick.frontier_cost_tier),
       // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
       // For the others, validateConfig works it out from data_retention and cost_tier if it is not set.
-      ...(isFree ? { public_only: true } : {}),
+      ...(isFree || preserveFreePublicOnly ? { public_only: true } : {}),
     };
 
     enabledAnyCloud = true;

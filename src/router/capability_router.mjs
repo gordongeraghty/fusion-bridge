@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
+import { DEFAULT_CONFIG, getConfigSkippedFreeSlots } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
   parseLlamaModelsPreset,
@@ -122,8 +122,28 @@ export function buildCandidateDescriptors({
   cloudEnvKeys = {},
   env = process.env,
   fsImpl,
+  skipped = null,
 } = {}) {
   const candidates = [];
+  const skippedList = Array.isArray(skipped) ? skipped : [];
+  const seenSkippedIds = new Set(skippedList.map((s) => s?.candidate_id).filter(Boolean));
+  const recordSkipped = (rec) => {
+    if (!rec || !rec.candidate_id || seenSkippedIds.has(rec.candidate_id)) return;
+    seenSkippedIds.add(rec.candidate_id);
+    skippedList.push(rec);
+  };
+  for (const rec of getConfigSkippedFreeSlots(config)) {
+    const providerCfg = config.cloud_providers?.[rec.provider];
+    if (providerCfg?.enabled === true) {
+      recordSkipped({
+        candidate_id: rec.candidate_id,
+        provider: rec.provider,
+        slot: rec.slot,
+        code: rec.code || "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: rec.reason,
+      });
+    }
+  }
   const discoveredList = normalizeDiscoveredEndpoints(discoveredEndpoints);
   const discoveredById = new Map();
   for (const ep of discoveredList) {
@@ -262,15 +282,47 @@ export function buildCandidateDescriptors({
     const publicOnly =
       def.public_only !== undefined ? Boolean(def.public_only) : providerCostTier === "free";
 
-    if (def.model) {
-      const redirectedDeep = applyModelPolicyRedirects(def.model, config.routing_policy).model;
-      const redirectedFrontier = def.frontier_model
-        ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model
-        : "";
+    const deepRedirect = def.model
+      ? applyModelPolicyRedirects(def.model, config.routing_policy)
+      : { model: "", redirectedFrom: null };
+    const frontierRedirect = def.frontier_model
+      ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy)
+      : { model: "", redirectedFrom: null };
+
+    // An entry marked "free" must never pay. Skip redirected slots with a warning instead of
+    // dispatching the replacement model as paid.
+    const deepSkipped = providerCostTier === "free" && Boolean(deepRedirect.redirectedFrom);
+    const frontierSkipped = frontierCostTier === "free" && Boolean(frontierRedirect.redirectedFrom);
+    if (deepSkipped) {
+      recordSkipped({
+        candidate_id: `${providerName}:deep`,
+        provider: providerName,
+        slot: "model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: `Skipping cloud_providers.${providerName}.model ("${deepRedirect.redirectedFrom}"): entry is marked "free", so retired-model redirect to "${deepRedirect.model}" will not be dispatched as paid.`,
+      });
+    }
+    if (frontierSkipped) {
+      recordSkipped({
+        candidate_id: `${providerName}:frontier`,
+        provider: providerName,
+        slot: "frontier_model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: `Skipping cloud_providers.${providerName}.frontier_model ("${frontierRedirect.redirectedFrom}"): entry is marked "free", so retired-model redirect to "${frontierRedirect.model}" will not be dispatched as paid.`,
+      });
+    }
+
+    const effectiveDeepCostTier = providerCostTier;
+    const effectiveFrontierCostTier = frontierCostTier;
+
+    if (def.model && !deepSkipped) {
+      const redirectedDeep = deepRedirect.model;
+      const redirectedFrontier = frontierRedirect.model;
       const canFallbackToFrontier =
+        !frontierSkipped &&
         redirectedFrontier &&
         redirectedFrontier !== redirectedDeep &&
-        costRank(frontierCostTier) <= costRank(providerCostTier);
+        costRank(effectiveFrontierCostTier) <= costRank(effectiveDeepCostTier);
       candidates.push({
         candidate_id: `${providerName}:deep`,
         backend_id: providerName,
@@ -280,10 +332,10 @@ export function buildCandidateDescriptors({
         api_key: apiKey,
         model: redirectedDeep,
         fallback_model: canFallbackToFrontier ? redirectedFrontier : "",
-        fallback_cost_tier: canFallbackToFrontier ? frontierCostTier : "",
+        fallback_cost_tier: canFallbackToFrontier ? effectiveFrontierCostTier : "",
         modalities: inferModalities(redirectedDeep),
         locality: "cloud",
-        cost_tier: providerCostTier,
+        cost_tier: effectiveDeepCostTier,
         public_only: publicOnly,
         data_retention: def.data_retention ?? (publicOnly ? "trains_or_logs" : "no_training"),
         enforce_zdr: Boolean(def.enforce_zdr),
@@ -293,15 +345,14 @@ export function buildCandidateDescriptors({
       });
     }
 
-    if (def.frontier_model) {
-      const redirectedDeep = def.model
-        ? applyModelPolicyRedirects(def.model, config.routing_policy).model
-        : "";
-      const redirectedFrontier = applyModelPolicyRedirects(def.frontier_model, config.routing_policy).model;
+    if (def.frontier_model && !frontierSkipped) {
+      const redirectedDeep = deepRedirect.model;
+      const redirectedFrontier = frontierRedirect.model;
       const canFallbackToDeep =
+        !deepSkipped &&
         redirectedDeep &&
         redirectedDeep !== redirectedFrontier &&
-        costRank(providerCostTier) <= costRank(frontierCostTier);
+        costRank(effectiveDeepCostTier) <= costRank(effectiveFrontierCostTier);
       candidates.push({
         candidate_id: `${providerName}:frontier`,
         backend_id: providerName,
@@ -311,10 +362,10 @@ export function buildCandidateDescriptors({
         api_key: apiKey,
         model: redirectedFrontier,
         fallback_model: canFallbackToDeep ? redirectedDeep : "",
-        fallback_cost_tier: canFallbackToDeep ? providerCostTier : "",
+        fallback_cost_tier: canFallbackToDeep ? effectiveDeepCostTier : "",
         modalities: inferModalities(redirectedFrontier),
         locality: "cloud",
-        cost_tier: frontierCostTier,
+        cost_tier: effectiveFrontierCostTier,
         public_only: publicOnly,
         data_retention: def.data_retention ?? (publicOnly ? "trains_or_logs" : "no_training"),
         enforce_zdr: Boolean(def.enforce_zdr),
@@ -814,9 +865,28 @@ export async function routeAndExecute(request, runtime = {}) {
     : (providedEndpoints ?? (await probeEpImpl(config, { parentSignal: signal, env })));
   const cloudEnvKeys = hasProvidedCandidates ? {} : (providedCloudKeys ?? detectKeysImpl(env));
 
+  const skippedFreeEntries = [];
   const allCandidates = hasProvidedCandidates
     ? runtime.candidates
-    : buildCandidateDescriptors({ config, discoveredEndpoints, cloudEnvKeys, env });
+    : buildCandidateDescriptors({ config, discoveredEndpoints, cloudEnvKeys, env, skipped: skippedFreeEntries });
+  if (hasProvidedCandidates) {
+    for (const rec of getConfigSkippedFreeSlots(config)) {
+      if (config.cloud_providers?.[rec.provider]?.enabled === true) {
+        skippedFreeEntries.push(rec);
+      }
+    }
+  }
+  const routeWarnings = [...new Set(skippedFreeEntries.map((s) => s.reason).filter(Boolean))];
+  const stderrImpl = deps.stderr === undefined ? process.stderr : deps.stderr;
+  if (routeWarnings.length > 0 && stderrImpl && typeof stderrImpl.write === "function") {
+    for (const warningText of routeWarnings) {
+      try {
+        stderrImpl.write(`[fusion-bridge] Warning: ${warningText}\n`);
+      } catch {
+        // Ignore closed stderr stream.
+      }
+    }
+  }
 
   const rawChars =
     String(systemPrompt || "").length +
@@ -843,6 +913,15 @@ export async function routeAndExecute(request, runtime = {}) {
     deps,
   });
 
+  const combinedRejected = [
+    ...skippedFreeEntries.map((s) => ({
+      candidate_id: s.candidate_id,
+      reason: s.reason,
+      code: s.code || "FREE_ENTRY_SKIPPED_PAID_MODEL",
+    })),
+    ...rejected,
+  ];
+
   if (eligible.length === 0) {
     if (ledger) {
       ledger.recordEvent({
@@ -860,14 +939,17 @@ export async function routeAndExecute(request, runtime = {}) {
         secret_blocked: secretBlocked,
       });
     }
-    const reasons = rejected.map((r) => `${r.candidate_id}: ${r.reason}`).join("; ");
+    const reasons = combinedRejected.map((r) => `${r.candidate_id}: ${r.reason}`).join("; ");
     const err = new Error(
       `No eligible backend passed Layer-1 gates${reasons ? ` (${reasons})` : "."}`
     );
     err.code = secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE";
-    err.rejected = rejected;
+    err.rejected = combinedRejected;
     err.secretDetected = secretDetected;
     err.secretBlocked = secretBlocked;
+    if (routeWarnings.length > 0) {
+      err.warnings = routeWarnings;
+    }
     throw err;
   }
 
@@ -1076,7 +1158,7 @@ export async function routeAndExecute(request, runtime = {}) {
     const finalSystemPrompt = [effSystemPrompt, ...new Set(warnings)].filter(Boolean).join("\n\n");
     const finalUserPrompt = parts.join("\n\n");
 
-    const isPaidCandidate = candidate.cost_tier !== "free";
+    const isPaidCandidate = candidate.locality !== "local" && candidate.cost_tier !== "free";
     const intendedTier = floorDecision.contextFloorBumped
       ? floorDecision.effectiveTier
       : difficulty.recommendedTier;
@@ -1093,15 +1175,16 @@ export async function routeAndExecute(request, runtime = {}) {
     let candidateOpenAIEffort = openaiPlan ? openaiPlan.effort : null;
     let candidateMaxTokens = hasCallerMaxTokens
       ? maxTokens
-      : openaiPlan
-        ? openaiPlan.maxTokens
-        : candidate.locality === "cloud"
-          ? 4096
-          : 2048;
+      : isPaidCandidate
+        ? (openaiPlan ? openaiPlan.maxTokens : 4096)
+        : undefined;
     const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
     const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
     let candidateTimeoutMs =
-      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
+      !hasCustomTimeoutMs &&
+      openaiPlan &&
+      openaiPlan.timeoutMs > baseTimeoutMs &&
+      (!isPaidCandidate || candidateMaxTokens >= 16000)
         ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
         : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
@@ -1192,7 +1275,9 @@ export async function routeAndExecute(request, runtime = {}) {
             enforceZdr: Boolean(candidate.enforce_zdr),
             tier: candidate.tier,
             timeoutMs: candidateTimeoutMs,
-            ...(hasCallerMaxTokens || openaiPlan ? { maxTokens: candidateMaxTokens } : {}),
+            ...(hasCallerMaxTokens || (isPaidCandidate && openaiPlan)
+              ? { maxTokens: candidateMaxTokens }
+              : {}),
             maxCostUsd: effectiveMaxCost,
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,
@@ -1369,6 +1454,7 @@ export async function routeAndExecute(request, runtime = {}) {
         latency_ms: res.latencyMs ?? Date.now() - attemptStart,
         fallback_used: Boolean(res.fallbackUsed),
         reasoning_retry_used: Boolean(res.reasoningRetryUsed),
+        ...(routeWarnings.length > 0 ? { warnings: routeWarnings } : {}),
         ...(res.vram_drain_warning ? { vram_drain_warning: res.vram_drain_warning } : {}),
       };
     } catch (err) {
@@ -1463,6 +1549,7 @@ export async function routeAndExecute(request, runtime = {}) {
       secret_detected: secretDetected,
       estimated_cost_usd: cumulativeEstimatedCostUsd,
       latency_ms: lastResult.latencyMs ?? 0,
+      ...(routeWarnings.length > 0 ? { warnings: routeWarnings } : {}),
       ...(lastResult.vram_drain_warning
         ? { vram_drain_warning: lastResult.vram_drain_warning }
         : {}),

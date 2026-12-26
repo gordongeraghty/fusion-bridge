@@ -19,6 +19,26 @@ export const LLAMA_SPEC_TYPES = Object.freeze([
   "draft-dflash2",
 ]);
 
+const CONFIG_SKIPPED_FREE_SLOTS = Symbol.for("fusion-bridge.skipped_free_slots");
+
+export function getConfigSkippedFreeSlots(config) {
+  const list = config && typeof config === "object" ? config[CONFIG_SKIPPED_FREE_SLOTS] : null;
+  return Array.isArray(list) ? list : [];
+}
+
+function attachSkippedFreeSlots(target, records) {
+  if (!target || typeof target !== "object" || !Array.isArray(records) || records.length === 0) {
+    return target;
+  }
+  Object.defineProperty(target, CONFIG_SKIPPED_FREE_SLOTS, {
+    value: records.map((r) => ({ ...r })),
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  return target;
+}
+
 function isOpenRouterBaseUrl(rawUrl) {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
     return false;
@@ -460,7 +480,7 @@ function validateLocalBackends(rawBackends, errors) {
   return normalized;
 }
 
-function validateCloudProviders(rawProviders, errors) {
+function validateCloudProviders(rawProviders, errors, warnings = [], skippedSlots = [], inheritedSkips = []) {
   const defaults = deepClone(DEFAULT_CONFIG.cloud_providers);
   if (rawProviders === undefined) {
     return defaults;
@@ -469,6 +489,20 @@ function validateCloudProviders(rawProviders, errors) {
     errors.push('"cloud_providers" must be a plain object.');
     return defaults;
   }
+
+  const inheritedByCandidate = new Map();
+  for (const rec of inheritedSkips) {
+    if (rec && typeof rec.candidate_id === "string") {
+      inheritedByCandidate.set(rec.candidate_id, rec);
+    }
+  }
+  const seenSkippedIds = new Set();
+  const recordSkip = (rec) => {
+    if (!rec || !rec.candidate_id || seenSkippedIds.has(rec.candidate_id)) return;
+    seenSkippedIds.add(rec.candidate_id);
+    skippedSlots.push(rec);
+    if (rec.reason) warnings.push(rec.reason);
+  };
 
   const providerNames = new Set([...Object.keys(defaults), ...Object.keys(rawProviders)]);
   const normalized = {};
@@ -497,36 +531,34 @@ function validateCloudProviders(rawProviders, errors) {
     }
 
     const rawCostTier = rawEntry.cost_tier ?? base.cost_tier ?? "low";
-    const previewCostTier =
+    const statedCostTier =
       typeof rawCostTier === "string" ? rawCostTier.trim().toLowerCase() : rawCostTier;
-    const previewFrontierCostTier =
-      rawEntry.frontier_cost_tier !== undefined
-        ? typeof rawEntry.frontier_cost_tier === "string"
-          ? rawEntry.frontier_cost_tier.trim().toLowerCase()
-          : rawEntry.frontier_cost_tier
-        : previewCostTier === "free"
+    const markedFree = statedCostTier === "free";
+
+    const rawFrontierCostTier = rawEntry.frontier_cost_tier ?? base.frontier_cost_tier;
+    const statedFrontierCostTier =
+      rawFrontierCostTier !== undefined
+        ? typeof rawFrontierCostTier === "string"
+          ? rawFrontierCostTier.trim().toLowerCase()
+          : rawFrontierCostTier
+        : markedFree
           ? "free"
           : "frontier";
+    const frontierMarkedFree = statedFrontierCostTier === "free";
+
+    // An entry marked "free" must never pay. Skip omitted paid defaults instead of filling them in.
+    const skipPaidDefaultModel = markedFree && rawEntry.model == null && Boolean(base.model);
+    const skipPaidDefaultFrontier =
+      frontierMarkedFree && rawEntry.frontier_model == null && Boolean(base.frontier_model);
 
     const merged = {
       enabled: rawEntry.enabled ?? base.enabled,
       base_url: rawEntry.base_url ?? base.base_url,
-      // Never substitute a paid default model onto an entry labelled cost_tier="free".
-      model:
-        rawEntry.model !== undefined
-          ? rawEntry.model
-          : previewCostTier === "free" && base.model
-            ? ""
-            : base.model,
-      frontier_model:
-        rawEntry.frontier_model !== undefined
-          ? rawEntry.frontier_model
-          : previewFrontierCostTier === "free" && base.frontier_model
-            ? ""
-            : base.frontier_model,
+      model: skipPaidDefaultModel ? "" : (rawEntry.model ?? base.model),
+      frontier_model: skipPaidDefaultFrontier ? "" : (rawEntry.frontier_model ?? base.frontier_model),
       api_key_env: rawEntry.api_key_env ?? base.api_key_env,
       cost_tier: rawCostTier,
-      frontier_cost_tier: rawEntry.frontier_cost_tier ?? base.frontier_cost_tier,
+      frontier_cost_tier: rawFrontierCostTier,
       public_only: rawEntry.public_only,
       data_retention: rawEntry.data_retention,
       enforce_zdr: rawEntry.enforce_zdr,
@@ -534,13 +566,60 @@ function validateCloudProviders(rawProviders, errors) {
       frontier_context_window: rawEntry.frontier_context_window ?? base.frontier_context_window,
     };
 
+    const deepCandId = `${name}:deep`;
+    const frontierCandId = `${name}:frontier`;
+    const inheritedDeep = inheritedByCandidate.get(deepCandId);
+    const inheritedFrontier = inheritedByCandidate.get(frontierCandId);
+    if (inheritedDeep) {
+      recordSkip({ ...inheritedDeep, enabled: Boolean(merged.enabled) });
+    } else if (skipPaidDefaultModel) {
+      recordSkip({
+        candidate_id: deepCandId,
+        provider: name,
+        slot: "model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        enabled: Boolean(merged.enabled),
+        reason: `Skipping cloud_providers.${name}.model: entry is marked "free" without a named model, so paid default "${base.model}" will not be used.`,
+      });
+    } else if (
+      markedFree &&
+      merged.enabled &&
+      typeof merged.model === "string" &&
+      merged.model.trim().length === 0
+    ) {
+      recordSkip({
+        candidate_id: deepCandId,
+        provider: name,
+        slot: "model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        enabled: true,
+        reason: `Skipping cloud_providers.${name}.model: entry is marked "free" without a named model.`,
+      });
+    }
+
+    if (inheritedFrontier) {
+      recordSkip({ ...inheritedFrontier, enabled: Boolean(merged.enabled) });
+    } else if (skipPaidDefaultFrontier) {
+      recordSkip({
+        candidate_id: frontierCandId,
+        provider: name,
+        slot: "frontier_model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        enabled: Boolean(merged.enabled),
+        reason: `Skipping cloud_providers.${name}.frontier_model: entry is marked "free" without a named frontier model, so paid default "${base.frontier_model}" will not be used.`,
+      });
+    }
+
     if (typeof merged.enabled !== "boolean") {
       errors.push(`cloud_providers.${name}.enabled must be a boolean.`);
     }
     if (!isValidHttpUrl(merged.base_url)) {
       errors.push(`cloud_providers.${name}.base_url must be a valid http:// or https:// URL.`);
     }
-    if (typeof merged.model !== "string" || (merged.enabled && merged.model.trim().length === 0)) {
+    if (
+      typeof merged.model !== "string" ||
+      (!markedFree && merged.enabled && merged.model.trim().length === 0)
+    ) {
       errors.push(`cloud_providers.${name}.model must be a non-empty string when enabled.`);
     }
     if (typeof merged.frontier_model !== "string") {
@@ -555,20 +634,12 @@ function validateCloudProviders(rawProviders, errors) {
       );
     }
 
-    const normalizedCostTier =
-      typeof merged.cost_tier === "string" ? merged.cost_tier.trim().toLowerCase() : merged.cost_tier;
-    if (typeof normalizedCostTier !== "string" || !COST_TIERS.includes(normalizedCostTier)) {
+    const normalizedCostTier = statedCostTier;
+    if (typeof statedCostTier !== "string" || !COST_TIERS.includes(statedCostTier)) {
       errors.push(`cloud_providers.${name}.cost_tier must be one of: ${COST_TIERS.join(", ")}.`);
     }
 
-    const effectiveFrontierCostTier =
-      merged.frontier_cost_tier !== undefined
-        ? typeof merged.frontier_cost_tier === "string"
-          ? merged.frontier_cost_tier.trim().toLowerCase()
-          : merged.frontier_cost_tier
-        : normalizedCostTier === "free"
-          ? "free"
-          : "frontier";
+    const effectiveFrontierCostTier = statedFrontierCostTier;
     if (
       typeof effectiveFrontierCostTier !== "string" ||
       !COST_TIERS.includes(effectiveFrontierCostTier)
@@ -622,7 +693,7 @@ function validateCloudProviders(rawProviders, errors) {
         ? rawEntry.public_only
         : normalizedDataRetention === "zdr" || normalizedDataRetention === "no_training"
           ? false
-          : normalizedDataRetention === "trains_or_logs" || normalizedCostTier === "free"
+          : normalizedDataRetention === "trains_or_logs" || markedFree
             ? true
             : false;
     if (typeof effectivePublicOnly !== "boolean") {
@@ -656,12 +727,12 @@ function validateCloudProviders(rawProviders, errors) {
       ...(rawEntry.cost_tier !== undefined || normalizedCostTier !== "low"
         ? { cost_tier: normalizedCostTier }
         : {}),
-      ...(rawEntry.frontier_cost_tier !== undefined || normalizedCostTier === "free"
+      ...(rawEntry.frontier_cost_tier !== undefined || markedFree
         ? { frontier_cost_tier: effectiveFrontierCostTier }
         : {}),
       ...(rawEntry.public_only !== undefined ||
       rawEntry.data_retention !== undefined ||
-      normalizedCostTier === "free"
+      markedFree
         ? { public_only: effectivePublicOnly }
         : {}),
       ...(rawEntry.data_retention !== undefined &&
@@ -738,6 +809,8 @@ function validateRoles(rawRoles, errors) {
  */
 export function validateConfig(raw = {}) {
   const errors = [];
+  const warnings = [];
+  const skippedSlots = [];
   const fallbackConfig = {
     ...deepClone(DEFAULT_CONFIG),
     allow_adapters: STARTER_PRESETS["local-only"].allow_adapters,
@@ -748,6 +821,7 @@ export function validateConfig(raw = {}) {
     return {
       ok: false,
       errors: ["Configuration root must be a plain object."],
+      warnings: [],
       config: fallbackConfig,
     };
   }
@@ -891,7 +965,13 @@ export function validateConfig(raw = {}) {
   }
 
   const localBackends = validateLocalBackends(raw.local_backends, errors);
-  const cloudProviders = validateCloudProviders(raw.cloud_providers, errors);
+  const cloudProviders = validateCloudProviders(
+    raw.cloud_providers,
+    errors,
+    warnings,
+    skippedSlots,
+    getConfigSkippedFreeSlots(raw)
+  );
   const roles = validateRoles(raw.roles, errors);
 
   const normalizedAdapters = [];
@@ -943,9 +1023,12 @@ export function validateConfig(raw = {}) {
     ...(roles !== undefined ? { roles } : {}),
   };
 
+  attachSkippedFreeSlots(config, skippedSlots);
+
   return {
     ok: errors.length === 0,
     errors,
+    warnings,
     config,
   };
 }
@@ -1299,13 +1382,73 @@ export function finalizePartialEnvConfig(mappedPartial, baseConfig = null) {
     const mergedProviders = isPlainObject(baseConfig?.cloud_providers)
       ? deepClone(baseConfig.cloud_providers)
       : {};
+    const skippedEnvSlots = [...getConfigSkippedFreeSlots(baseConfig)];
     for (const [provider, patch] of Object.entries(cloudPatch)) {
-      mergedProviders[provider] = {
-        ...(isPlainObject(mergedProviders[provider]) ? mergedProviders[provider] : {}),
-        ...patch,
-      };
+      const prev = isPlainObject(mergedProviders[provider]) ? mergedProviders[provider] : {};
+      const next = { ...prev, ...patch };
+      const prevCostTier =
+        typeof prev.cost_tier === "string" ? prev.cost_tier.trim().toLowerCase() : "";
+      const prevFrontierCostTier =
+        typeof prev.frontier_cost_tier === "string"
+          ? prev.frontier_cost_tier.trim().toLowerCase()
+          : prevCostTier === "free"
+            ? "free"
+            : "";
+      const prevModel = typeof prev.model === "string" ? prev.model.trim() : "";
+      const nextModel = typeof patch.model === "string" ? patch.model.trim() : "";
+      const modelChanged = patch.model !== undefined && nextModel !== prevModel;
+      const prevFrontierModel =
+        typeof prev.frontier_model === "string" ? prev.frontier_model.trim() : "";
+      const nextFrontierModel =
+        typeof patch.frontier_model === "string" ? patch.frontier_model.trim() : "";
+      const frontierChanged =
+        patch.frontier_model !== undefined && nextFrontierModel !== prevFrontierModel;
+
+      const changedFreeModel = modelChanged && prevCostTier === "free";
+      const changedFreeFrontier = frontierChanged && prevFrontierCostTier === "free";
+      // An entry marked "free" must never pay. Skip env overrides that change its model.
+      if (changedFreeModel) {
+        next.model = "";
+        next.cost_tier = "free";
+        if (
+          !frontierChanged &&
+          prevFrontierCostTier === "free" &&
+          next.frontier_cost_tier === undefined
+        ) {
+          next.frontier_cost_tier = "free";
+        }
+        skippedEnvSlots.push({
+          candidate_id: `${provider}:deep`,
+          provider,
+          slot: "model",
+          code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+          enabled: Boolean(next.enabled),
+          reason: `Skipping cloud_providers.${provider}.model: entry is marked "free", so environment override to "${nextModel}" will not be dispatched as paid.`,
+        });
+      }
+      if (changedFreeFrontier) {
+        next.frontier_model = "";
+        next.frontier_cost_tier = "free";
+        skippedEnvSlots.push({
+          candidate_id: `${provider}:frontier`,
+          provider,
+          slot: "frontier_model",
+          code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+          enabled: Boolean(next.enabled),
+          reason: `Skipping cloud_providers.${provider}.frontier_model: entry is marked "free", so environment override to "${nextFrontierModel}" will not be dispatched as paid.`,
+        });
+      }
+      if ((changedFreeModel || changedFreeFrontier) && prevCostTier === "free") {
+        const retention =
+          typeof next.data_retention === "string" ? next.data_retention.trim().toLowerCase() : "";
+        if (next.public_only === undefined && retention !== "zdr" && retention !== "no_training") {
+          next.public_only = true;
+        }
+      }
+      mergedProviders[provider] = next;
     }
     result.cloud_providers = mergedProviders;
+    attachSkippedFreeSlots(result, skippedEnvSlots);
   }
 
   return result;
@@ -1368,6 +1511,19 @@ export function loadConfig(options = {}) {
   const validation = validateConfig(mergedRaw);
   if (!validation.ok) {
     throw new Error(`Invalid Fusion Bridge configuration: ${validation.errors.join(" ")}`);
+  }
+
+  const stderrImpl = options.stderr === undefined ? process.stderr : options.stderr;
+  if (stderrImpl && typeof stderrImpl.write === "function") {
+    for (const rec of getConfigSkippedFreeSlots(validation.config)) {
+      if (rec.enabled && rec.reason) {
+        try {
+          stderrImpl.write(`[fusion-bridge] Warning: ${rec.reason}\n`);
+        } catch {
+          // Ignore closed stderr stream.
+        }
+      }
+    }
   }
 
   return validation.config;

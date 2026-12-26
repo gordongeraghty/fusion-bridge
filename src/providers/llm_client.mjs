@@ -12,6 +12,10 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/gif",
 ]);
 
+function hasPositiveTokenLimit(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
 function normalizeSanitizedText(res) {
   if (typeof res === "string") return res;
   if (res && typeof res === "object" && typeof res.text === "string") return res.text;
@@ -507,10 +511,12 @@ async function callOpenAICompatible({
       payload.temperature = temperature;
     }
 
-    if (isCloudOpenAI && !useLegacyMaxTokens) {
-      payload.max_completion_tokens = maxTokens;
-    } else {
-      payload.max_tokens = maxTokens;
+    if (hasPositiveTokenLimit(maxTokens)) {
+      if (isCloudOpenAI && !useLegacyMaxTokens) {
+        payload.max_completion_tokens = maxTokens;
+      } else {
+        payload.max_tokens = maxTokens;
+      }
     }
 
     if (
@@ -624,7 +630,7 @@ async function callAnthropic({
 
     const payload = {
       model,
-      max_tokens: maxTokens,
+      ...(hasPositiveTokenLimit(maxTokens) ? { max_tokens: maxTokens } : {}),
       system: systemPrompt,
       messages: [{ role: "user", content: userContent }],
     };
@@ -707,7 +713,7 @@ async function callGemini({
 
     const generationConfig = {
       temperature,
-      maxOutputTokens: maxTokens,
+      ...(hasPositiveTokenLimit(maxTokens) ? { maxOutputTokens: maxTokens } : {}),
     };
     if (/gemini-4-hydrogen/i.test(String(model || "")) && clampHydrogenThinking !== false) {
       const clamped = String(thinkingLevel || "").toUpperCase() === "LOW" ? "LOW" : "MEDIUM";
@@ -805,7 +811,7 @@ async function callOllamaNative({
       ],
       options: {
         num_ctx: numCtx || 32768,
-        num_predict: maxTokens,
+        ...(hasPositiveTokenLimit(maxTokens) ? { num_predict: maxTokens } : {}),
         temperature,
       },
     };
@@ -883,7 +889,7 @@ export async function callLlm(request, deps = {}) {
     costTier = "free",
     tier = "fast",
     timeoutMs = 150000,
-    maxTokens = locality === "cloud" ? 4096 : 2048,
+    maxTokens: rawMaxTokens,
     temperature = 0.1,
     numCtx = 32768,
     keepAlive = "5m",
@@ -906,7 +912,13 @@ export async function callLlm(request, deps = {}) {
   const normalizedImages = normalizeImageAttachments(images, deps);
   const startedAt = Date.now();
   const inputChars = systemPrompt.length + userPrompt.length;
-  const isPaidRequest = costTier !== "free";
+  const isPaidRequest = locality !== "local" && costTier !== "free";
+  // Free and local models have no default output token limit; paid routes keep a 4096 default.
+  const maxTokens = hasPositiveTokenLimit(rawMaxTokens)
+    ? rawMaxTokens
+    : isPaidRequest
+      ? 4096
+      : undefined;
   const hasBudgetCap =
     isPaidRequest && typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd);
   const baseSpentCostUsd =
@@ -1220,7 +1232,9 @@ export async function callLlm(request, deps = {}) {
   if (response.reasoningExhausted && !signal?.aborted) {
     reasoningRetryUsed = true;
     const retryModel = fallbackUsed && fallbackModel ? fallbackModel : model;
-    const retryBudget = Math.max(maxTokens, Math.min(Math.max(maxTokens * 2, 4096), 8192));
+    const retryBudget = hasPositiveTokenLimit(maxTokens)
+      ? Math.max(maxTokens, Math.min(Math.max(maxTokens * 2, 4096), 8192))
+      : undefined;
     const retryOpenAIEffort =
       isOpenAIReasoningEffortModel({
         provider: normalizedProvider,
@@ -1251,8 +1265,9 @@ export async function callLlm(request, deps = {}) {
     actualSpentCostUsd = Number((actualSpentCostUsd + retryResponseCost).toFixed(6));
     budgetTrackedCostUsd = Number((budgetTrackedCostUsd + retryResponseCost).toFixed(6));
     if (response.reasoningExhausted && !response.text) {
+      const budgetLabel = hasPositiveTokenLimit(retryBudget) ? `${retryBudget}` : "unlimited";
       const err = new Error(
-        `Model (${response.model}) exhausted output/reasoning token budget (${retryBudget}) without producing a final response.`
+        `Model (${response.model}) exhausted output/reasoning token budget (${budgetLabel}) without producing a final response.`
       );
       err.code = "REASONING_TOKEN_EXHAUSTION";
       err.spentCostUsd = Number(actualSpentCostUsd.toFixed(6));
