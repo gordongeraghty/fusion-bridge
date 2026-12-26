@@ -55,7 +55,7 @@ export function clearEndpointCache() {
 
 /**
  * Presence-only check for standard cloud API key environment variables.
- * Returns booleans only — never logs, stores, or returns secret values.
+ * Returns booleans only - never logs, stores, or returns secret values.
  *
  * @param {Record<string, string | undefined>} env
  * @returns {{
@@ -122,6 +122,8 @@ function getOpenAiV1BaseUrl(rawUrl) {
   }
 }
 
+const REPEATABLE_INI_KEYS = new Set(["override-tensor", "override-kv"]);
+
 /**
  * Parses a llama.cpp `--models-preset` INI file, merging `[*]` defaults into each model section.
  * Returns null if the path is empty or does not exist.
@@ -161,16 +163,25 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
     }
     const key = line.slice(0, eqIdx).trim().toLowerCase();
     const val = line.slice(eqIdx + 1).trim();
-    rawSections.get(current)[key] = val;
+    const sectionObj = rawSections.get(current);
+    if (REPEATABLE_INI_KEYS.has(key) && Object.prototype.hasOwnProperty.call(sectionObj, key)) {
+      if (val) {
+        sectionObj[key] = sectionObj[key] ? `${sectionObj[key]}\n${val}` : val;
+      }
+    } else {
+      sectionObj[key] = val;
+    }
   }
 
   const defaults = rawSections.get("*") || {};
+  const globalRawKeys = Object.keys(defaults).sort();
   const presetDir = path.dirname(presetPath);
   const sections = {};
 
   for (const [sectionName, sectionVals] of rawSections.entries()) {
     if (sectionName === "*") continue;
     const vals = { ...defaults, ...sectionVals };
+    const rawKeys = Object.keys(vals).sort();
     const model = String(vals.model ?? "").trim();
     const mmproj = String(vals.mmproj ?? "").trim();
     let mmprojExists = false;
@@ -246,6 +257,48 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
     const swaFull = rawSwaFull !== "" ? /^(1|true|yes|on)$/i.test(rawSwaFull) : undefined;
     const cacheTypeK = String(vals["cache-type-k"] ?? "").trim().toLowerCase();
     const cacheTypeV = String(vals["cache-type-v"] ?? "").trim().toLowerCase();
+    const rawParallel = String(vals.parallel ?? "").trim();
+    const parsedParallel = Number(rawParallel);
+    const parallel =
+      rawParallel !== "" &&
+      Number.isInteger(parsedParallel) &&
+      (parsedParallel > 0 || parsedParallel === -1)
+        ? parsedParallel
+        : undefined;
+    const fit = String(vals.fit ?? "").trim().toLowerCase();
+    const rawNCpuMoe = String(vals["n-cpu-moe"] ?? "").trim();
+    const parsedNCpuMoe = Number(rawNCpuMoe);
+    const nCpuMoe =
+      rawNCpuMoe !== "" && Number.isInteger(parsedNCpuMoe) && parsedNCpuMoe >= 0
+        ? parsedNCpuMoe
+        : undefined;
+    const overrideTensor = String(vals["override-tensor"] ?? "").trim();
+    const overrideKv = String(vals["override-kv"] ?? "").trim();
+    const rawNoRepack = String(vals["no-repack"] ?? "").trim();
+    const noRepack = /^(1|true|yes|on)$/i.test(rawNoRepack)
+      ? true
+      : /^(0|false|no|off)$/i.test(rawNoRepack)
+        ? false
+        : undefined;
+    const loadMode = String(vals["load-mode"] ?? "").trim().toLowerCase();
+    const lazyMode = String(vals["lazy-mode"] ?? "").trim().toLowerCase();
+    const rawUbatchSize = String(vals["ubatch-size"] ?? "").trim();
+    const parsedUbatchSize = Number(rawUbatchSize);
+    const ubatchSize =
+      rawUbatchSize !== "" && Number.isInteger(parsedUbatchSize) && parsedUbatchSize > 0
+        ? parsedUbatchSize
+        : undefined;
+    const reasoning = String(vals.reasoning ?? "").trim().toLowerCase();
+    const rawReasoningBudget = String(vals["reasoning-budget"] ?? "").trim();
+    const parsedReasoningBudget = Number(rawReasoningBudget);
+    const reasoningBudget =
+      rawReasoningBudget !== "" &&
+      Number.isInteger(parsedReasoningBudget) &&
+      parsedReasoningBudget >= -1
+        ? parsedReasoningBudget
+        : undefined;
+    const reasoningPreserve = String(vals["reasoning-preserve"] ?? "").trim().toLowerCase();
+    const chatTemplateKwargs = String(vals["chat-template-kwargs"] ?? "").trim();
 
     sections[sectionName] = {
       model,
@@ -254,6 +307,7 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
       cpu_moe: cpuMoe,
       n_gpu_layers: nGpuLayers,
       cpu_offload: cpuOffload,
+      raw_keys: rawKeys,
       ...(ctxSize !== undefined ? { ctx_size: ctxSize } : {}),
       ...(specType ? { spec_type: specType } : {}),
       ...(modelDraft ? { model_draft: modelDraft, model_draft_exists: modelDraftExists } : {}),
@@ -266,10 +320,23 @@ export function parseLlamaModelsPreset(presetPath, { fsImpl = fs } = {}) {
       ...(swaFull !== undefined ? { swa_full: swaFull } : {}),
       ...(cacheTypeK ? { cache_type_k: cacheTypeK } : {}),
       ...(cacheTypeV ? { cache_type_v: cacheTypeV } : {}),
+      ...(parallel !== undefined ? { parallel } : {}),
+      ...(fit ? { fit } : {}),
+      ...(nCpuMoe !== undefined ? { n_cpu_moe: nCpuMoe } : {}),
+      ...(overrideTensor ? { override_tensor: overrideTensor } : {}),
+      ...(overrideKv ? { override_kv: overrideKv } : {}),
+      ...(noRepack !== undefined ? { no_repack: noRepack } : {}),
+      ...(loadMode ? { load_mode: loadMode } : {}),
+      ...(lazyMode ? { lazy_mode: lazyMode } : {}),
+      ...(ubatchSize !== undefined ? { ubatch_size: ubatchSize } : {}),
+      ...(reasoning ? { reasoning } : {}),
+      ...(reasoningBudget !== undefined ? { reasoning_budget: reasoningBudget } : {}),
+      ...(reasoningPreserve ? { reasoning_preserve: reasoningPreserve } : {}),
+      ...(chatTemplateKwargs ? { chat_template_kwargs: chatTemplateKwargs } : {}),
     };
   }
 
-  return { presetPath, sections };
+  return { presetPath, global_raw_keys: globalRawKeys, sections };
 }
 
 function buildCandidateTargets(config, includeStandardDefaults = true) {

@@ -48,6 +48,11 @@ See `examples/fusion-bridge.env.example` for legacy environment-file mapping and
 
 The cache-aware routing policy redirects retired model names set under `cloud_providers` and skips `claude-haiku-5-5` above an estimated `100,000` input tokens. The redirects include `gemini-4-argon` to `gemini-4-neon`; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` to `gpt-6-luna`; and `claude-opus-4-5` and `claude-opus-4-5-20251101` to `claude-opus-5-5`. A name must match in full, ignoring case, so other variants such as `gpt-4.1-nano` or `gpt-4o-2024-08-06` are not redirected. The policy is built into the package and is not a `config.json` setting. `config/routing_policy.v1.json` is a readable copy of it, so editing that file changes nothing.
 
+- **Uncapped default `free` / `local` output policy (`PR #50`):** When `max_tokens` is omitted by the caller, Fusion Bridge sends no default `max_tokens`, `max_completion_tokens`, `maxOutputTokens`, or `num_predict` limit to `free` cloud or `local` endpoints, except for Anthropic API calls (which always require `max_tokens` and receive `4096` when omitted) and models matching `local_runaway_token_ceilings` (`16384` tokens for `cascade-3`, `nemotron-labs-cascade-3`, and `inkling-2`). Paid cloud routes keep `4096` (`16000` for deep/frontier `gpt-6-luna` and `gpt-6.2-sol`), and `timeout_ms` applies everywhere.
+- **`v2.5.0` cascade routing and repo policy:**
+  - `scoreZoneTUEscalation` applies trust-zone log-odds scoring (`untrusted_zone_u_clamp: [0.0, 0.45]`, `typescript_monorepo_bias: 0.35`) inside `gradeRequestDifficulty` for `tier: "auto"`.
+  - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
+
 ## `llama-server` slot and KV cache options
 
 These optional keys go on a `local_backends[]` entry and need a release newer than v2.4.1. Earlier versions ignore them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
@@ -85,8 +90,15 @@ These optional keys go on a `local_backends[]` entry and need a release newer th
 | `checkpoint_min_step` | integer, `0` or more | Sets `--checkpoint-min-step` (default `1024`). `0` means no minimum spacing. |
 | `kv_quant_k`, `kv_quant_v` | string | Set `-ctk` and `-ctv` (default `q8_0`). The two must match unless `cpu_only` is `true`. |
 | `cpu_only` | boolean | `true` runs with `-ngl 0` instead of `-fa on`. |
+| `spec_type` | string | Sets `--spec-type` when not `"none"`. Allowed values: `none`, `draft-mtp`, `ngram-mod`, `draft-dflash`, `draft-dflash2`. |
+| `model_draft` | string | Non-empty draft model path passed as `--model-draft`. |
+| `spec_draft_n_max` | integer, `1` to `16` | Sets `--spec-draft-n-max`. |
+| `spec_draft_p_min` | number, `0` to `1` | Sets `--spec-draft-p-min`. |
+| `moe_cache_fit` | boolean | `true` passes `--moe-cache-fit` to `llama-server`. |
 
-Setting any key other than `parallel` or `cpu_only` also adds the KV cache and checkpoint flags at their defaults. `parallel` and `cpu_only` do nothing on their own, and neither does `false` for `hybrid_checkpoints` or `no_kv_unified`. On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server`, an invalid value or a `kv_quant_k` and `kv_quant_v` mismatch is a configuration error that stops Fusion Bridge from starting. That covers `backend` set to `llama-server` or `llamacpp`, and any other `backend` except `ollama` when `base_url` is a loopback address on port `8080` or `9931`. On other entries, invalid values are ignored.
+Setting any slot or KV cache key other than `parallel` or `cpu_only` also adds the KV cache and checkpoint flags at their defaults (`spec_type`, `model_draft`, `spec_draft_n_max`, `spec_draft_p_min`, and `moe_cache_fit` append their own flags directly without forcing KV-cache flags). `parallel` and `cpu_only` do nothing on their own, and neither does `false` for `hybrid_checkpoints` or `no_kv_unified`. On an enabled entry with `auto_manage: true` that Fusion Bridge starts as `llama-server`, an invalid value or a `kv_quant_k` and `kv_quant_v` mismatch is a configuration error that stops Fusion Bridge from starting. That covers `backend` set to `llama-server` or `llamacpp`, and any other `backend` except `ollama` when `base_url` is a loopback address on port `8080` or `9931`. On other entries, invalid values are ignored.
+
+When the opt-in `magnitude` backend is enabled (with `lease_guard` not set to `false`), Fusion Bridge coordinates managed `llama-server` starts and Magnitude runs with a `gpu0.lease.lock` file in the config folder. Without Magnitude enabled, `llama-server` starts do not take this lock. The lock coordinates only processes managed by Fusion Bridge and cannot stop a server started by another program.
 
 ## Laptop and VRAM guards
 

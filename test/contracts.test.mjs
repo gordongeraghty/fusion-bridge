@@ -43,6 +43,12 @@ import {
 
 import { CLI_VERSION, parseCliArgs } from "../bin/fusion-bridge.mjs";
 import { MCP_SERVER_INFO } from "../src/mcp/server.mjs";
+import {
+  DEFAULT_ROUTING_POLICY,
+  getLocalRunawayTokenCeiling,
+  isModelDisallowedByRepoPolicy,
+  loadRoutingPolicy,
+} from "../src/router/routing_policy.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PACKAGE_JSON_PATH = path.join(REPO_ROOT, "package.json");
@@ -60,7 +66,7 @@ test("package.json freezes zero-dependency ESM package contract", () => {
   const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, "utf8"));
 
   assert.equal(pkg.name, "fusion-bridge");
-  assert.equal(pkg.version, "2.4.1");
+  assert.equal(pkg.version, "2.5.0");
   assert.equal(pkg.mcpName, "io.github.gordongeraghty/fusion-bridge");
   assert.equal(
     pkg.description,
@@ -994,4 +1000,60 @@ test("no raw cloud IMDSv1 or CGNAT metadata dotted-quad literals in src/ or test
       }
     }
   }
+});
+
+test("declarative cascade routing policy contract matches config/routing_policy.v1.json and helpers", (t) => {
+  const diskPolicy = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "config", "routing_policy.v1.json"), "utf8")
+  );
+  assert.deepEqual(diskPolicy, DEFAULT_ROUTING_POLICY);
+  assert.equal(DEFAULT_ROUTING_POLICY.schema_version, "1.0");
+  assert.deepEqual(DEFAULT_ROUTING_POLICY.local_runaway_token_ceilings, {
+    "cascade-3": 16384,
+    "nemotron-labs-cascade-3": 16384,
+    "inkling-2": 16384,
+  });
+  assert.equal(DEFAULT_ROUTING_POLICY.cascade_routing.typescript_monorepo_bias, 0.35);
+  assert.deepEqual(DEFAULT_ROUTING_POLICY.cascade_routing.untrusted_zone_u_clamp, [0.0, 0.45]);
+
+  const loadedDefault = loadRoutingPolicy();
+  assert.deepEqual(loadedDefault, DEFAULT_ROUTING_POLICY);
+  loadedDefault.cascade_routing.typescript_monorepo_bias = 0.99;
+  assert.equal(DEFAULT_ROUTING_POLICY.cascade_routing.typescript_monorepo_bias, 0.35);
+
+  const tmpDir = makeIsolatedTempDir(t);
+  const overridePath = path.join(tmpDir, "routing_policy.override.json");
+  fs.writeFileSync(
+    overridePath,
+    JSON.stringify({
+      cascade_routing: {
+        typescript_monorepo_bias: 0.5,
+      },
+    }),
+    "utf8"
+  );
+  const merged = loadRoutingPolicy(overridePath);
+  assert.equal(merged.cascade_routing.typescript_monorepo_bias, 0.5);
+  assert.deepEqual(merged.cascade_routing.untrusted_zone_u_clamp, [0.0, 0.45]);
+
+  for (const blocked of ["qwen4-35b-a3b", "Qwen3.8-27B", "ThinkingCap-Qwen4-35B-A3B"]) {
+    const res = isModelDisallowedByRepoPolicy(blocked, { noQwen: true });
+    assert.equal(res.disallowed, true);
+    assert.equal(res.code, "REPO_POLICY_MODEL_DISALLOWED");
+  }
+  for (const allowed of ["gemma4-26b", "muse-glimmer-30b", "gpt-oss-20b"]) {
+    const res = isModelDisallowedByRepoPolicy(allowed, { noQwen: true });
+    assert.equal(res.disallowed, false);
+    assert.equal(res.code, null);
+  }
+  const familyBlocked = isModelDisallowedByRepoPolicy("inkling-2-mini-26b", {
+    disallowFamilies: ["inkling"],
+  });
+  assert.equal(familyBlocked.disallowed, true);
+  assert.equal(familyBlocked.code, "REPO_POLICY_MODEL_DISALLOWED");
+
+  assert.equal(getLocalRunawayTokenCeiling("cascade-3"), 16384);
+  assert.equal(getLocalRunawayTokenCeiling("nemotron-labs-cascade-3-30b"), 16384);
+  assert.equal(getLocalRunawayTokenCeiling("inkling-2-mini-26b"), 16384);
+  assert.equal(getLocalRunawayTokenCeiling("gemma4-26b"), null);
 });

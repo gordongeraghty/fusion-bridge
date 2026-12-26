@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   DEFAULT_CONFIG,
@@ -647,11 +648,29 @@ async function runLiveEndpointsAndAdaptersCheck({ config, env, offline, deps }) 
   };
 }
 
+const REMOVED_LLAMA_INI_KEYS = Object.freeze([
+  "mmap",
+  "no-mmap",
+  "mlock",
+  "direct-io",
+  "tensor-read-lazy",
+]);
+
 /**
  * Lints a parsed llama-models.ini preset against known llama.cpp failure modes.
  */
-export function lintLlamaModelsPreset(preset, { platform = process.platform } = {}) {
+export function lintLlamaModelsPreset(
+  preset,
+  { platform = process.platform, totalRamMib = null, totalVramMib = null } = {}
+) {
   const sections = preset?.sections && typeof preset.sections === "object" ? preset.sections : {};
+  const globalRawKeys = Array.isArray(preset?.global_raw_keys)
+    ? preset.global_raw_keys.map((k) => String(k).toLowerCase())
+    : [];
+  const ramMib = Number(totalRamMib);
+  const isLowRam = Number.isFinite(ramMib) && ramMib > 0 && ramMib <= 36864;
+  const vramMib = Number(totalVramMib);
+  const isLowVram = Number.isFinite(vramMib) && vramMib > 0 && vramMib <= 12800;
   const findings = [];
   const errors = [];
   const warnings = [];
@@ -662,10 +681,27 @@ export function lintLlamaModelsPreset(preset, { platform = process.platform } = 
     else warnings.push(finding);
   };
 
+  const reportedGlobalRemovedKeys = new Set();
+  for (const removedKey of REMOVED_LLAMA_INI_KEYS) {
+    if (globalRawKeys.includes(removedKey)) {
+      reportedGlobalRemovedKeys.add(removedKey);
+      push({
+        code: "ERR_REMOVED_LLAMA_INI_KEY",
+        severity: "error",
+        section: "*",
+        issue: "llama.cpp#35854/#27969",
+        message: `[*] uses removed llama.cpp INI key "${removedKey}"; migrate to load-mode = mmap|mlock|mmap+mlock|dio|none and lazy-mode = on.`,
+      });
+    }
+  }
+
   for (const [name, sec] of Object.entries(sections)) {
     if (!sec || typeof sec !== "object") continue;
     const identity = `${name} ${sec.model || ""}`;
     const specLower = String(sec.spec_type || "").toLowerCase();
+    const rawKeys = Array.isArray(sec.raw_keys)
+      ? sec.raw_keys.map((k) => String(k).toLowerCase())
+      : [];
 
     if (/gemma[-_ ]?4/i.test(identity) && Boolean(sec.mmproj) && /\bdraft-mtp\b/.test(specLower)) {
       push({
@@ -725,14 +761,154 @@ export function lintLlamaModelsPreset(preset, { platform = process.platform } = 
         message: `[${name}] enables swa-full on Gemma 4 26B (7,480 MiB KV vs 839 MiB bounded SWA at 64K).`,
       });
     }
+
+    for (const removedKey of REMOVED_LLAMA_INI_KEYS) {
+      if (rawKeys.includes(removedKey) && !reportedGlobalRemovedKeys.has(removedKey)) {
+        push({
+          code: "ERR_REMOVED_LLAMA_INI_KEY",
+          severity: "error",
+          section: name,
+          issue: "llama.cpp#35854/#27969",
+          message: `[${name}] uses removed llama.cpp INI key "${removedKey}"; migrate to load-mode = mmap|mlock|mmap+mlock|dio|none and lazy-mode = on.`,
+        });
+      }
+    }
+
+    const templateKwargsLower = String(sec.chat_template_kwargs || "").toLowerCase();
+    if (
+      templateKwargsLower.includes("enable_thinking") ||
+      templateKwargsLower.includes("preserve_reasoning")
+    ) {
+      push({
+        code: "WARN_DEPRECATED_TEMPLATE_KWARGS",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp common/arg.cpp:3721",
+        message: `[${name}] uses deprecated chat-template-kwargs (enable_thinking/preserve_reasoning); use native INI reasoning = on|off, reasoning-budget, and reasoning-preserve = on.`,
+      });
+    }
+
+    if (/qwen4(?:exp)?/i.test(identity) && typeof sec.parallel === "number" && sec.parallel > 1) {
+      push({
+        code: "ERR_QWEN4_PARALLEL_SLOTS",
+        severity: "error",
+        section: name,
+        issue: "llama.cpp#34920",
+        message: `[${name}] sets parallel=${sec.parallel} on Qwen4 (multi-slot state collapse); set parallel = 1.`,
+      });
+    }
+
+    if (/qwen4|qwen3\.8/i.test(identity) && Boolean(sec.mmproj) && /\bdraft-mtp\b/.test(specLower)) {
+      push({
+        code: "WARN_QWEN4_MMPROJ_MTP",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#31302",
+        message: `[${name}] pairs Qwen4/Qwen3.8 with mmproj and draft-mtp; omit mmproj when using draft-mtp or disable draft-mtp.`,
+      });
+    }
+
+    if ((sec.n_cpu_moe !== undefined || Boolean(sec.override_tensor)) && sec.fit !== "off") {
+      push({
+        code: "WARN_QWEN4_FIT_OVERRIDES_OT",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#33908",
+        message: `[${name}] sets n-cpu-moe or override-tensor without fit = off; llama.cpp auto-fit may override manual placement.`,
+      });
+    }
+
+    if (isLowRam && /qwen4/i.test(identity) && /q4_k_xl|q4_k_m/i.test(identity)) {
+      push({
+        code: "WARN_QWEN4_Q4KXL_32GB_PLE",
+        severity: "warn",
+        section: name,
+        issue: "Strata#8421 / llama.cpp#34315",
+        message: `[${name}] uses Q4_K_XL/Q4_K_M Qwen4 on <=36 GiB RAM (PLE page-cache thrashing); prefer UD-IQ4_XS, ThinkingCap IQ4_XS/Q3_K_XL, or GSQ-RCO IQ3_XXS.`,
+      });
+    }
+
+    if (
+      isLowRam &&
+      /qwen4|nemochonk|mistral[-_ ]?5[-_ ]?nano/i.test(identity) &&
+      (sec.cache_ram === undefined || sec.cache_ram > 2048 || sec.cache_ram === -1)
+    ) {
+      push({
+        code: "WARN_PLE_CACHE_RAM_STARVATION",
+        severity: "warn",
+        section: name,
+        issue: "llama.cpp#34315",
+        message: `[${name}] leaves cache-ram unbounded or >2048 MiB on <=36 GiB RAM for a PLE model; set cache-ram = 0 to preserve OS page cache.`,
+      });
+    }
+
+    if (
+      isLowVram &&
+      /muse[-_ ]?glimmer/i.test(identity) &&
+      /(?:^|[-_.])(?:ud-)?i?q4_[a-z0-9_]+/i.test(identity)
+    ) {
+      push({
+        code: "WARN_GLIMMER_4BIT_12GB_SPILL",
+        severity: "warn",
+        section: name,
+        message: `[${name}] uses 4-bit Muse Glimmer on <=12.8 GiB VRAM (PCIe sysmem spill); prefer 3-bit GSQ-RCO IQ2_S or IQ3_XXS.`,
+      });
+    }
+
+    if (
+      platform === "win32" &&
+      isLowVram &&
+      /muse[-_ ]?glimmer/i.test(identity) &&
+      /iq3_xxs/i.test(identity) &&
+      ((typeof sec.ctx_size === "number" && sec.ctx_size > 32768) ||
+        (typeof sec.ubatch_size === "number" && sec.ubatch_size > 256))
+    ) {
+      push({
+        code: "WARN_GLIMMER_IQ3XXS_WDDM_64K",
+        severity: "warn",
+        section: name,
+        message: `[${name}] runs Muse Glimmer IQ3_XXS above 32K ctx or ubatch-size 256 on Windows <=12.8 GiB VRAM; use GSQ-RCO IQ2_S (8.49 GiB GPU) for 64K-128K or set ctx-size = 32768 and ubatch-size = 256.`,
+      });
+    }
+
+    const isCascade3 = /cascade[-_ ]?3|nemotron[-_ ]?labs[-_ ]?cascade[-_ ]?3/i.test(identity);
+    if (
+      isCascade3 &&
+      !String(sec.override_kv || "").toLowerCase().includes("tokenizer.ggml.add_bos_token=bool:false")
+    ) {
+      push({
+        code: "ERR_CASCADE3_MISSING_BOS_OVERRIDE",
+        severity: "error",
+        section: name,
+        issue: "HF#17",
+        message: `[${name}] is missing override-kv = tokenizer.ggml.add_bos_token=bool:false required for Cascade-3.`,
+      });
+    }
+
+    if (isCascade3 && ((isLowRam && sec.no_repack !== true) || /q4_k_m/i.test(identity))) {
+      push({
+        code: "WARN_CASCADE3_REPACK_OR_KQUANT",
+        severity: "warn",
+        section: name,
+        message: `[${name}] uses Cascade-3 with repacking enabled on <=36 GiB RAM or Q4_K_M; set no-repack = true on low RAM and avoid Q4_K_M.`,
+      });
+    }
   }
 
   return { ok: errors.length === 0, errors, warnings, findings };
 }
 
-function runLlamaPresetLintCheck({ config, deps }) {
+function runLlamaPresetLintCheck({ config, deps, hardware = null }) {
   const fsImpl = deps.fs ?? fs;
   const platform = deps.platform ?? process.platform;
+  const totalRamMib =
+    deps.totalRamMib !== undefined
+      ? deps.totalRamMib
+      : typeof hardware?.total_ram_mib === "number" && hardware.total_ram_mib > 0
+        ? hardware.total_ram_mib
+        : Math.round(os.totalmem() / (1024 * 1024));
+  const totalVramMib =
+    deps.totalVramMib !== undefined ? deps.totalVramMib : (hardware?.total_vram_mib ?? null);
   const backends = Array.isArray(config?.local_backends) ? config.local_backends : [];
   const targets = backends.filter(
     (b) =>
@@ -761,7 +937,7 @@ function runLlamaPresetLintCheck({ config, deps }) {
   for (const backend of targets) {
     const preset = parseLlamaModelsPreset(backend.llama_models_preset, { fsImpl });
     if (!preset) continue;
-    const lint = lintLlamaModelsPreset(preset, { platform });
+    const lint = lintLlamaModelsPreset(preset, { platform, totalRamMib, totalVramMib });
     allErrors.push(...lint.errors);
     allWarnings.push(...lint.warnings);
     allFindings.push(...lint.findings);
@@ -783,7 +959,7 @@ function runLlamaPresetLintCheck({ config, deps }) {
       : `Preset lint failed: ${allErrors.map((e) => `${e.code}: ${e.message}`).join(" | ")}${warnText}`,
     remediation: ok
       ? null
-      : "Fix the reported llama-models.ini errors (e.g., remove draft-mtp from Gemma 4 sections with mmproj active).",
+      : "Fix the reported llama-models.ini errors (e.g., replace removed INI keys with load-mode/lazy-mode, keep parallel = 1 on Qwen4, add tokenizer.ggml.add_bos_token=bool:false override-kv for Cascade-3, or remove draft-mtp from Gemma 4 sections with mmproj active).",
     data: { findings: allFindings },
   };
 }
@@ -911,18 +1087,24 @@ export async function runDoctor(options = {}) {
     })
   );
 
-  // (d3) llama-models.ini speculative & KV cache lint (read-only, skipped when absent)
-  checks.push(runLlamaPresetLintCheck({ config: activeConfig, deps }));
+  // (e) Probe local endpoints/adapters first so discovered hardware feeds preset lint (preserve output order)
+  const endpointCheck = await runLiveEndpointsAndAdaptersCheck({
+    config: activeConfig,
+    env,
+    offline,
+    deps,
+  });
 
-  // (e) Local endpoint/model + configured adapter probe
+  // (d3) llama-models.ini speculative & KV cache lint (read-only, skipped when absent)
   checks.push(
-    await runLiveEndpointsAndAdaptersCheck({
+    runLlamaPresetLintCheck({
       config: activeConfig,
-      env,
-      offline,
       deps,
+      hardware: endpointCheck?.data?.hardware ?? null,
     })
   );
+
+  checks.push(endpointCheck);
 
   const tools = getRegisteredTools(activeConfig).map((t) => t.name);
   const failedChecks = checks.filter((c) => !c.ok);

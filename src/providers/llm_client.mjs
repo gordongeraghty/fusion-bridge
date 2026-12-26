@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
 import { readVerifiedFile, validateLocalFilePath } from "../safety/path_guard.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
+import { getLocalRunawayTokenCeiling } from "../router/routing_policy.mjs";
 import { buildLocalInferenceGuardParams, getRootUrl } from "./local_manager.mjs";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -11,6 +12,10 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set([
   "image/webp",
   "image/gif",
 ]);
+
+function hasPositiveTokenLimit(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
 
 function normalizeSanitizedText(res) {
   if (typeof res === "string") return res;
@@ -507,10 +512,12 @@ async function callOpenAICompatible({
       payload.temperature = temperature;
     }
 
-    if (isCloudOpenAI && !useLegacyMaxTokens) {
-      payload.max_completion_tokens = maxTokens;
-    } else {
-      payload.max_tokens = maxTokens;
+    if (hasPositiveTokenLimit(maxTokens)) {
+      if (isCloudOpenAI && !useLegacyMaxTokens) {
+        payload.max_completion_tokens = maxTokens;
+      } else {
+        payload.max_tokens = maxTokens;
+      }
     }
 
     if (
@@ -523,17 +530,17 @@ async function callOpenAICompatible({
       payload.reasoning_effort = openaiReasoningEffort;
     }
 
-    if (isLlamaRouter) {
+    if (isLlamaRouter || String(backend).toLowerCase() === "strata") {
       const guards = buildLocalInferenceGuardParams({
         backend,
         model,
         tier,
-        isLlamaRouter: true,
+        isLlamaRouter,
         disableThinking,
         reasoningEffort,
       });
       Object.assign(payload, guards);
-      if (responseFormat === "json") {
+      if (isLlamaRouter && responseFormat === "json") {
         payload.cache_prompt = false;
       }
     }
@@ -624,7 +631,7 @@ async function callAnthropic({
 
     const payload = {
       model,
-      max_tokens: maxTokens,
+      max_tokens: hasPositiveTokenLimit(maxTokens) ? maxTokens : 4096,
       system: systemPrompt,
       messages: [{ role: "user", content: userContent }],
     };
@@ -707,7 +714,7 @@ async function callGemini({
 
     const generationConfig = {
       temperature,
-      maxOutputTokens: maxTokens,
+      ...(hasPositiveTokenLimit(maxTokens) ? { maxOutputTokens: maxTokens } : {}),
     };
     if (/gemini-4-hydrogen/i.test(String(model || "")) && clampHydrogenThinking !== false) {
       const clamped = String(thinkingLevel || "").toUpperCase() === "LOW" ? "LOW" : "MEDIUM";
@@ -805,7 +812,7 @@ async function callOllamaNative({
       ],
       options: {
         num_ctx: numCtx || 32768,
-        num_predict: maxTokens,
+        ...(hasPositiveTokenLimit(maxTokens) ? { num_predict: maxTokens } : {}),
         temperature,
       },
     };
@@ -883,7 +890,8 @@ export async function callLlm(request, deps = {}) {
     costTier = "free",
     tier = "fast",
     timeoutMs = 150000,
-    maxTokens = locality === "cloud" ? 4096 : 2048,
+    maxTokens: rawMaxTokens,
+    routingPolicy = null,
     temperature = 0.1,
     numCtx = 32768,
     keepAlive = "5m",
@@ -906,7 +914,20 @@ export async function callLlm(request, deps = {}) {
   const normalizedImages = normalizeImageAttachments(images, deps);
   const startedAt = Date.now();
   const inputChars = systemPrompt.length + userPrompt.length;
-  const isPaidRequest = costTier !== "free";
+  const normalizedProvider = String(provider || backend || "openai").toLowerCase();
+  const isPaidRequest = locality !== "local" && costTier !== "free";
+  const resolveModelMaxTokens = (targetModel) =>
+    hasPositiveTokenLimit(rawMaxTokens)
+      ? rawMaxTokens
+      : normalizedProvider === "anthropic"
+        ? 4096
+        : locality === "local"
+          ? (getLocalRunawayTokenCeiling(targetModel, routingPolicy || undefined) ?? undefined)
+          : isPaidRequest
+            ? 4096
+            : undefined;
+  // Anthropic always requires max_tokens. Free and local models otherwise have no default output limit (except configured local runaway ceilings); paid routes keep 4096.
+  const maxTokens = resolveModelMaxTokens(model);
   const hasBudgetCap =
     isPaidRequest && typeof maxCostUsd === "number" && Number.isFinite(maxCostUsd);
   const baseSpentCostUsd =
@@ -945,11 +966,11 @@ export async function callLlm(request, deps = {}) {
     return nextWorstCaseCost;
   };
 
-  const normalizedProvider = String(provider || backend || "openai").toLowerCase();
   const isLlamaRouter =
     normalizedProvider === "llama-server" ||
     normalizedProvider === "llamacpp" ||
-    String(backend).toLowerCase() === "llama-server";
+    String(backend).toLowerCase() === "llama-server" ||
+    String(backend).toLowerCase() === "llamacpp";
 
   const isOpenAICompatible =
     normalizedProvider !== "anthropic" &&
@@ -1188,10 +1209,12 @@ export async function callLlm(request, deps = {}) {
         isFallbackCostAuthorized({ costTier, fallbackCostTier, locality })
       ) {
         fallbackUsed = true;
-        assertBudgetForDispatch(maxTokens, "fallbackModel retry");
+        const fallbackMaxTokens = resolveModelMaxTokens(fallbackModel);
+        activeResponseMaxTokens = fallbackMaxTokens;
+        assertBudgetForDispatch(fallbackMaxTokens, "fallbackModel retry");
         response = await dispatchOnce({
           activeModel: fallbackModel,
-          activeMaxTokens: maxTokens,
+          activeMaxTokens: fallbackMaxTokens,
           activeDisableThinking: true,
           activeOpenAIEffort,
           useLegacyMaxTokens,
@@ -1216,11 +1239,14 @@ export async function callLlm(request, deps = {}) {
   actualSpentCostUsd = Number((actualSpentCostUsd + firstResponseCost).toFixed(6));
   budgetTrackedCostUsd = Number((budgetTrackedCostUsd + firstResponseCost).toFixed(6));
 
-  // G5: Reasoning-token exhaustion recovery — retry once with thinking disabled and larger token budget (never below first limit)
+  // G5: Reasoning-token exhaustion recovery - retry once with thinking disabled and larger token budget (never below first limit)
   if (response.reasoningExhausted && !signal?.aborted) {
     reasoningRetryUsed = true;
     const retryModel = fallbackUsed && fallbackModel ? fallbackModel : model;
-    const retryBudget = Math.max(maxTokens, Math.min(Math.max(maxTokens * 2, 4096), 8192));
+    const retryBaseMaxTokens = resolveModelMaxTokens(retryModel);
+    const retryBudget = hasPositiveTokenLimit(retryBaseMaxTokens)
+      ? Math.max(retryBaseMaxTokens, Math.min(Math.max(retryBaseMaxTokens * 2, 4096), 8192))
+      : undefined;
     const retryOpenAIEffort =
       isOpenAIReasoningEffortModel({
         provider: normalizedProvider,
@@ -1251,8 +1277,9 @@ export async function callLlm(request, deps = {}) {
     actualSpentCostUsd = Number((actualSpentCostUsd + retryResponseCost).toFixed(6));
     budgetTrackedCostUsd = Number((budgetTrackedCostUsd + retryResponseCost).toFixed(6));
     if (response.reasoningExhausted && !response.text) {
+      const budgetLabel = hasPositiveTokenLimit(retryBudget) ? `${retryBudget}` : "unlimited";
       const err = new Error(
-        `Model (${response.model}) exhausted output/reasoning token budget (${retryBudget}) without producing a final response.`
+        `Model (${response.model}) exhausted output/reasoning token budget (${budgetLabel}) without producing a final response.`
       );
       err.code = "REASONING_TOKEN_EXHAUSTION";
       err.spentCostUsd = Number(actualSpentCostUsd.toFixed(6));

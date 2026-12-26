@@ -112,6 +112,7 @@ export async function runDelegateTool(args = {}, runtime = {}) {
       backendId: backend_id,
       modelOverride: model,
       filePathsCount: offloaded.loadedFiles.length,
+      filePaths: file_paths,
       offloadedFileBytes: offloaded.totalBytes,
       taskLabel,
       accept,

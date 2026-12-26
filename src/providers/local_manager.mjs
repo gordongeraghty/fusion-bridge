@@ -60,7 +60,8 @@ export function isMagnitudeBackend(backendCfg = {}) {
 
 /**
  * Returns deterministic reasoning/thinking token guard parameters for local backends (G10).
- * Prevents Qwen3.8/Qwen4 preserved CoT bloat and Gemma/fast-tier thinking exhaustion.
+ * Prevents Qwen3.8/Qwen4/Muse-Glimmer preserved CoT bloat, Nemochonk/Cascade-3 misconfiguration,
+ * and Gemma/fast-tier thinking exhaustion.
  */
 export function buildLocalInferenceGuardParams({
   backend = "",
@@ -70,16 +71,35 @@ export function buildLocalInferenceGuardParams({
   disableThinking = false,
   reasoningEffort = null,
 } = {}) {
+  const backendLower = String(backend).toLowerCase();
   const useLlama =
     isLlamaRouter ||
-    String(backend).toLowerCase() === "llama-server" ||
-    String(backend).toLowerCase() === "llamacpp";
+    backendLower === "llama-server" ||
+    backendLower === "llamacpp" ||
+    backendLower === "strata";
 
   if (!useLlama) {
     return {};
   }
 
-  if (/qwen3\.8|qwen4/i.test(model)) {
+  if (/nemochonk|mistral[-_ ]?5[-_ ]?nano/i.test(model)) {
+    return {
+      chat_template_kwargs: {
+        preserve_thinking: true,
+      },
+    };
+  }
+
+  if (/cascade[-_ ]?3|nemotron[-_ ]?h/i.test(model)) {
+    return {
+      chat_template_kwargs: {
+        enable_thinking: !disableThinking,
+        truncate_history_thinking: true,
+      },
+    };
+  }
+
+  if (/qwen3\.8|qwen4|thinkingcap|muse[-_ ]?glimmer/i.test(model)) {
     const normalizedEffort =
       typeof reasoningEffort === "string" &&
       ["low", "medium", "high"].includes(reasoningEffort.trim().toLowerCase())

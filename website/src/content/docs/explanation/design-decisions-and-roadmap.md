@@ -29,3 +29,9 @@ Session totals: `478.6K` tokens kept out of the host prompt (`98.8%` context avo
 | Measured 11-minute audit (`1` pass) | `$0.00` | `$1.23` | `$2.06` | `$6.17` |
 | `15`-turn coding session (`50%` cache replay, `8x` input) | `$0.00` | `$9.30` | `$15.49` | `$46.48` |
 | `20`-day active month (`2` sessions/day = `40` sessions) | `$0.00` | `$371.82` | `$619.70` | `$1,859.09` |
+
+## v2.5.0 routing and local model highlights
+
+- **Zone T/U escalation scoring and `file_paths` ordering:** `gradeRequestDifficulty` runs `scoreZoneTUEscalation` (`untrusted_zone_u_clamp: [0.0, 0.45]`, `typescript_monorepo_bias: 0.35`) and `detectStaticTypingFromPaths` for `tier: "auto"`. `loadGuardedFilePaths` sorts `file_paths`-generated blocks by `displayPath` while preserving caller-supplied `content` order verbatim.
+- **Uncapped default `free` / `local` output and runaway ceilings:** Calling `free` cloud or `local` models omits default `max_tokens` / `max_completion_tokens` / `maxOutputTokens` / `num_predict` caps (except Anthropic API calls, which always receive `max_tokens: 4096` when omitted) while enforcing `local_runaway_token_ceilings` (`16384` for `cascade-3`, `nemotron-labs-cascade-3`, `inkling-2`) and optional `config.json` `no_qwen`.
+- **Verified X/Y/Z local model specialization & GPU 0 lease:** Supports `Gemma 4 26B-A4B` (`gemma4-26b` + `mmproj`), `Qwen4-35B-A3B` (`cache-ram = 0` mandatory on 32 GB RAM), and `Muse Glimmer 1.5 30B` (`IQ2_S` for 64K-128K or `IQ3_XXS` at 32K + `ubatch-size = 256` inside `~10.2 GiB` WDDM VRAM), alongside opt-in `magnitude` (`gpu0.lease.lock` + `drainMagnitudeVram`) and external `Niko1221/Strata v0.2.40`.

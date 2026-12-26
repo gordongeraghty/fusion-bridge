@@ -542,7 +542,8 @@ export function loadGuardedFilePaths(filePaths = [], options = {}) {
     });
   }
 
-  const mergedText = loadedFiles
+  const mergedText = [...loadedFiles]
+    .sort((a, b) => (a.displayPath < b.displayPath ? -1 : a.displayPath > b.displayPath ? 1 : 0))
     .map((f) => `=== File: ${f.displayPath} ===\n${f.text}`)
     .join("\n\n");
 

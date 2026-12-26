@@ -12,8 +12,26 @@ On startup and `fusion_status` calls, Fusion Bridge probes these loopback endpoi
 | Ollama | `http://127.0.0.1:11434` | Queries `/api/tags` and `/api/show` for context and vision metadata |
 | LM Studio | `http://127.0.0.1:1234/v1` | OpenAI-compatible local server |
 | vLLM | `http://127.0.0.1:8000/v1` | OpenAI-compatible local GPU server |
+| `magnitude` *(opt-in)* | `http://127.0.0.1:10100/inference/v1` | `@magnitudedev/cli@0.3.53` (`enabled: false` by default, `30,000`-token cap, `gpu0.lease.lock`) |
 
 **Community-reported server:** [colibri](https://github.com/JustVugg/colibri) (Apache-2.0) is community-reported and not tested by this project. Its documented OpenAI-compatible address is `http://127.0.0.1:8000/v1`. Because Fusion Bridge already probes that address for vLLM, `colibri` will probably show up as `vllm`. Keep it bound to `127.0.0.1`, never `0.0.0.0`. Each model keeps its own licence.
+
+### Opt-in local MoE servers (`magnitude` and `Strata`)
+
+- **`magnitude` (`@magnitudedev/cli@0.3.53`, PR #46):** Opt-in local backend (`enabled: false` by default) listening on `http://127.0.0.1:10100/inference/v1` (health check `http://127.0.0.1:10100/health`). Fusion Bridge enforces a `30,000`-token input cap (`max_input_tokens: 30000`) and serializes GPU 0 access with `gpu0.lease.lock` (`lease_guard` enabled by default). Before releasing GPU 0 back to `llama-server`, `drainMagnitudeVram` runs `magnitude models stop` and polls free VRAM to mitigate VRAM retention (`#578`). Targets `qwen4-35b-a3b` `EQ1-EQ4` (upstream Magnitude fixes `#704`, `#828`, `#811`). Enable explicitly with `fusion-bridge services enable magnitude`.
+- **`Niko1221/Strata v0.2.40` (MIT, zero vendoring):** Opt-in external OpenAI-compatible MoE server exposed on standard loopback `http://127.0.0.1:8080/v1` (replaces `llama-server` on `:8080` when you launch it yourself; Fusion Bridge bundles zero Strata binaries). Measured at `136-147 tok/s` decode and `4,608-4,850 tok/s` prefill on `Qwen4-35B-A3B UD-IQ4_XS`. Requires `>= 16.25 GiB` free host RAM at launch, mandatory `STRATA_NO_AUTO_UPDATE=1` and `STRATA_UPDATE_CHECK=0` (`Strata#544`), and Hyper-V/VBS IOMMU awareness on Windows (`microsoft/WSL#40732`).
+
+### Verified hardware-tier local model guide
+
+Require `ggml-org/llama.cpp` `b13580+` (`PR #35153` Muse Glimmer 1.5 vision, `PR #35854` `load-mode` / `lazy-mode`). In `llama-models.ini`, use native `reasoning`, `reasoning-budget`, and `reasoning-preserve` instead of deprecated INI `chat-template-kwargs`, and never use removed keys (`mmap`, `no-mmap`, `mlock`, `direct-io`, `tensor-read-lazy`).
+
+- **12 GB RTX 5070 Laptop (`sm_120`, 128-bit bus `384-512 GB/s`, `~10.2 GiB` WDDM usable VRAM) + 32 GB DDR5:**
+  - **Tier X (`Gemma 4 26B-A4B`):** `gemma4-26b` + `mmproj` for fast vision/OCR (`47/47`) and `no_qwen` repos. Never add `spec-type = draft-mtp` while `mmproj` is set, and never set `swa-full = true`.
+  - **Tier Y (`Qwen4-35B-A3B` / `ThinkingCap-Qwen4-35B-A3B` / `GSQ-RCO IQ3_XXS`):** Set `cache-ram = 0` (mandatory on 32 GB RAM so the OS page cache keeps the `11.52 GB` lazy-mmap PLE shard hot), `parallel = 1`, `fit = off`, and omit `mmproj`. Never use `24.7 GB` `UD-Q4_K_XL`; disqualified in `no_qwen` repos.
+  - **Tier Z (`Muse Glimmer 1.5 30B`):** Use `GSQ-RCO IQ2_S` (`8.49 GiB` GPU) for `64K-128K` context with 0% WDDM spill, or `GSQ-RCO IQ3_XXS` (`9.26 GiB` GPU) capped at `ctx-size = 32768` + `ubatch-size = 256`. Never load 4-bit `14.6 GiB`, skip `DFlash-2` (`#35393`), and use `ngram-mod` on Markdown `fusion_critique` runs only (`#33299`).
+- **16 GB Surface Pro Windows 11 ARM64 Snapdragon:**
+  - Use the `llama.cpp` prebuilt Adreno **OpenCL** backend (`adreno-opencl-kernels.dll`, `-ngl 99 -fa on`) with `Gemma 4 E4B` (`2.2-2.5 GB`) or `Ornith-1.5-9B` (`Q4_0`, MIT).
+  - Do **not** run `magnitude --device vulkan` on Snapdragon Adreno until `magnitudedev/magnitude#688` is resolved.
 
 ### `llama-server` Router Mode
 
@@ -38,6 +56,8 @@ Fusion Bridge checks for the presence of these environment variables (without lo
 - `GEMINI_API_KEY`
 - `OPENROUTER_API_KEY`
 - `GROQ_API_KEY`
+- `NVIDIA_API_KEY`
+- `OPENCODE_API_KEY`
 
 Cloud providers are **never called** in `local-only` mode (`max_cost_usd: 0.0`). To allow controlled cloud escalation or cloud-only routing on GPU-less machines, run `npx -y fusion-bridge@latest init` and choose `budget-hybrid` or `cloud-multi-model`.
 
