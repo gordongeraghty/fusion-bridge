@@ -188,6 +188,7 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     context_floor_bumped: routed.context_floor_bumped,
     ...(routed.context_floor_reason ? { context_floor_reason: routed.context_floor_reason } : {}),
     ...(routed.routing_reason ? { routing_reason: routed.routing_reason } : {}),
+    ...(Array.isArray(routed.warnings) && routed.warnings.length > 0 ? { warnings: routed.warnings } : {}),
     ...(activeContinuationId ? { continuation_id: activeContinuationId } : {}),
     packed: routed.packed,
     dropped_files: routed.dropped_files,
