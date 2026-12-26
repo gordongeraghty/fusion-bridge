@@ -207,7 +207,12 @@ export function validateLocalFilePath(targetPath, options = {}) {
       continue;
     }
     const absRoot = path.resolve(root.trim());
-    const resolvedRoot = resolveWithExistingAncestor(absRoot);
+    let resolvedRoot;
+    try {
+      resolvedRoot = resolveWithExistingAncestor(absRoot);
+    } catch {
+      continue;
+    }
     // Check both forms: the root of a subst or mapped drive can resolve to an ordinary folder.
     if (options.allowedRoots === undefined && (isFilesystemRoot(absRoot) || isFilesystemRoot(resolvedRoot))) {
       return {
@@ -246,7 +251,12 @@ export function validateLocalFilePath(targetPath, options = {}) {
     return { ok: false, reason: `File does not exist: "${trimmed}".` };
   }
 
-  const resolvedPath = resolveWithExistingAncestor(lexicalTarget);
+  let resolvedPath;
+  try {
+    resolvedPath = resolveWithExistingAncestor(lexicalTarget);
+  } catch {
+    return { ok: false, reason: "Unable to resolve the file path." };
+  }
   if (hasSensitiveSegment(resolvedPath)) {
     return {
       ok: false,

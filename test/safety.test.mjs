@@ -898,6 +898,25 @@ test("path_guard.mjs refuses a drive root as implicit workspace, even when it ma
   assert.throws(() => loadGuardedFilePaths(["package.json"]), /Refusing filesystem root/);
 });
 
+test("path_guard.mjs refuses a path it cannot resolve instead of throwing", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-unresolved-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "notes.txt"), "hello", "utf8");
+  const root = fs.realpathSync.native(dir);
+  const real = fs.realpathSync.native;
+  const denied = () => {
+    throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  };
+
+  const native = t.mock.method(fs.realpathSync, "native", (p) => (String(p).endsWith("notes.txt") ? denied() : real(p)));
+  const target = validateLocalFilePath("notes.txt", { allowedRoots: [root], baseDir: root });
+  assert.equal(target.ok, false);
+  assert.match(target.reason, /Unable to resolve/);
+
+  native.mock.mockImplementation(denied);
+  assert.equal(validateLocalFilePath("notes.txt", { allowedRoots: [root], baseDir: root }).ok, false);
+});
+
 test("evaluateAirlock honors FUSION_OFFLINE=1 and fails closed on unknown modes (CWE-693 #13)", () => {
   const cloudCfg = {
     ...DEFAULT_CONFIG,

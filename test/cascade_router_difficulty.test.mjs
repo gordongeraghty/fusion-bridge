@@ -434,3 +434,39 @@ test("muse-glimmer 4-bit defaults to 14950 MiB VRAM and fails headroom on 12288 
   assert.equal(rejected.length, 1);
   assert.equal(rejected[0].code, "HARDWARE_HEADROOM");
 });
+
+test("no_qwen also covers the fallback model and an explicit model override", async () => {
+  const { config } = validateConfig({
+    no_qwen: true,
+    local_backends: [
+      {
+        id: "ls",
+        backend: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        fast_model: "qwen4-35b-a3b",
+        deep_model: "gemma4-26b",
+        enabled: true,
+      },
+    ],
+  });
+  const calls = [];
+  const deps = {
+    callLlm: async (req) => {
+      calls.push(req);
+      return { text: "ok", model: req.model, usage: {}, finishReason: "stop" };
+    },
+    checkHardwareHeadroom: () => ({ ok: true }),
+  };
+  const runtime = { config, env: {}, deps, discoveredEndpoints: [], hardware: {} };
+
+  await routeAndExecute({ toolName: "fusion_delegate", task: "say hi", tier: "deep" }, runtime);
+  assert.equal(calls[0].model, "gemma4-26b");
+  assert.equal(calls[0].fallbackModel, "");
+
+  calls.length = 0;
+  await assert.rejects(
+    routeAndExecute({ toolName: "fusion_delegate", task: "say hi", modelOverride: "qwen4-35b-a3b" }, runtime),
+    (err) => err?.code === "REPO_POLICY_MODEL_DISALLOWED"
+  );
+  assert.equal(calls.length, 0);
+});

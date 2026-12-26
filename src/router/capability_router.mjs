@@ -1238,6 +1238,15 @@ export async function routeAndExecute(request, runtime = {}) {
       throw overrideErr;
     }
     const activeModel = overrideRequested ? modelOverride.trim() : candidate.model;
+    const modelPolicy = { noQwen: effectiveNoQwen, disallowFamilies: reqDisallowFamilies };
+    if (overrideRequested) {
+      const blocked = isModelDisallowedByRepoPolicy(activeModel, modelPolicy);
+      if (blocked.disallowed) {
+        const policyErr = new Error(blocked.reason);
+        policyErr.code = blocked.code;
+        throw policyErr;
+      }
+    }
 
     if (
       attemptIdx > 0 &&
@@ -1420,7 +1429,11 @@ export async function routeAndExecute(request, runtime = {}) {
             apiKey: candidate.api_key,
             model: activeModel,
             // A caller-supplied model override never silently falls back to a different model.
-            fallbackModel: activeModel === candidate.model ? candidate.fallback_model : "",
+            fallbackModel:
+              activeModel === candidate.model &&
+              !isModelDisallowedByRepoPolicy(candidate.fallback_model, modelPolicy).disallowed
+                ? candidate.fallback_model
+                : "",
             fallbackCostTier: candidate.fallback_cost_tier ?? null,
             systemPrompt: finalSystemPrompt,
             userPrompt: finalUserPrompt,
