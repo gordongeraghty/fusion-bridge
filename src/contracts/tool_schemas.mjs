@@ -220,6 +220,7 @@ export const TOOLS = deepFreeze([
     outputSchema: toolOutputSchema({
       output: { type: "string", description: "The model output. Verify it before you use it." },
       refused: { type: "boolean", description: "True if the model refused or returned an empty response." },
+      truncated: { type: "boolean", description: "True if the model stopped at the output token limit (finish_reason=length)." },
       refusal_reason: { type: "string", description: "Why the model refused, when refused is true." },
       contract: { type: "object", description: "Compact contract metadata (has_accept, constraints_count, refuse_if_uncertain)." },
       context_floor_bumped: { type: "boolean", description: "True if the router bumped tier to fit the payload." },
@@ -385,6 +386,7 @@ export const TOOLS = deepFreeze([
         description: "Findings sorted by severity. Each has severity (P0, P1, P2), location, claim, evidence, and patch_guidance.",
         items: { type: "object", description: "Structured critique finding." },
       },
+      truncated: { type: "boolean", description: "True if a critic model stopped at the output token limit (finish_reason=length)." },
       per_critic: {
         type: "array",
         description: "Result from each reviewer pool.",

@@ -1,10 +1,11 @@
+import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
   parseLlamaModelsPreset,
   probeLocalEndpoints,
 } from "../discovery/endpoints.mjs";
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
-import { callLlm, estimateRequestCostUsd } from "../providers/llm_client.mjs";
+import { callLlm, estimateRequestCostUsd, resolveOpenAIReasoningPlan } from "../providers/llm_client.mjs";
 import {
   defaultLocalManager,
   isLlamaServerBackend,
@@ -1076,14 +1077,35 @@ export async function routeAndExecute(request, runtime = {}) {
     const finalUserPrompt = parts.join("\n\n");
 
     const isPaidCandidate = candidate.cost_tier !== "free";
-    const candidateMaxTokens =
-      typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
-        ? maxTokens
+    const intendedTier = floorDecision.contextFloorBumped
+      ? floorDecision.effectiveTier
+      : difficulty.recommendedTier;
+    const openaiPlan = resolveOpenAIReasoningPlan({
+      toolName,
+      requestedTier: tier,
+      effectiveTier: intendedTier,
+      provider: candidate.provider,
+      locality: candidate.locality,
+      model: activeModel,
+    });
+    const hasCallerMaxTokens =
+      typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0;
+    let candidateOpenAIEffort = openaiPlan ? openaiPlan.effort : null;
+    let candidateMaxTokens = hasCallerMaxTokens
+      ? maxTokens
+      : openaiPlan
+        ? openaiPlan.maxTokens
         : candidate.locality === "cloud"
           ? 4096
           : 2048;
+    const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
+    const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
+    let candidateTimeoutMs =
+      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
+        ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
+        : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
-    const nextWorstCaseCost = estimateRequestCostUsd({
+    let nextWorstCaseCost = estimateRequestCostUsd({
       locality: candidate.locality,
       costTier: candidate.cost_tier,
       inputChars: attemptInputChars,
@@ -1091,7 +1113,24 @@ export async function routeAndExecute(request, runtime = {}) {
     });
 
     if (isPaidCandidate) {
-      const projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      let projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      if (
+        projectedTotal > effectiveMaxCost + 1e-9 &&
+        !hasCallerMaxTokens &&
+        openaiPlan &&
+        candidateMaxTokens === 16000
+      ) {
+        candidateMaxTokens = 4096;
+        candidateOpenAIEffort = "medium";
+        candidateTimeoutMs = baseTimeoutMs;
+        nextWorstCaseCost = estimateRequestCostUsd({
+          locality: candidate.locality,
+          costTier: candidate.cost_tier,
+          inputChars: attemptInputChars,
+          maxTokens: candidateMaxTokens,
+        });
+        projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      }
       if (projectedTotal > effectiveMaxCost + 1e-9) {
         const budgetErr = new Error(
           `Budget cap exceeded before attempt ${attemptIdx + 1} (${candidate.candidate_id}): projected cumulative cost $${projectedTotal.toFixed(6)} exceeds max_cost_usd $${effectiveMaxCost.toFixed(6)}.`
@@ -1152,10 +1191,8 @@ export async function routeAndExecute(request, runtime = {}) {
             dataRetention: candidate.data_retention ?? null,
             enforceZdr: Boolean(candidate.enforce_zdr),
             tier: candidate.tier,
-            timeoutMs: config.timeout_ms || 150000,
-            ...(typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
-              ? { maxTokens }
-              : {}),
+            timeoutMs: candidateTimeoutMs,
+            ...(hasCallerMaxTokens || openaiPlan ? { maxTokens: candidateMaxTokens } : {}),
             maxCostUsd: effectiveMaxCost,
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,
@@ -1163,6 +1200,9 @@ export async function routeAndExecute(request, runtime = {}) {
             ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
             ...(thinkingLevel ? { thinkingLevel } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
+            ...(openaiPlan && candidateOpenAIEffort
+              ? { openaiReasoningEffort: candidateOpenAIEffort }
+              : {}),
             ...(candidate.single_tool_per_turn && hasJsonTools ? { parallelToolCalls: false } : {}),
             numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
             keepAlive:
@@ -1309,6 +1349,8 @@ export async function routeAndExecute(request, runtime = {}) {
         ok: true,
         text: res.text,
         usage: res.usage,
+        finish_reason: res.finishReason || "",
+        truncated: res.finishReason === "length",
         backend_used: candidate.backend_id,
         model_used: res.model || activeModel,
         locality: candidate.locality,
@@ -1403,6 +1445,8 @@ export async function routeAndExecute(request, runtime = {}) {
       ok: true,
       text: lastResult.text,
       usage: lastResult.usage,
+      finish_reason: lastResult.finishReason || "",
+      truncated: lastResult.finishReason === "length",
       backend_used: lastCandidate.backend_id,
       model_used: lastResult.model || lastCandidate.model,
       locality: lastCandidate.locality,

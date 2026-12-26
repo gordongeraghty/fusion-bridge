@@ -362,6 +362,83 @@ function extractOpenAICompatibleUsage(data) {
 // Claude 4.7+ answers HTTP 400 when a request sets a custom temperature. OpenAI says to leave it out for reasoning models.
 const CLAUDE_FIXED_TEMPERATURE_RE = /claude-(?:fable|mythos|opus-4-[7-9]|(?:opus|sonnet|haiku)-[5-9])/i;
 const OPENAI_FIXED_TEMPERATURE_RE = /(?:^|\/)(?:gpt-[5-9]|o\d)/i;
+const OPENAI_REASONING_EFFORT_MODELS = new Set(["gpt-6-luna", "gpt-6.2-sol"]);
+const OPENAI_DEEP_MAX_TOKENS = 16000;
+const OPENAI_DEEP_TIMEOUT_MS = 300000;
+const OPENAI_DEFAULT_MAX_TOKENS = 4096;
+const OPENAI_DEFAULT_TIMEOUT_MS = 150000;
+
+export function isOpenAIReasoningEffortModel({ provider = "", locality = "", model = "" } = {}) {
+  return (
+    String(provider || "").toLowerCase() === "openai" &&
+    locality === "cloud" &&
+    OPENAI_REASONING_EFFORT_MODELS.has(String(model || "").trim())
+  );
+}
+
+/**
+ * Resolves OpenAI cloud reasoning_effort, output token limit, and timeout for gpt-6-luna and gpt-6.2-sol.
+ * Returns null for all other providers, localities, and models.
+ */
+export function resolveOpenAIReasoningPlan({
+  toolName = "fusion_delegate",
+  requestedTier = "auto",
+  effectiveTier = "fast",
+  provider = "",
+  locality = "",
+  model = "",
+} = {}) {
+  if (!isOpenAIReasoningEffortModel({ provider, locality, model })) {
+    return null;
+  }
+  const activeModel = String(model || "").trim();
+  if (activeModel === "gpt-6.2-sol") {
+    return {
+      effort: "high",
+      maxTokens: OPENAI_DEEP_MAX_TOKENS,
+      timeoutMs: OPENAI_DEEP_TIMEOUT_MS,
+    };
+  }
+  // gpt-6-luna
+  if (requestedTier === "fast") {
+    return {
+      effort: "low",
+      maxTokens: OPENAI_DEFAULT_MAX_TOKENS,
+      timeoutMs: OPENAI_DEFAULT_TIMEOUT_MS,
+    };
+  }
+  if (requestedTier === "auto" && effectiveTier === "fast") {
+    return {
+      effort: null,
+      maxTokens: OPENAI_DEFAULT_MAX_TOKENS,
+      timeoutMs: OPENAI_DEFAULT_TIMEOUT_MS,
+    };
+  }
+  if (effectiveTier === "deep") {
+    if (toolName === "fusion_critique") {
+      return {
+        effort: "medium",
+        maxTokens: OPENAI_DEFAULT_MAX_TOKENS,
+        timeoutMs: OPENAI_DEFAULT_TIMEOUT_MS,
+      };
+    }
+    return {
+      effort: "high",
+      maxTokens: OPENAI_DEEP_MAX_TOKENS,
+      timeoutMs: OPENAI_DEEP_TIMEOUT_MS,
+    };
+  }
+  return {
+    effort: null,
+    maxTokens: OPENAI_DEFAULT_MAX_TOKENS,
+    timeoutMs: OPENAI_DEFAULT_TIMEOUT_MS,
+  };
+}
+
+export function nextOpenAIRetryEffort(effort) {
+  if (effort === "high") return "medium";
+  return "low";
+}
 
 export function isOpenRouterEndpoint(rawUrl) {
   if (typeof rawUrl !== "string" || rawUrl.trim().length === 0) {
@@ -391,6 +468,8 @@ async function callOpenAICompatible({
   tier,
   disableThinking,
   reasoningEffort = null,
+  openaiReasoningEffort = null,
+  omitReasoningEffort = false,
   dataRetention = null,
   enforceZdr = false,
   useLegacyMaxTokens,
@@ -432,6 +511,16 @@ async function callOpenAICompatible({
       payload.max_completion_tokens = maxTokens;
     } else {
       payload.max_tokens = maxTokens;
+    }
+
+    if (
+      isCloudOpenAI &&
+      !omitReasoningEffort &&
+      OPENAI_REASONING_EFFORT_MODELS.has(String(model || "").trim()) &&
+      typeof openaiReasoningEffort === "string" &&
+      openaiReasoningEffort.length > 0
+    ) {
+      payload.reasoning_effort = openaiReasoningEffort;
     }
 
     if (isLlamaRouter) {
@@ -566,8 +655,9 @@ async function callAnthropic({
       .map((b) => b.text)
       .join("\n")
       .trim();
-    const finishReason = data?.stop_reason || "";
-    const reasoningExhausted = !rawText && finishReason === "max_tokens";
+    const rawFinishReason = data?.stop_reason || "";
+    const reasoningExhausted = !rawText && rawFinishReason === "max_tokens";
+    const finishReason = rawFinishReason === "max_tokens" ? "length" : rawFinishReason;
 
     return {
       model: data?.model || model,
@@ -659,8 +749,9 @@ async function callGemini({
       .map((p) => p.text)
       .join("\n")
       .trim();
-    const finishReason = candidate?.finishReason || "";
-    const reasoningExhausted = !rawText && finishReason === "MAX_TOKENS";
+    const rawFinishReason = candidate?.finishReason || "";
+    const reasoningExhausted = !rawText && rawFinishReason === "MAX_TOKENS";
+    const finishReason = rawFinishReason === "MAX_TOKENS" ? "length" : rawFinishReason;
 
     return {
       model,
@@ -802,6 +893,7 @@ export async function callLlm(request, deps = {}) {
     geminiCacheControlMode = null,
     thinkingLevel = null,
     reasoningEffort = null,
+    openaiReasoningEffort = null,
     clampHydrogenThinking = true,
     responseFormat = null,
     parallelToolCalls = null,
@@ -868,8 +960,10 @@ export async function callLlm(request, deps = {}) {
     activeModel,
     activeMaxTokens,
     activeDisableThinking,
+    activeOpenAIEffort = openaiReasoningEffort,
     useLegacyMaxTokens = false,
     omitResponseFormat = false,
+    omitReasoningEffort = false,
   }) => {
     if (normalizedProvider === "anthropic") {
       return callAnthropic({
@@ -941,6 +1035,14 @@ export async function callLlm(request, deps = {}) {
       tier,
       disableThinking: activeDisableThinking,
       reasoningEffort,
+      openaiReasoningEffort: isOpenAIReasoningEffortModel({
+        provider: normalizedProvider,
+        locality,
+        model: activeModel,
+      })
+        ? activeOpenAIEffort
+        : null,
+      omitReasoningEffort,
       dataRetention,
       enforceZdr,
       useLegacyMaxTokens,
@@ -958,7 +1060,15 @@ export async function callLlm(request, deps = {}) {
   let reasoningRetryUsed = false;
   let useLegacyMaxTokens = false;
   let omitResponseFormat = false;
+  let omitReasoningEffort = false;
   let activeResponseMaxTokens = maxTokens;
+  let activeOpenAIEffort = isOpenAIReasoningEffortModel({
+    provider: normalizedProvider,
+    locality,
+    model,
+  })
+    ? openaiReasoningEffort
+    : null;
 
   const primaryWorstCase = assertBudgetForDispatch(maxTokens, "primary dispatch");
   try {
@@ -966,6 +1076,7 @@ export async function callLlm(request, deps = {}) {
       activeModel: model,
       activeMaxTokens: maxTokens,
       activeDisableThinking: disableThinking,
+      activeOpenAIEffort,
     });
   } catch (primaryErr) {
     if (primaryErr?.aborted || signal?.aborted) {
@@ -977,8 +1088,40 @@ export async function callLlm(request, deps = {}) {
 
     let activeErr = primaryErr;
 
+    // Handle OpenAI models that reject reasoning_effort with HTTP 400 before response_format / fallbackModel
+    if (
+      activeErr?.status === 400 &&
+      isOpenAICompatible &&
+      activeOpenAIEffort !== null &&
+      !omitReasoningEffort &&
+      /reasoning_effort/i.test(activeErr.message || "")
+    ) {
+      omitReasoningEffort = true;
+      const retryWorstCase = assertBudgetForDispatch(maxTokens, "reasoning_effort retry");
+      try {
+        response = await dispatchOnce({
+          activeModel: model,
+          activeMaxTokens: maxTokens,
+          activeDisableThinking: disableThinking,
+          activeOpenAIEffort,
+          useLegacyMaxTokens,
+          omitResponseFormat,
+          omitReasoningEffort,
+        });
+      } catch (retryErr) {
+        if (retryErr?.aborted || signal?.aborted) {
+          throw retryErr;
+        }
+        if (isPaidRequest) {
+          budgetTrackedCostUsd = Number((budgetTrackedCostUsd + retryWorstCase).toFixed(6));
+        }
+        activeErr = retryErr;
+      }
+    }
+
     // Handle OpenAI-compatible endpoints that reject response_format: json_object with HTTP 400
     if (
+      !response &&
       activeErr?.status === 400 &&
       responseFormat === "json" &&
       isOpenAICompatible
@@ -993,8 +1136,10 @@ export async function callLlm(request, deps = {}) {
           activeModel: model,
           activeMaxTokens: maxTokens,
           activeDisableThinking: disableThinking,
+          activeOpenAIEffort,
           useLegacyMaxTokens,
           omitResponseFormat,
+          omitReasoningEffort,
         });
       } catch (retryErr) {
         if (retryErr?.aborted || signal?.aborted) {
@@ -1007,6 +1152,7 @@ export async function callLlm(request, deps = {}) {
       }
     } else if (
       // Handle OpenAI-compatible endpoints that reject max_completion_tokens with HTTP 400
+      !response &&
       activeErr?.status === 400 &&
       /max_completion_tokens/i.test(activeErr.message || "") &&
       normalizedProvider === "openai"
@@ -1018,8 +1164,10 @@ export async function callLlm(request, deps = {}) {
           activeModel: model,
           activeMaxTokens: maxTokens,
           activeDisableThinking: disableThinking,
+          activeOpenAIEffort,
           useLegacyMaxTokens,
           omitResponseFormat,
+          omitReasoningEffort,
         });
       } catch (retryErr) {
         if (retryErr?.aborted || signal?.aborted) {
@@ -1045,8 +1193,10 @@ export async function callLlm(request, deps = {}) {
           activeModel: fallbackModel,
           activeMaxTokens: maxTokens,
           activeDisableThinking: true,
+          activeOpenAIEffort,
           useLegacyMaxTokens,
           omitResponseFormat,
+          omitReasoningEffort,
         });
       } else {
         throw activeErr;
@@ -1066,18 +1216,29 @@ export async function callLlm(request, deps = {}) {
   actualSpentCostUsd = Number((actualSpentCostUsd + firstResponseCost).toFixed(6));
   budgetTrackedCostUsd = Number((budgetTrackedCostUsd + firstResponseCost).toFixed(6));
 
-  // G5: Reasoning-token exhaustion recovery — retry once with thinking disabled and larger token budget
+  // G5: Reasoning-token exhaustion recovery — retry once with thinking disabled and larger token budget (never below first limit)
   if (response.reasoningExhausted && !signal?.aborted) {
     reasoningRetryUsed = true;
-    const retryBudget = Math.min(Math.max(maxTokens * 2, 4096), 8192);
+    const retryModel = fallbackUsed && fallbackModel ? fallbackModel : model;
+    const retryBudget = Math.max(maxTokens, Math.min(Math.max(maxTokens * 2, 4096), 8192));
+    const retryOpenAIEffort =
+      isOpenAIReasoningEffortModel({
+        provider: normalizedProvider,
+        locality,
+        model: retryModel,
+      }) && !omitReasoningEffort
+        ? nextOpenAIRetryEffort(activeOpenAIEffort)
+        : null;
     assertBudgetForDispatch(retryBudget, "reasoning-token retry");
     activeResponseMaxTokens = retryBudget;
     response = await dispatchOnce({
-      activeModel: fallbackUsed && fallbackModel ? fallbackModel : model,
+      activeModel: retryModel,
       activeMaxTokens: retryBudget,
       activeDisableThinking: true,
+      activeOpenAIEffort: retryOpenAIEffort,
       useLegacyMaxTokens,
       omitResponseFormat,
+      omitReasoningEffort,
     });
     const retryResponseCost = estimateRequestCostUsd({
       locality,
