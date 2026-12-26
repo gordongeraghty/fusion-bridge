@@ -116,10 +116,18 @@ export async function runDelegateTool(args = {}, runtime = {}) {
       taskLabel,
       accept,
       constraints,
+      hasJsonTools: Boolean(
+        args.has_json_tools ||
+          runtime.hasJsonTools ||
+          (Array.isArray(args.tools) && args.tools.length > 0)
+      ),
       forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
       signal: runtime.signal,
       onProgress: runtime.onProgress,
       shouldEscalate: (res) => {
+        if (res.finishReason === "length") {
+          return { escalate: true, reason: "Model response was truncated (finish_reason=length)." };
+        }
         const refusal = detectRefusal(res.text);
         if (refusal.refused) {
           return { escalate: true, reason: refusal.reason };
@@ -166,6 +174,7 @@ export async function runDelegateTool(args = {}, runtime = {}) {
     ok: true,
     output: routed.text,
     refused: finalRefusal.refused,
+    ...(routed.truncated ? { truncated: true } : {}),
     ...(finalRefusal.reason ? { refusal_reason: finalRefusal.reason } : {}),
     ...(hasContractMeta
       ? {

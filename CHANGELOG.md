@@ -18,6 +18,9 @@ All notable changes to `fusion-bridge` are documented in this file.
 - Optional `roles` in `config.json` (`fast`, `deep`, `critique`, `fallback`) choose the preferred backend or model for each kind of work. They apply after the safety and budget checks, and a `backend_id` or `model` in the call still wins.
 - `fusion-bridge init --host opencode --offline` adds an offline OpenCode entry, and `fusion-bridge doctor` checks an existing OpenCode config for common mistakes.
 - `fusion_fanout` items accept `images` in `delegate` mode, with the same limits and safety checks as `fusion_delegate`.
+- `fusion_fanout` adds a warning at the front of the reply when the combined output exceeds 8,000 characters.
+- `fusion-bridge doctor` now lints `llama-models.ini` presets for speculative-decoding and KV-cache issues, `local_backends[]` accepts speculative options (`spec_type`, `model_draft`, `spec_draft_n_max`, `spec_draft_p_min`, `moe_cache_fit`), routing recognizes Muse Glimmer 30B, and the opt-in `magnitude` backend uses a `gpu0.lease.lock` file only when enabled.
+- OpenAI `gpt-6-luna` and `gpt-6.2-sol` calls now send task-scoped `reasoning_effort`, raise deep/frontier output token limits to `16000` (with budget fallback to `4096`/`medium`) and default timeout to `300s` (without overriding a custom `timeout_ms`), retry empty length-exhausted answers at lower effort, and mark truncated answers (`truncated: true`, normalizing Claude `max_tokens` and Gemini `MAX_TOKENS` to `"length"`).
 
 ### Changed
 - `fusion_status` no longer returns `scorecard.ledger_path`, because the path contains your user name. `fusion-bridge stats --json` still prints it.

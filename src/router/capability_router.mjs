@@ -1,21 +1,42 @@
+import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
   parseLlamaModelsPreset,
   probeLocalEndpoints,
 } from "../discovery/endpoints.mjs";
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
-import { callLlm, estimateRequestCostUsd } from "../providers/llm_client.mjs";
-import { defaultLocalManager, isLlamaServerBackend, isOllamaBackend } from "../providers/local_manager.mjs";
+import { callLlm, estimateRequestCostUsd, resolveOpenAIReasoningPlan } from "../providers/llm_client.mjs";
+import {
+  defaultLocalManager,
+  isLlamaServerBackend,
+  isMagnitudeBackend,
+  isOllamaBackend,
+} from "../providers/local_manager.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
 import { gradeRequestDifficulty } from "./difficulty.mjs";
-import { estimatePayloadTokens, packRequestContext } from "./pack.mjs";
+import {
+  capContextBudgetForBackend,
+  estimatePayloadTokens,
+  MAGNITUDE_MAX_INPUT_TOKENS,
+  packRequestContext,
+} from "./pack.mjs";
 import { applyModelPolicyRedirects, isModelDisqualifiedByPolicy } from "./routing_policy.mjs";
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
 const COST_ORDER = { free: 0, low: 1, frontier: 2 };
+const MUSE_GLIMMER_RE = /muse[-_ ]?glimmer(?:[-_ ]?1\.5)?[-_ ]?30b/i;
+const MUSE_GLIMMER_IQ3_XXS_VRAM_MIB = 10763;
+
+export function isMuseGlimmerModel(modelName) {
+  return MUSE_GLIMMER_RE.test(String(modelName || ""));
+}
+
+export function isNgramModOnlySpec(specType) {
+  return String(specType || "").trim().toLowerCase() === "ngram-mod";
+}
 
 function costRank(tier) {
   return COST_ORDER[tier] ?? Number.MAX_SAFE_INTEGER;
@@ -142,14 +163,19 @@ export function buildCandidateDescriptors({
     const deepModel = backend.deep_model || (modelIds.length > 1 ? modelIds[1] : modelIds[0]) || "";
     const baseCtx = Number(backend.num_ctx) || 32768;
 
-    const addLocalCandidate = (tier, modelName) => {
+    const addLocalCandidate = (tier, modelName, customCandidateId = null) => {
       if (!modelName) return;
       const meta = metaByModel.get(modelName);
       const presetSection = preset?.sections?.[modelName] ?? null;
+      const isGlimmer = isMuseGlimmerModel(modelName);
+      const isMagnitude = isMagnitudeBackend(backend);
       // Small/fast tier may have a smaller safe window if explicitly reported or configured
-      const modelCtx =
+      const rawModelCtx =
         Number(meta?.context_window || meta?.contextLength) ||
         (tier === "fast" && backend.fast_context_window ? Number(backend.fast_context_window) : baseCtx);
+      const modelCtx = isMagnitude
+        ? Math.min(rawModelCtx, MAGNITUDE_MAX_INPUT_TOKENS)
+        : rawModelCtx;
 
       const probedReachable = Boolean(
         probed && (probed.reachable ?? probed.ok ?? modelIds.length > 0)
@@ -159,8 +185,10 @@ export function buildCandidateDescriptors({
         tier === "fast"
           ? backend.fast_vram_mib ?? backend.vram_mib
           : backend.deep_vram_mib ?? backend.vram_mib;
-      const resolvedVram = Number(tierVram ?? meta?.vram_mib) || undefined;
+      const resolvedVram =
+        Number(tierVram ?? meta?.vram_mib) || (isGlimmer ? MUSE_GLIMMER_IQ3_XXS_VRAM_MIB : undefined);
       const modalities = inferModalities(modelName, meta, { provider, presetSection });
+      const specType = String(presetSection?.spec_type ?? meta?.spec_type ?? backend.spec_type ?? "").trim();
       const visionNote =
         meta?.vision_note ||
         (provider === "llama-server" && !modalities.includes("image") && VISION_MODEL_RE.test(modelName)
@@ -170,7 +198,7 @@ export function buildCandidateDescriptors({
           : undefined);
 
       candidates.push({
-        candidate_id: `${backend.id}:${tier}`,
+        candidate_id: customCandidateId || `${backend.id}:${tier}`,
         backend_id: backend.id,
         backend: backend.backend || provider,
         provider,
@@ -186,6 +214,8 @@ export function buildCandidateDescriptors({
         tier,
         context_window: modelCtx,
         vram_mib: resolvedVram,
+        ...(specType ? { spec_type: specType } : {}),
+        ...(isGlimmer ? { single_tool_per_turn: true } : {}),
         cpu_offload: Boolean(meta?.cpu_offload || presetSection?.cpu_offload),
         resident_in_vram: Boolean(meta?.resident_in_vram),
         reachable: probed ? probedReachable : true,
@@ -199,6 +229,15 @@ export function buildCandidateDescriptors({
       addLocalCandidate("deep", deepModel);
     } else if (fastModel && !deepModel) {
       addLocalCandidate("deep", fastModel);
+    }
+
+    if (provider === "llama-server") {
+      const extraDeepIds = new Set(
+        modelIds.filter((id) => isMuseGlimmerModel(id) && id !== deepModel && id !== fastModel)
+      );
+      for (const glimmerId of extraDeepIds) {
+        addLocalCandidate("deep", glimmerId, `${backend.id}:deep:${glimmerId}`);
+      }
     }
   }
 
@@ -623,6 +662,7 @@ export function buildEscalationPlan(
     preferCloud = false,
     roleBinding = null,
     fallbackBinding = null,
+    hasJsonTools = false,
   } = {}
 ) {
   const minRank = TIER_ORDER[effectiveTier] ?? 0;
@@ -632,6 +672,13 @@ export function buildEscalationPlan(
   if (pool.length === 0) {
     pool = [...eligibleCandidates];
   }
+
+  const toolSpecRank = (c) => {
+    const spec = String(c?.spec_type || "").trim().toLowerCase();
+    if (spec === "draft-mtp") return 0;
+    if (!isNgramModOnlySpec(spec)) return 1;
+    return 2;
+  };
 
   pool.sort((a, b) => {
     const aRole = matchesRoleBinding(a, roleBinding) ? 0 : 1;
@@ -651,6 +698,10 @@ export function buildEscalationPlan(
     if (a.locality !== b.locality) return a.locality === "local" ? -1 : 1;
     // Prefer reachable over unprobed
     if (Boolean(a.reachable) !== Boolean(b.reachable)) return a.reachable ? -1 : 1;
+    if (hasJsonTools) {
+      const specDiff = toolSpecRank(a) - toolSpecRank(b);
+      if (specDiff !== 0) return specDiff;
+    }
     return 0;
   });
 
@@ -710,6 +761,8 @@ export async function routeAndExecute(request, runtime = {}) {
     accept = "",
     constraints = [],
     lenses = [],
+    tools = null,
+    hasJsonTools: rawHasJsonTools = false,
     forceSecretDetected = false,
     sessionId = null,
     offloadedFileBytes = 0,
@@ -866,12 +919,14 @@ export async function routeAndExecute(request, runtime = {}) {
         effectiveTier: floorDecision.effectiveTier,
         roles: config.roles,
       });
+  const hasJsonTools = Boolean(rawHasJsonTools || (Array.isArray(tools) && tools.length > 0));
   const plan = buildEscalationPlan(eligible, floorDecision.effectiveTier, {
     escalate: allowEscalation,
     maxEscalations: effectiveMaxEscalations,
     preferCloud: preferCloudOnBattery,
     roleBinding,
     fallbackBinding,
+    hasJsonTools,
   });
 
   // When modelOverride names an eligible candidate, promote it to the front so its configured tier label is preserved
@@ -907,6 +962,7 @@ export async function routeAndExecute(request, runtime = {}) {
           preferCloud: preferCloudOnBattery,
           roleBinding,
           fallbackBinding,
+          hasJsonTools,
         })
           .slice(1)
           .filter(
@@ -985,7 +1041,16 @@ export async function routeAndExecute(request, runtime = {}) {
     redactionsApplied = shouldRedact ? totalRedactionsAvailable : 0;
 
     // Smart context packing if payload exceeds candidate safe char window (~3 chars/token safe budget)
-    const safeCharBudget = Math.max(2048, Math.floor((candidate.context_window || 32768) * 3));
+    const isMagnitudeCand = isMagnitudeBackend(candidate.backendConfig || candidate);
+    const baseSafeChars = Math.max(2048, Math.floor((candidate.context_window || 32768) * 3));
+    const safeCharBudget = isMagnitudeCand
+      ? Math.max(
+          2048,
+          capContextBudgetForBackend(candidate.backendConfig || candidate, baseSafeChars) -
+            effSystemPrompt.length -
+            512
+        )
+      : baseSafeChars;
     const packedRes = packRequestContext({
       task: effTask,
       content: effContent,
@@ -1019,14 +1084,35 @@ export async function routeAndExecute(request, runtime = {}) {
     const finalUserPrompt = parts.join("\n\n");
 
     const isPaidCandidate = candidate.cost_tier !== "free";
-    const candidateMaxTokens =
-      typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
-        ? maxTokens
+    const intendedTier = floorDecision.contextFloorBumped
+      ? floorDecision.effectiveTier
+      : difficulty.recommendedTier;
+    const openaiPlan = resolveOpenAIReasoningPlan({
+      toolName,
+      requestedTier: tier,
+      effectiveTier: intendedTier,
+      provider: candidate.provider,
+      locality: candidate.locality,
+      model: activeModel,
+    });
+    const hasCallerMaxTokens =
+      typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0;
+    let candidateOpenAIEffort = openaiPlan ? openaiPlan.effort : null;
+    let candidateMaxTokens = hasCallerMaxTokens
+      ? maxTokens
+      : openaiPlan
+        ? openaiPlan.maxTokens
         : candidate.locality === "cloud"
           ? 4096
           : 2048;
+    const baseTimeoutMs = config.timeout_ms || DEFAULT_CONFIG.timeout_ms;
+    const hasCustomTimeoutMs = baseTimeoutMs !== DEFAULT_CONFIG.timeout_ms;
+    let candidateTimeoutMs =
+      !hasCustomTimeoutMs && openaiPlan && candidateMaxTokens >= 16000
+        ? Math.max(baseTimeoutMs, openaiPlan.timeoutMs)
+        : baseTimeoutMs;
     const attemptInputChars = finalSystemPrompt.length + finalUserPrompt.length;
-    const nextWorstCaseCost = estimateRequestCostUsd({
+    let nextWorstCaseCost = estimateRequestCostUsd({
       locality: candidate.locality,
       costTier: candidate.cost_tier,
       inputChars: attemptInputChars,
@@ -1034,7 +1120,24 @@ export async function routeAndExecute(request, runtime = {}) {
     });
 
     if (isPaidCandidate) {
-      const projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      let projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      if (
+        projectedTotal > effectiveMaxCost + 1e-9 &&
+        !hasCallerMaxTokens &&
+        openaiPlan &&
+        candidateMaxTokens === 16000
+      ) {
+        candidateMaxTokens = 4096;
+        candidateOpenAIEffort = "medium";
+        candidateTimeoutMs = baseTimeoutMs;
+        nextWorstCaseCost = estimateRequestCostUsd({
+          locality: candidate.locality,
+          costTier: candidate.cost_tier,
+          inputChars: attemptInputChars,
+          maxTokens: candidateMaxTokens,
+        });
+        projectedTotal = Number((cumulativeEstimatedCostUsd + nextWorstCaseCost).toFixed(6));
+      }
       if (projectedTotal > effectiveMaxCost + 1e-9) {
         const budgetErr = new Error(
           `Budget cap exceeded before attempt ${attemptIdx + 1} (${candidate.candidate_id}): projected cumulative cost $${projectedTotal.toFixed(6)} exceeds max_cost_usd $${effectiveMaxCost.toFixed(6)}.`
@@ -1095,10 +1198,8 @@ export async function routeAndExecute(request, runtime = {}) {
             dataRetention: candidate.data_retention ?? null,
             enforceZdr: Boolean(candidate.enforce_zdr),
             tier: candidate.tier,
-            timeoutMs: config.timeout_ms || 150000,
-            ...(typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
-              ? { maxTokens }
-              : {}),
+            timeoutMs: candidateTimeoutMs,
+            ...(hasCallerMaxTokens || openaiPlan ? { maxTokens: candidateMaxTokens } : {}),
             maxCostUsd: effectiveMaxCost,
             spentCostUsd: cumulativeEstimatedCostUsd,
             temperature,
@@ -1106,6 +1207,10 @@ export async function routeAndExecute(request, runtime = {}) {
             ...(geminiCacheControlMode ? { geminiCacheControlMode } : {}),
             ...(thinkingLevel ? { thinkingLevel } : {}),
             ...(reasoningEffort ? { reasoningEffort } : {}),
+            ...(openaiPlan && candidateOpenAIEffort
+              ? { openaiReasoningEffort: candidateOpenAIEffort }
+              : {}),
+            ...(candidate.single_tool_per_turn && hasJsonTools ? { parallelToolCalls: false } : {}),
             numCtx: candidate.backendConfig?.num_ctx || candidate.context_window,
             keepAlive:
               candidate.backendConfig?.auto_manage && effectiveIdleStopMs > 0
@@ -1120,13 +1225,29 @@ export async function routeAndExecute(request, runtime = {}) {
             : deps
         );
 
+      const isMagnitudeCand =
+        candidate.locality === "local" && isMagnitudeBackend(candidate.backendConfig || candidate);
+      const magnitudeEnabled = (config.local_backends || []).some(
+        (b) => b?.enabled !== false && isMagnitudeBackend(b) && b?.lease_guard !== false
+      );
       const res =
-        candidate.locality === "local" && candidate.backendConfig?.auto_manage && localManager
-          ? await localManager.withManagedBackend(candidate.backendConfig, invoke, {
+        isMagnitudeCand &&
+        candidate.backendConfig?.lease_guard !== false &&
+        localManager &&
+        typeof localManager.withMagnitudeLease === "function"
+          ? await localManager.withMagnitudeLease(candidate.backendConfig || candidate, invoke, {
               signal,
-              idleStopMs: effectiveIdleStopMs,
+              requestTimeoutMs: config.timeout_ms || 150000,
+              minFreeVramMib: config.min_free_vram_mib ?? 6500,
             })
-          : await invoke();
+          : candidate.locality === "local" && candidate.backendConfig?.auto_manage && localManager
+            ? await localManager.withManagedBackend(candidate.backendConfig, invoke, {
+                signal,
+                requestTimeoutMs: config.timeout_ms || 150000,
+                idleStopMs: effectiveIdleStopMs,
+                useGpuLease: magnitudeEnabled,
+              })
+            : await invoke();
 
       const attemptActualCost = isPaidCandidate
         ? typeof res.estimatedCostUsd === "number" &&
@@ -1235,6 +1356,8 @@ export async function routeAndExecute(request, runtime = {}) {
         ok: true,
         text: res.text,
         usage: res.usage,
+        finish_reason: res.finishReason || "",
+        truncated: res.finishReason === "length",
         backend_used: candidate.backend_id,
         model_used: res.model || activeModel,
         locality: candidate.locality,
@@ -1253,6 +1376,7 @@ export async function routeAndExecute(request, runtime = {}) {
         latency_ms: res.latencyMs ?? Date.now() - attemptStart,
         fallback_used: Boolean(res.fallbackUsed),
         reasoning_retry_used: Boolean(res.reasoningRetryUsed),
+        ...(res.vram_drain_warning ? { vram_drain_warning: res.vram_drain_warning } : {}),
       };
     } catch (err) {
       lastError = err;
@@ -1328,6 +1452,8 @@ export async function routeAndExecute(request, runtime = {}) {
       ok: true,
       text: lastResult.text,
       usage: lastResult.usage,
+      finish_reason: lastResult.finishReason || "",
+      truncated: lastResult.finishReason === "length",
       backend_used: lastCandidate.backend_id,
       model_used: lastResult.model || lastCandidate.model,
       locality: lastCandidate.locality,
@@ -1344,6 +1470,9 @@ export async function routeAndExecute(request, runtime = {}) {
       secret_detected: secretDetected,
       estimated_cost_usd: cumulativeEstimatedCostUsd,
       latency_ms: lastResult.latencyMs ?? 0,
+      ...(lastResult.vram_drain_warning
+        ? { vram_drain_warning: lastResult.vram_drain_warning }
+        : {}),
     };
   }
 

@@ -45,7 +45,15 @@ function createCaptureStream() {
 
 test("SERVICE_BRICKS is frozen, secret-free, and exposes deterministic lookup helpers", () => {
   assert.ok(Object.isFrozen(SERVICE_BRICKS));
-  assert.equal(listServiceBricks().length, 10);
+  assert.equal(listServiceBricks().length, 11);
+  const magnitudeBrick = getServiceBrick("magnitude");
+  assert.ok(magnitudeBrick);
+  assert.equal(magnitudeBrick.base_url, "http://127.0.0.1:10100/inference/v1");
+  assert.equal(magnitudeBrick.health_url, "http://127.0.0.1:10100/health");
+  assert.equal(magnitudeBrick.billing_isolation, "airgapped");
+  assert.equal(magnitudeBrick.cost_tier, "free");
+  assert.equal(magnitudeBrick.enabled, false);
+  assert.equal(magnitudeBrick.max_input_tokens, 30000);
   assert.deepEqual(ROUTING_ROLES, ["fast", "deep", "critique", "fallback"]);
 
   const freeOpenRouter = getServiceBrick("openrouter-free");
@@ -533,7 +541,7 @@ test("fusion-bridge services CLI supports list, enable, disable, --dry-run, and 
     assert.equal(listCode, 0);
     const listPayload = JSON.parse(listOut.getText());
     assert.equal(listPayload.ok, true);
-    assert.equal(listPayload.services.length, 10);
+    assert.equal(listPayload.services.length, 11);
 
     const dryOut = createCaptureStream();
     const dryCode = await runCli(
