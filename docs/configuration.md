@@ -46,6 +46,7 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 - `allow_adapters`: `boolean` (`true` enables `fusion_dispatch` when adapters are configured).
 - `max_escalations`: hard cap on cheap-first escalation hops (maximum `2`).
 - `min_free_vram_mib`: minimum free GPU memory required before starting local inference.
+- `timeout_ms`: request timeout in milliseconds (default `150000`). Deep and frontier OpenAI reasoning calls raise the default timeout to `300000` ms unless you set a different value; setting `timeout_ms` to `150000` matches the default and is also raised to `300000`.
 
 ## Safety and transport controls
 
