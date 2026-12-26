@@ -586,44 +586,94 @@ test("fusion-bridge services CLI supports list, enable, disable, --dry-run, and 
   }
 });
 
-test("a free mark never covers a default model that validateConfig fills in", () => {
+test("a free mark skips omitted paid default models with a warning instead of filling them in", () => {
   const load = (entry, name = "openai") => {
     const first = validateConfig({ cloud_providers: { [name]: { enabled: true, ...entry } } });
     assert.deepEqual(first.errors, []);
     // Saving and loading again changes nothing.
     assert.deepEqual(validateConfig(first.config).config, first.config);
-    return first.config.cloud_providers[name];
+    return { entry: first.config.cloud_providers[name], warnings: first.warnings };
   };
-  const marks = (entry, name) => {
-    const { cost_tier = "low", frontier_cost_tier = "frontier", public_only = false } = load(entry, name);
-    return [cost_tier, frontier_cost_tier, public_only];
+  const summary = (entry, name) => {
+    const { entry: cfg, warnings } = load(entry, name);
+    const { model, frontier_model, cost_tier = "low", frontier_cost_tier = "frontier", public_only = false } = cfg;
+    return { model, frontier_model, cost_tier, frontier_cost_tier, public_only, warnings };
   };
 
   for (const name of ["openai", "anthropic", "gemini"]) {
-    // An entry marked free still takes public work only.
-    assert.deepEqual(marks({ cost_tier: " Free " }, name), ["low", "frontier", true]);
-    assert.deepEqual(marks({ cost_tier: "free", model: null }, name), ["low", "frontier", true]);
-    assert.deepEqual(marks({ cost_tier: "free", frontier_cost_tier: "free" }, name), ["low", "frontier", true]);
-    assert.deepEqual(marks({ cost_tier: "free", model: "my/free" }, name), ["free", "frontier", true]);
-    assert.deepEqual(marks({ cost_tier: "free", frontier_model: "my/free" }, name), ["low", "free", true]);
-    assert.deepEqual(marks({ frontier_cost_tier: "free", frontier_model: null }, name), ["low", "frontier", false]);
-    assert.deepEqual(marks({ cost_tier: "free", data_retention: "no_training" }, name), ["low", "frontier", false]);
+    // An entry marked free skips omitted paid defaults with a warning and still takes public work only.
+    for (const omitted of [
+      { cost_tier: " Free " },
+      { cost_tier: "free", model: null },
+      { cost_tier: "free", frontier_cost_tier: "free" },
+    ]) {
+      const s = summary(omitted, name);
+      assert.equal(s.model, "");
+      assert.equal(s.frontier_model, "");
+      assert.equal(s.cost_tier, "free");
+      assert.equal(s.frontier_cost_tier, "free");
+      assert.equal(s.public_only, true);
+      assert.ok(s.warnings.some((w) => w.includes(`cloud_providers.${name}.model`) && /skip/i.test(w)));
+      assert.ok(s.warnings.some((w) => w.includes(`cloud_providers.${name}.frontier_model`) && /skip/i.test(w)));
+    }
+
+    const namedDeep = summary({ cost_tier: "free", model: "my/free" }, name);
+    assert.equal(namedDeep.model, "my/free");
+    assert.equal(namedDeep.frontier_model, "");
+    assert.equal(namedDeep.cost_tier, "free");
+    assert.equal(namedDeep.frontier_cost_tier, "free");
+    assert.equal(namedDeep.public_only, true);
+    assert.ok(namedDeep.warnings.some((w) => w.includes(`cloud_providers.${name}.frontier_model`) && /skip/i.test(w)));
+
+    const namedFrontier = summary({ cost_tier: "free", frontier_model: "my/free" }, name);
+    assert.equal(namedFrontier.model, "");
+    assert.equal(namedFrontier.frontier_model, "my/free");
+    assert.equal(namedFrontier.cost_tier, "free");
+    assert.equal(namedFrontier.frontier_cost_tier, "free");
+    assert.equal(namedFrontier.public_only, true);
+    assert.ok(namedFrontier.warnings.some((w) => w.includes(`cloud_providers.${name}.model`) && /skip/i.test(w)));
+
+    const frontierOnly = summary({ frontier_cost_tier: "free", frontier_model: null }, name);
+    assert.notEqual(frontierOnly.model, "");
+    assert.equal(frontierOnly.frontier_model, "");
+    assert.equal(frontierOnly.cost_tier, "low");
+    assert.equal(frontierOnly.frontier_cost_tier, "free");
+    assert.equal(frontierOnly.public_only, false);
+    assert.ok(frontierOnly.warnings.some((w) => w.includes(`cloud_providers.${name}.frontier_model`) && /skip/i.test(w)));
+
+    const noTrain = summary({ cost_tier: "free", data_retention: "no_training" }, name);
+    assert.equal(noTrain.model, "");
+    assert.equal(noTrain.frontier_model, "");
+    assert.equal(noTrain.cost_tier, "free");
+    assert.equal(noTrain.frontier_cost_tier, "free");
+    assert.equal(noTrain.public_only, false);
   }
 
   // Named models, turned-off frontier models, other marks and custom providers keep the user's marks.
-  assert.deepEqual(marks({ cost_tier: "free", model: "a", frontier_model: "b" }), ["free", "free", true]);
-  assert.deepEqual(marks({ cost_tier: "free", model: "a", frontier_model: "" }), ["free", "free", true]);
-  assert.deepEqual(marks({ cost_tier: "frontier" }), ["frontier", "frontier", false]);
+  const bothNamed = summary({ cost_tier: "free", model: "a", frontier_model: "b" });
+  assert.deepEqual([bothNamed.model, bothNamed.frontier_model, bothNamed.cost_tier, bothNamed.frontier_cost_tier, bothNamed.public_only], ["a", "b", "free", "free", true]);
+  assert.deepEqual(bothNamed.warnings, []);
+
+  const frontierOff = summary({ cost_tier: "free", model: "a", frontier_model: "" });
+  assert.deepEqual([frontierOff.model, frontierOff.frontier_model, frontierOff.cost_tier, frontierOff.frontier_cost_tier, frontierOff.public_only], ["a", "", "free", "free", true]);
+  assert.deepEqual(frontierOff.warnings, []);
+
+  const paidFrontier = summary({ cost_tier: "frontier" });
+  assert.deepEqual([paidFrontier.cost_tier, paidFrontier.frontier_cost_tier, paidFrontier.public_only], ["frontier", "frontier", false]);
+
   const custom = { cost_tier: "free", model: "a", base_url: "https://api.example.com/v1" };
-  assert.deepEqual(marks(custom, "my-provider"), ["free", "free", true]);
+  const customRes = summary(custom, "my-provider");
+  assert.deepEqual([customRes.model, customRes.cost_tier, customRes.frontier_cost_tier, customRes.public_only], ["a", "free", "free", true]);
   const unnamed = { ...custom, enabled: false, model: undefined };
-  assert.deepEqual(marks(unnamed, "my-provider"), ["free", "free", true]);
+  const unnamedRes = summary(unnamed, "my-provider");
+  assert.deepEqual([unnamedRes.cost_tier, unnamedRes.frontier_cost_tier, unnamedRes.public_only], ["free", "free", true]);
 });
 
-test("env overrides that change model or frontier_model on a free entry drop the free mark and keep public_only", () => {
+test("env overrides that change model or frontier_model on a free entry skip the slot with warning and keep public_only", () => {
   const loadWithTempConfig = (cloudProviders, env) => {
     const tmpDir = makeTempDir("fusion-bridge-env-free-");
     const cfgPath = path.join(tmpDir, "config.json");
+    const stderr = createCaptureStream();
     try {
       fs.writeFileSync(
         cfgPath,
@@ -636,7 +686,7 @@ test("env overrides that change model or frontier_model on a free entry drop the
         }),
         "utf8"
       );
-      return loadConfig({ configPath: cfgPath, env });
+      return { config: loadConfig({ configPath: cfgPath, env, stderr: stderr.stream }), stderr: stderr.getText() };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -647,74 +697,93 @@ test("env overrides that change model or frontier_model on a free entry drop the
     const modelEnv = `FUSION_${upper}_MODEL`;
     const frontierEnv = `FUSION_${upper}_FRONTIER_MODEL`;
 
-    // Changing model on a free-marked entry (named or blank) counts it as "low" and keeps public_only.
+    // Changing model on a free-marked entry (named or blank) skips the model slot with warning and keeps public_only.
     const changedModel = loadWithTempConfig(
       { [provider]: { enabled: true, cost_tier: "free", model: `${provider}-free`, frontier_model: `${provider}-free-big` } },
       { [modelEnv]: "gpt-6-luna" }
     );
-    assert.equal(changedModel.cloud_providers[provider].cost_tier, "low", `${provider}: changed model must be low`);
-    assert.equal(changedModel.cloud_providers[provider].frontier_cost_tier, "free", `${provider}: unchanged frontier_model stays free`);
-    assert.equal(changedModel.cloud_providers[provider].public_only, true, `${provider}: public_only must stay true`);
+    assert.equal(changedModel.config.cloud_providers[provider].model, "", `${provider}: changed model must be skipped`);
+    assert.equal(changedModel.config.cloud_providers[provider].cost_tier, "free");
+    assert.equal(changedModel.config.cloud_providers[provider].frontier_model, `${provider}-free-big`);
+    assert.equal(changedModel.config.cloud_providers[provider].frontier_cost_tier, "free", `${provider}: unchanged frontier_model stays free`);
+    assert.equal(changedModel.config.cloud_providers[provider].public_only, true, `${provider}: public_only must stay true`);
+    assert.match(changedModel.stderr, /Warning:.*skip/i);
 
     const changedModelFromOmitted = loadWithTempConfig(
       { [provider]: { enabled: true, cost_tier: "free" } },
       { [modelEnv]: "gpt-6-luna" }
     );
-    assert.equal(changedModelFromOmitted.cloud_providers[provider].cost_tier, "low");
-    assert.equal(changedModelFromOmitted.cloud_providers[provider].frontier_cost_tier, "frontier");
-    assert.equal(changedModelFromOmitted.cloud_providers[provider].public_only, true);
+    assert.equal(changedModelFromOmitted.config.cloud_providers[provider].model, "");
+    assert.equal(changedModelFromOmitted.config.cloud_providers[provider].frontier_model, "");
+    assert.equal(changedModelFromOmitted.config.cloud_providers[provider].cost_tier, "free");
+    assert.equal(changedModelFromOmitted.config.cloud_providers[provider].frontier_cost_tier, "free");
+    assert.equal(changedModelFromOmitted.config.cloud_providers[provider].public_only, true);
+    assert.match(changedModelFromOmitted.stderr, /Warning:.*skip/i);
 
-    // Changing frontier_model on a free-marked entry counts it as "frontier" and keeps public_only.
+    // Changing frontier_model on a free-marked entry skips frontier_model with warning and keeps public_only.
     const changedFrontier = loadWithTempConfig(
       { [provider]: { enabled: true, cost_tier: "free", model: `${provider}-free`, frontier_model: `${provider}-free-big` } },
       { [frontierEnv]: "gpt-6.2-sol" }
     );
-    assert.equal(changedFrontier.cloud_providers[provider].cost_tier, "free", `${provider}: unchanged model stays free`);
-    assert.equal(changedFrontier.cloud_providers[provider].frontier_cost_tier, "frontier", `${provider}: changed frontier_model must be frontier`);
-    assert.equal(changedFrontier.cloud_providers[provider].public_only, true, `${provider}: public_only must stay true`);
+    assert.equal(changedFrontier.config.cloud_providers[provider].model, `${provider}-free`);
+    assert.equal(changedFrontier.config.cloud_providers[provider].cost_tier, "free", `${provider}: unchanged model stays free`);
+    assert.equal(changedFrontier.config.cloud_providers[provider].frontier_model, "", `${provider}: changed frontier_model must be skipped`);
+    assert.equal(changedFrontier.config.cloud_providers[provider].frontier_cost_tier, "free");
+    assert.equal(changedFrontier.config.cloud_providers[provider].public_only, true, `${provider}: public_only must stay true`);
+    assert.match(changedFrontier.stderr, /Warning:.*skip/i);
 
     // Case-insensitive " Free " mark is also handled.
     const changedCaseMark = finalizePartialEnvConfig(
       mapFusionEnvToPartialConfig({ [modelEnv]: "paid-model", [frontierEnv]: "paid-frontier" }),
       { cloud_providers: { [provider]: { enabled: true, cost_tier: " Free ", model: "free-a", frontier_model: "free-b" } } }
     );
-    assert.equal(changedCaseMark.cloud_providers[provider].cost_tier, "low");
-    assert.equal(changedCaseMark.cloud_providers[provider].frontier_cost_tier, "frontier");
+    assert.equal(changedCaseMark.cloud_providers[provider].model, "");
+    assert.equal(changedCaseMark.cloud_providers[provider].frontier_model, "");
+    assert.equal(changedCaseMark.cloud_providers[provider].cost_tier, "free");
+    assert.equal(changedCaseMark.cloud_providers[provider].frontier_cost_tier, "free");
     assert.equal(changedCaseMark.cloud_providers[provider].public_only, true);
 
-    // Setting env to the SAME model name leaves the free mark untouched.
+    // Setting env to the SAME model name leaves the free mark untouched with no warning.
     const unchanged = loadWithTempConfig(
       { [provider]: { enabled: true, cost_tier: "free", model: `${provider}-free`, frontier_model: `${provider}-free-big` } },
       { [modelEnv]: `${provider}-free`, [frontierEnv]: `${provider}-free-big` }
     );
-    assert.equal(unchanged.cloud_providers[provider].cost_tier, "free");
-    assert.equal(unchanged.cloud_providers[provider].frontier_cost_tier, "free");
-    assert.equal(unchanged.cloud_providers[provider].public_only, true);
+    assert.equal(unchanged.config.cloud_providers[provider].model, `${provider}-free`);
+    assert.equal(unchanged.config.cloud_providers[provider].frontier_model, `${provider}-free-big`);
+    assert.equal(unchanged.config.cloud_providers[provider].cost_tier, "free");
+    assert.equal(unchanged.config.cloud_providers[provider].frontier_cost_tier, "free");
+    assert.equal(unchanged.config.cloud_providers[provider].public_only, true);
+    assert.equal(unchanged.stderr, "");
   }
 
-  // FUSION_OPENAI_FALLBACK_MODEL also drops the free mark on openai.model when it differs.
+  // FUSION_OPENAI_FALLBACK_MODEL also skips openai.model when it differs on a free entry.
   const fallbackOverride = loadWithTempConfig(
     { openai: { enabled: true, cost_tier: "free", model: "my-free", frontier_model: "my-free-big" } },
     { FUSION_OPENAI_FALLBACK_MODEL: "gpt-6-luna" }
   );
-  assert.equal(fallbackOverride.cloud_providers.openai.cost_tier, "low");
-  assert.equal(fallbackOverride.cloud_providers.openai.frontier_cost_tier, "free");
-  assert.equal(fallbackOverride.cloud_providers.openai.public_only, true);
+  assert.equal(fallbackOverride.config.cloud_providers.openai.model, "");
+  assert.equal(fallbackOverride.config.cloud_providers.openai.cost_tier, "free");
+  assert.equal(fallbackOverride.config.cloud_providers.openai.frontier_model, "my-free-big");
+  assert.equal(fallbackOverride.config.cloud_providers.openai.frontier_cost_tier, "free");
+  assert.equal(fallbackOverride.config.cloud_providers.openai.public_only, true);
+  assert.match(fallbackOverride.stderr, /Warning:.*skip/i);
 
   // Explicit public_only: false and data_retention: "zdr" remain preserved.
   const explicitPublicOnly = loadWithTempConfig(
     { openai: { enabled: true, cost_tier: "free", model: "my-free", public_only: false } },
     { FUSION_OPENAI_MODEL: "gpt-6-luna" }
   );
-  assert.equal(explicitPublicOnly.cloud_providers.openai.cost_tier, "low");
-  assert.equal(explicitPublicOnly.cloud_providers.openai.public_only, false);
+  assert.equal(explicitPublicOnly.config.cloud_providers.openai.model, "");
+  assert.equal(explicitPublicOnly.config.cloud_providers.openai.cost_tier, "free");
+  assert.equal(explicitPublicOnly.config.cloud_providers.openai.public_only, false);
 
   const explicitZdr = loadWithTempConfig(
     { openai: { enabled: true, cost_tier: "free", model: "my-free", data_retention: "zdr" } },
     { FUSION_OPENAI_MODEL: "gpt-6-luna" }
   );
-  assert.equal(explicitZdr.cloud_providers.openai.cost_tier, "low");
-  assert.equal(explicitZdr.cloud_providers.openai.public_only, false);
+  assert.equal(explicitZdr.config.cloud_providers.openai.model, "");
+  assert.equal(explicitZdr.config.cloud_providers.openai.cost_tier, "free");
+  assert.equal(explicitZdr.config.cloud_providers.openai.public_only, false);
 });
 
 test("enabling a paid service never keeps a free mark on a model it fills in", () => {

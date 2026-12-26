@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
+import { DEFAULT_CONFIG, getConfigSkippedFreeSlots } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
   parseLlamaModelsPreset,
@@ -122,8 +122,28 @@ export function buildCandidateDescriptors({
   cloudEnvKeys = {},
   env = process.env,
   fsImpl,
+  skipped = null,
 } = {}) {
   const candidates = [];
+  const skippedList = Array.isArray(skipped) ? skipped : [];
+  const seenSkippedIds = new Set(skippedList.map((s) => s?.candidate_id).filter(Boolean));
+  const recordSkipped = (rec) => {
+    if (!rec || !rec.candidate_id || seenSkippedIds.has(rec.candidate_id)) return;
+    seenSkippedIds.add(rec.candidate_id);
+    skippedList.push(rec);
+  };
+  for (const rec of getConfigSkippedFreeSlots(config)) {
+    const providerCfg = config.cloud_providers?.[rec.provider];
+    if (providerCfg?.enabled === true) {
+      recordSkipped({
+        candidate_id: rec.candidate_id,
+        provider: rec.provider,
+        slot: rec.slot,
+        code: rec.code || "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: rec.reason,
+      });
+    }
+  }
   const discoveredList = normalizeDiscoveredEndpoints(discoveredEndpoints);
   const discoveredById = new Map();
   for (const ep of discoveredList) {
@@ -268,15 +288,38 @@ export function buildCandidateDescriptors({
     const frontierRedirect = def.frontier_model
       ? applyModelPolicyRedirects(def.frontier_model, config.routing_policy)
       : { model: "", redirectedFrom: null };
-    const effectiveDeepCostTier =
-      providerCostTier === "free" && deepRedirect.redirectedFrom ? "low" : providerCostTier;
-    const effectiveFrontierCostTier =
-      frontierCostTier === "free" && frontierRedirect.redirectedFrom ? "frontier" : frontierCostTier;
 
-    if (def.model) {
+    // An entry marked "free" must never pay. Skip redirected slots with a warning instead of
+    // dispatching the replacement model as paid.
+    const deepSkipped = providerCostTier === "free" && Boolean(deepRedirect.redirectedFrom);
+    const frontierSkipped = frontierCostTier === "free" && Boolean(frontierRedirect.redirectedFrom);
+    if (deepSkipped) {
+      recordSkipped({
+        candidate_id: `${providerName}:deep`,
+        provider: providerName,
+        slot: "model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: `Skipping cloud_providers.${providerName}.model ("${deepRedirect.redirectedFrom}"): entry is marked "free", so retired-model redirect to "${deepRedirect.model}" will not be dispatched as paid.`,
+      });
+    }
+    if (frontierSkipped) {
+      recordSkipped({
+        candidate_id: `${providerName}:frontier`,
+        provider: providerName,
+        slot: "frontier_model",
+        code: "FREE_ENTRY_SKIPPED_PAID_MODEL",
+        reason: `Skipping cloud_providers.${providerName}.frontier_model ("${frontierRedirect.redirectedFrom}"): entry is marked "free", so retired-model redirect to "${frontierRedirect.model}" will not be dispatched as paid.`,
+      });
+    }
+
+    const effectiveDeepCostTier = providerCostTier;
+    const effectiveFrontierCostTier = frontierCostTier;
+
+    if (def.model && !deepSkipped) {
       const redirectedDeep = deepRedirect.model;
       const redirectedFrontier = frontierRedirect.model;
       const canFallbackToFrontier =
+        !frontierSkipped &&
         redirectedFrontier &&
         redirectedFrontier !== redirectedDeep &&
         costRank(effectiveFrontierCostTier) <= costRank(effectiveDeepCostTier);
@@ -302,10 +345,11 @@ export function buildCandidateDescriptors({
       });
     }
 
-    if (def.frontier_model) {
+    if (def.frontier_model && !frontierSkipped) {
       const redirectedDeep = deepRedirect.model;
       const redirectedFrontier = frontierRedirect.model;
       const canFallbackToDeep =
+        !deepSkipped &&
         redirectedDeep &&
         redirectedDeep !== redirectedFrontier &&
         costRank(effectiveDeepCostTier) <= costRank(effectiveFrontierCostTier);
@@ -821,9 +865,28 @@ export async function routeAndExecute(request, runtime = {}) {
     : (providedEndpoints ?? (await probeEpImpl(config, { parentSignal: signal, env })));
   const cloudEnvKeys = hasProvidedCandidates ? {} : (providedCloudKeys ?? detectKeysImpl(env));
 
+  const skippedFreeEntries = [];
   const allCandidates = hasProvidedCandidates
     ? runtime.candidates
-    : buildCandidateDescriptors({ config, discoveredEndpoints, cloudEnvKeys, env });
+    : buildCandidateDescriptors({ config, discoveredEndpoints, cloudEnvKeys, env, skipped: skippedFreeEntries });
+  if (hasProvidedCandidates) {
+    for (const rec of getConfigSkippedFreeSlots(config)) {
+      if (config.cloud_providers?.[rec.provider]?.enabled === true) {
+        skippedFreeEntries.push(rec);
+      }
+    }
+  }
+  const routeWarnings = [...new Set(skippedFreeEntries.map((s) => s.reason).filter(Boolean))];
+  const stderrImpl = deps.stderr === undefined ? process.stderr : deps.stderr;
+  if (routeWarnings.length > 0 && stderrImpl && typeof stderrImpl.write === "function") {
+    for (const warningText of routeWarnings) {
+      try {
+        stderrImpl.write(`[fusion-bridge] Warning: ${warningText}\n`);
+      } catch {
+        // Ignore closed stderr stream.
+      }
+    }
+  }
 
   const rawChars =
     String(systemPrompt || "").length +
@@ -850,6 +913,15 @@ export async function routeAndExecute(request, runtime = {}) {
     deps,
   });
 
+  const combinedRejected = [
+    ...skippedFreeEntries.map((s) => ({
+      candidate_id: s.candidate_id,
+      reason: s.reason,
+      code: s.code || "FREE_ENTRY_SKIPPED_PAID_MODEL",
+    })),
+    ...rejected,
+  ];
+
   if (eligible.length === 0) {
     if (ledger) {
       ledger.recordEvent({
@@ -867,14 +939,17 @@ export async function routeAndExecute(request, runtime = {}) {
         secret_blocked: secretBlocked,
       });
     }
-    const reasons = rejected.map((r) => `${r.candidate_id}: ${r.reason}`).join("; ");
+    const reasons = combinedRejected.map((r) => `${r.candidate_id}: ${r.reason}`).join("; ");
     const err = new Error(
       `No eligible backend passed Layer-1 gates${reasons ? ` (${reasons})` : "."}`
     );
     err.code = secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE";
-    err.rejected = rejected;
+    err.rejected = combinedRejected;
     err.secretDetected = secretDetected;
     err.secretBlocked = secretBlocked;
+    if (routeWarnings.length > 0) {
+      err.warnings = routeWarnings;
+    }
     throw err;
   }
 
@@ -1376,6 +1451,7 @@ export async function routeAndExecute(request, runtime = {}) {
         latency_ms: res.latencyMs ?? Date.now() - attemptStart,
         fallback_used: Boolean(res.fallbackUsed),
         reasoning_retry_used: Boolean(res.reasoningRetryUsed),
+        ...(routeWarnings.length > 0 ? { warnings: routeWarnings } : {}),
         ...(res.vram_drain_warning ? { vram_drain_warning: res.vram_drain_warning } : {}),
       };
     } catch (err) {
@@ -1470,6 +1546,7 @@ export async function routeAndExecute(request, runtime = {}) {
       secret_detected: secretDetected,
       estimated_cost_usd: cumulativeEstimatedCostUsd,
       latency_ms: lastResult.latencyMs ?? 0,
+      ...(routeWarnings.length > 0 ? { warnings: routeWarnings } : {}),
       ...(lastResult.vram_drain_warning
         ? { vram_drain_warning: lastResult.vram_drain_warning }
         : {}),

@@ -773,7 +773,7 @@ test("config/routing_policy.v1.json is an exact copy of the built-in routing pol
   assert.deepEqual(copy, DEFAULT_ROUTING_POLICY);
 });
 
-test("redirected retired models drop a free mark under $0 spend lock while keeping public_only and real free models working", async () => {
+test("redirected retired models on free entries are skipped with warning while keeping public_only and real free models working", async () => {
   const hw = {
     platform: "linux",
     accelerator: "nvidia",
@@ -807,14 +807,15 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
 
   for (const [from, to] of Object.entries(DEFAULT_ROUTING_POLICY.deprecated_model_redirects)) {
     for (const variant of [from, from.toUpperCase()]) {
-      // 1. Deep slot (model) redirected: loses free mark, stays public_only, blocked at $0
+      // 1. Deep slot (model) redirected: skipped with warning, never dispatched
       {
         const config = makeConfig({ model: variant, frontier_model: "" });
-        const candidates = buildCandidateDescriptors({ config, env });
-        assert.equal(candidates.length, 1);
-        assert.equal(candidates[0].model, to, `${variant} deep should redirect to ${to}`);
-        assert.equal(candidates[0].cost_tier, "low", `${variant} deep must not keep cost_tier="free"`);
-        assert.equal(candidates[0].public_only, true, `${variant} deep must keep public_only=true`);
+        const skipped = [];
+        const candidates = buildCandidateDescriptors({ config, env, skipped });
+        assert.equal(candidates.length, 0, `${variant} deep must be skipped instead of redirecting to paid ${to}`);
+        assert.equal(skipped.length, 1);
+        assert.equal(skipped[0].code, "FREE_ENTRY_SKIPPED_PAID_MODEL");
+        assert.equal(config.cloud_providers.custom.public_only, true, `${variant} deep must keep public_only=true`);
 
         let calls = 0;
         await assert.rejects(
@@ -832,6 +833,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
                 discoveredEndpoints: [],
                 env,
                 deps: {
+                  stderr: null,
                   callLlm: async () => {
                     calls += 1;
                     return { ok: true, model: to, text: "should not run", usage: { promptTokens: 1, completionTokens: 1 }, estimatedCostUsd: 0, latencyMs: 1 };
@@ -841,15 +843,15 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
             ),
           (err) => {
             assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
-            assert.equal(err.rejected[0].code, "CLOUD_SPEND_OPT_IN_REQUIRED");
+            assert.equal(err.rejected[0].code, "FREE_ENTRY_SKIPPED_PAID_MODEL");
             return true;
           },
-          `${variant} deep must not dispatch under $0 spend lock`
+          `${variant} deep must not dispatch`
         );
-        assert.equal(calls, 0, `${variant} deep must not dispatch under $0 spend lock`);
+        assert.equal(calls, 0, `${variant} deep must not dispatch`);
       }
 
-      // 2. Frontier slot (frontier_model) redirected: loses free mark, stays public_only, blocked at $0
+      // 2. Frontier slot (frontier_model) redirected: skipped with warning, never dispatched
       {
         const config = {
           privacy_mode: "hybrid",
@@ -869,11 +871,11 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
             },
           },
         };
-        const candidates = buildCandidateDescriptors({ config, env });
-        assert.equal(candidates.length, 1);
-        assert.equal(candidates[0].model, to, `${variant} frontier should redirect to ${to}`);
-        assert.equal(candidates[0].cost_tier, "frontier", `${variant} frontier must not keep cost_tier="free"`);
-        assert.equal(candidates[0].public_only, true, `${variant} frontier must keep public_only=true`);
+        const skipped = [];
+        const candidates = buildCandidateDescriptors({ config, env, skipped });
+        assert.equal(candidates.length, 0, `${variant} frontier must be skipped instead of redirecting to paid ${to}`);
+        assert.equal(skipped.length, 1);
+        assert.equal(skipped[0].code, "FREE_ENTRY_SKIPPED_PAID_MODEL");
 
         let calls = 0;
         await assert.rejects(
@@ -887,10 +889,11 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
               },
               {
                 config,
-                candidates,
                 hardware: hw,
+                discoveredEndpoints: [],
                 env,
                 deps: {
+                  stderr: null,
                   callLlm: async () => {
                     calls += 1;
                     return { ok: true, model: to, text: "should not run", usage: { promptTokens: 1, completionTokens: 1 }, estimatedCostUsd: 0, latencyMs: 1 };
@@ -900,32 +903,30 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
             ),
           (err) => {
             assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
-            assert.equal(err.rejected[0].code, "CLOUD_SPEND_OPT_IN_REQUIRED");
+            assert.equal(err.rejected[0].code, "FREE_ENTRY_SKIPPED_PAID_MODEL");
             return true;
           },
-          `${variant} frontier must not dispatch under $0 spend lock`
+          `${variant} frontier must not dispatch`
         );
-        assert.equal(calls, 0, `${variant} frontier must not dispatch under $0 spend lock`);
+        assert.equal(calls, 0, `${variant} frontier must not dispatch`);
       }
 
-      // 3. Free deep -> redirected frontier: deep keeps free mark, frontier becomes paid, NO fallback edge
+      // 3. Free deep -> redirected frontier: deep keeps free mark, frontier is skipped, NO fallback edge
       {
         const config = makeConfig({
           model: "my/free-deep",
           frontier_model: variant,
           frontier_cost_tier: "free",
         });
-        const candidates = buildCandidateDescriptors({ config, env });
+        const skipped = [];
+        const candidates = buildCandidateDescriptors({ config, env, skipped });
+        assert.equal(candidates.length, 1);
         const deepCand = candidates.find((c) => c.tier === "deep");
-        const frontierCand = candidates.find((c) => c.tier === "frontier");
         assert.equal(deepCand.cost_tier, "free");
         assert.equal(deepCand.fallback_model, "", `${variant}: free deep must not fall back to redirected frontier`);
         assert.equal(deepCand.fallback_cost_tier, "");
         assert.equal(deepCand.public_only, true);
-        assert.equal(frontierCand.cost_tier, "frontier");
-        assert.equal(frontierCand.fallback_model, "my/free-deep");
-        assert.equal(frontierCand.fallback_cost_tier, "free");
-        assert.equal(frontierCand.public_only, true);
+        assert.ok(skipped.some((s) => s.candidate_id === "custom:frontier" && s.code === "FREE_ENTRY_SKIPPED_PAID_MODEL"));
 
         const dispatched = [];
         const result = await routeAndExecute(
@@ -942,6 +943,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
             discoveredEndpoints: [],
             env,
             deps: {
+              stderr: null,
               callLlm: async (req) => {
                 dispatched.push(req.model);
                 return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
@@ -951,26 +953,25 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
         );
         assert.equal(result.ok, true);
         assert.deepEqual(dispatched, ["my/free-deep"], `${variant}: only genuinely free deep model may run`);
+        assert.ok(Array.isArray(result.warnings) && result.warnings.length > 0);
       }
 
-      // 4. Redirected deep -> free frontier: deep becomes paid, frontier keeps free mark, NO fallback edge to deep
+      // 4. Redirected deep -> free frontier: deep is skipped, frontier keeps free mark, NO fallback edge to deep
       {
         const config = makeConfig({
           model: variant,
           frontier_model: "my/free-frontier",
           frontier_cost_tier: "free",
         });
-        const candidates = buildCandidateDescriptors({ config, env });
-        const deepCand = candidates.find((c) => c.tier === "deep");
+        const skipped = [];
+        const candidates = buildCandidateDescriptors({ config, env, skipped });
+        assert.equal(candidates.length, 1);
         const frontierCand = candidates.find((c) => c.tier === "frontier");
-        assert.equal(deepCand.cost_tier, "low");
-        assert.equal(deepCand.fallback_model, "my/free-frontier");
-        assert.equal(deepCand.fallback_cost_tier, "free");
-        assert.equal(deepCand.public_only, true);
         assert.equal(frontierCand.cost_tier, "free");
         assert.equal(frontierCand.fallback_model, "", `${variant}: free frontier must not fall back to redirected deep`);
         assert.equal(frontierCand.fallback_cost_tier, "");
         assert.equal(frontierCand.public_only, true);
+        assert.ok(skipped.some((s) => s.candidate_id === "custom:deep" && s.code === "FREE_ENTRY_SKIPPED_PAID_MODEL"));
 
         const dispatched = [];
         const result = await routeAndExecute(
@@ -987,6 +988,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
             discoveredEndpoints: [],
             env,
             deps: {
+              stderr: null,
               callLlm: async (req) => {
                 dispatched.push(req.model);
                 return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
@@ -996,6 +998,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
         );
         assert.equal(result.ok, true);
         assert.deepEqual(dispatched, ["my/free-frontier"], `${variant}: only genuinely free frontier model may run`);
+        assert.ok(Array.isArray(result.warnings) && result.warnings.length > 0);
       }
     }
   }
@@ -1011,6 +1014,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
       discoveredEndpoints: [],
       env,
       deps: {
+        stderr: null,
         callLlm: async (req) => {
           dispatched.push(req.model);
           return { ok: true, model: req.model, text: "ok", usage: { promptTokens: 5, completionTokens: 5 }, estimatedCostUsd: 0, latencyMs: 1 };
@@ -1021,7 +1025,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
   assert.equal(freeResult.ok, true);
   assert.deepEqual(dispatched, ["openrouter/free"]);
 
-  // Internal traffic stays blocked on a redirected free-marked entry (public_only is not relaxed)
+  // Internal traffic stays blocked on a redirected free-marked entry (public_only is not relaxed and slot is skipped)
   await assert.rejects(
     () =>
       routeAndExecute(
@@ -1032,6 +1036,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
           discoveredEndpoints: [],
           env,
           deps: {
+            stderr: null,
             callLlm: async () => {
               throw new Error("must not call cloud for internal request");
             },
@@ -1040,8 +1045,7 @@ test("redirected retired models drop a free mark under $0 spend lock while keepi
       ),
     (err) => {
       assert.equal(err.code, "NO_ELIGIBLE_CANDIDATE");
-      assert.equal(err.rejected[0].code, "PRIVACY_AIRLOCK_BLOCKED");
-      assert.match(err.rejected[0].reason, /public_only/);
+      assert.equal(err.rejected[0].code, "FREE_ENTRY_SKIPPED_PAID_MODEL");
       return true;
     }
   );

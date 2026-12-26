@@ -449,11 +449,23 @@ export function applyServiceBrickToggle(
     }
 
     const prevTier = tierOf(prev.cost_tier, "low");
+    const prevFrontierTier = tierOf(
+      prev.frontier_cost_tier,
+      prevTier === "free" ? "free" : "frontier"
+    );
     if (!isFree && !prev.model && prevTier === "free") {
       warnings.push(
         `cloud_providers.${providerKey} was marked free but named no model, so it now uses ${brick.model}, which is paid. To use a free model, set model and cost_tier in config.json.`
       );
     }
+    const prevRetention =
+      typeof prev.data_retention === "string" ? prev.data_retention.trim().toLowerCase() : "";
+    const preserveFreePublicOnly =
+      !isFree &&
+      prevTier === "free" &&
+      prev.public_only === undefined &&
+      prevRetention !== "zdr" &&
+      prevRetention !== "no_training";
 
     next.cloud_providers[providerKey] = {
       // Start from the user's entry, then apply the service's own rules.
@@ -463,15 +475,25 @@ export function applyServiceBrickToggle(
       // validateConfig fills in a paid service's default models, and never marks them free.
       model: prev.model || (isFree ? brick.model : undefined),
       frontier_model:
-        isFree && prev.frontier_model === undefined ? brick.frontier_model : prev.frontier_model,
+        isFree && prev.frontier_model === undefined
+          ? brick.frontier_model
+          : !isFree && !prev.frontier_model && prevFrontierTier === "free"
+            ? undefined
+            : prev.frontier_model,
       api_key_env: prev.api_key_env || brick.api_key_env,
-      cost_tier: isFree ? "free" : prev.cost_tier || brick.cost_tier,
+      cost_tier: isFree
+        ? "free"
+        : !prev.model && prevTier === "free"
+          ? brick.cost_tier
+          : prev.cost_tier || brick.cost_tier,
       frontier_cost_tier: isFree
         ? "free"
-        : prev.frontier_cost_tier || (prevTier === "free" ? "free" : brick.frontier_cost_tier),
+        : !prev.frontier_model && prevFrontierTier === "free"
+          ? brick.frontier_cost_tier
+          : prev.frontier_cost_tier || (prevTier === "free" ? "free" : brick.frontier_cost_tier),
       // Free cloud bricks are always locked to public_only: true to prevent commercial/internal leakage.
       // For the others, validateConfig works it out from data_retention and cost_tier if it is not set.
-      ...(isFree ? { public_only: true } : {}),
+      ...(isFree || preserveFreePublicOnly ? { public_only: true } : {}),
     };
 
     enabledAnyCloud = true;

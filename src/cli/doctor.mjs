@@ -861,13 +861,15 @@ export async function runDoctor(options = {}) {
         ...(options.configPath ? { configPath: options.configPath } : {}),
       });
     const schemaCheck = validateConfig(activeConfig);
+    const configWarnings = Array.isArray(schemaCheck.warnings) ? schemaCheck.warnings : [];
+    const warnSuffix = configWarnings.length > 0 ? ` Warnings: ${configWarnings.join(" | ")}` : "";
     checks.push({
       id: "config-schema",
       name: "Configuration & Schema Validation",
       status: schemaCheck.ok ? "pass" : "fail",
       ok: schemaCheck.ok,
       details: schemaCheck.ok
-        ? `Valid v${activeConfig.schema_version} config (preset="${activeConfig.active_preset}", privacy="${activeConfig.privacy_mode}").`
+        ? `Valid v${activeConfig.schema_version} config (preset="${activeConfig.active_preset}", privacy="${activeConfig.privacy_mode}").${warnSuffix}`
         : `Invalid configuration: ${schemaCheck.errors.join(" ")}`,
       remediation: schemaCheck.ok
         ? null
