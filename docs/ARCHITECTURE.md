@@ -122,7 +122,7 @@ Every tool response includes structured provenance metadata (`backend_used`, `ti
 - **Single Public Repository:** One standalone `fusion-bridge` repo serves both personal workstations (via local `~/.config/fusion-bridge/config.json`) and public users.
 - **Seamless Updates:**
   - **Default (Auto-Updating):** `npx -y fusion-bridge@latest` in MCP configs automatically pulls the latest release on client restart.
-  - **Pinned / Offline Opt-Out:** `npm i -g fusion-bridge` pins an exact version with zero friction. A cached once/day non-blocking update check in `fusion_status` is automatically disabled in offline/`local-only` air-gap mode.
+  - **Pinned / Offline Opt-Out:** `npm i -g fusion-bridge` pins an exact version with zero friction. A cached, non-blocking update check in `fusion_status` (at most once every 24 hours after a success, or 1 hour after a failure) is automatically disabled in offline/`local-only` air-gap mode.
   - **Automated CI/Release:** GitHub Actions runs `node --test` and `doctor` checks on PRs and publishes to npm on version tags.
 - **Cross-Platform Packaging:**
   - `bin/fusion-bridge.mjs` is the entry point and `src/` holds the code. `scripts/fusion_bridge_mcp.mjs` stays only for older configs.
