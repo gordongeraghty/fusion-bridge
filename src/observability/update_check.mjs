@@ -7,6 +7,7 @@ import { safeFetch } from "../safety/ssrf.mjs";
 
 export const UPDATE_CACHE_FILENAME = "update-check.json";
 export const DEFAULT_UPDATE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const UPDATE_FAILURE_BACKOFF_MS = 60 * 60 * 1000; // 1 hour
 export const MAX_UPDATE_TIMEOUT_MS = 2000;
 export const DEFAULT_UPDATE_TIMEOUT_MS = 1500;
 export const DEFAULT_PACKAGE_NAME = "fusion-bridge";
@@ -128,7 +129,12 @@ export function isUpdateCheckDisabled({ config = {}, env = process.env, offline 
   return { disabled: false, reason: null };
 }
 
+// Holds the last entry per cache file when it could not be saved, so a long-running
+// server on a read-only filesystem still waits between checks.
+const unsavedEntries = new Map();
+
 function readUpdateCache(cachePath) {
+  if (unsavedEntries.has(cachePath)) return unsavedEntries.get(cachePath);
   try {
     if (!fs.existsSync(cachePath)) return null;
     const parsed = JSON.parse(fs.readFileSync(cachePath, "utf8"));
@@ -143,9 +149,15 @@ function writeUpdateCache(cachePath, entry) {
   try {
     fs.mkdirSync(path.dirname(cachePath), { recursive: true });
     fs.writeFileSync(cachePath, `${JSON.stringify(entry, null, 2)}\n`, "utf8");
+    unsavedEntries.delete(cachePath);
   } catch {
-    // Non-blocking: ignore cache write errors on read-only filesystems
+    // Non-blocking: keep the entry in memory on read-only filesystems
+    unsavedEntries.set(cachePath, entry);
   }
+}
+
+function isWithin(timestamp, now, windowMs) {
+  return Number.isFinite(timestamp) && now - timestamp >= 0 && now - timestamp < windowMs;
 }
 
 function buildUpdateNotice(packageName, currentVersion, latestVersion, updateAvailable) {
@@ -156,7 +168,8 @@ function buildUpdateNotice(packageName, currentVersion, latestVersion, updateAva
 }
 
 /**
- * Performs a non-blocking, once-per-day cached check against the npm registry.
+ * Performs a non-blocking, cached check against the npm registry.
+ * A successful check is kept for 24 hours. A failed check is not retried for 1 hour.
  * Strictly disabled when privacy_mode/active_preset is "local-only", offline=true,
  * or env.FUSION_OFFLINE === "1".
  *
@@ -231,14 +244,7 @@ export async function checkForUpdates(options = {}) {
   const cachePath = path.join(resolvedCacheDir, UPDATE_CACHE_FILENAME);
 
   const cached = readUpdateCache(cachePath);
-  if (
-    cached &&
-    cached.package_name === packageName &&
-    typeof cached.checked_at === "number" &&
-    Number.isFinite(cached.checked_at) &&
-    now - cached.checked_at >= 0 &&
-    now - cached.checked_at < ttlMs
-  ) {
+  if (cached?.package_name === packageName && isWithin(cached.checked_at, now, ttlMs)) {
     const latestVersion =
       typeof cached.latest_version === "string" && cached.latest_version.length > 0
         ? cached.latest_version
@@ -255,6 +261,36 @@ export async function checkForUpdates(options = {}) {
       reason: null,
       checked_at: cached.checked_at,
     };
+  }
+
+  const notChecked = (reason, fromCache = false) => ({
+    checked: false,
+    skipped: false,
+    cached: fromCache,
+    current_version: currentVersion,
+    latest_version: null,
+    update_available: false,
+    notice: null,
+    reason,
+    checked_at: null,
+  });
+  const recordFailure = (reason) => {
+    // Keep a success that another session saved while this check was running
+    const latest = readUpdateCache(cachePath);
+    const savedSince =
+      latest?.package_name === packageName && latest.checked_at > (cached?.checked_at ?? 0);
+    if (!savedSince) {
+      writeUpdateCache(cachePath, { package_name: packageName, failed_at: now });
+    }
+    return notChecked(reason);
+  };
+
+  if (
+    cached?.package_name === packageName &&
+    isWithin(cached.failed_at, now, UPDATE_FAILURE_BACKOFF_MS)
+  ) {
+    const retryAt = new Date(cached.failed_at + UPDATE_FAILURE_BACKOFF_MS).toISOString();
+    return notChecked(`The last update check failed. Next try after ${retryAt}.`, true);
   }
 
   const encodedName = encodeURIComponent(packageName).replace(/^%40/, "@");
@@ -285,17 +321,7 @@ export async function checkForUpdates(options = {}) {
     );
 
     if (!response.ok) {
-      return {
-        checked: false,
-        skipped: false,
-        cached: false,
-        current_version: currentVersion,
-        latest_version: null,
-        update_available: false,
-        notice: null,
-        reason: `Registry returned HTTP ${response.status}.`,
-        checked_at: null,
-      };
+      return recordFailure(`Registry returned HTTP ${response.status}.`);
     }
 
     const payload = await response.json();
@@ -305,17 +331,7 @@ export async function checkForUpdates(options = {}) {
         : null;
 
     if (!latestVersion) {
-      return {
-        checked: false,
-        skipped: false,
-        cached: false,
-        current_version: currentVersion,
-        latest_version: null,
-        update_available: false,
-        notice: null,
-        reason: "Registry response did not include a valid version string.",
-        checked_at: null,
-      };
+      return recordFailure("Registry response did not include a valid version string.");
     }
 
     writeUpdateCache(cachePath, {
@@ -337,17 +353,7 @@ export async function checkForUpdates(options = {}) {
       checked_at: now,
     };
   } catch (err) {
-    return {
-      checked: false,
-      skipped: false,
-      cached: false,
-      current_version: currentVersion,
-      latest_version: null,
-      update_available: false,
-      notice: null,
-      reason: err instanceof Error ? err.message : String(err),
-      checked_at: null,
-    };
+    return recordFailure(err instanceof Error ? err.message : String(err));
   } finally {
     clearTimeout(timer);
   }

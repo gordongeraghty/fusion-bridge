@@ -10,6 +10,7 @@ All notable changes to `fusion-bridge` are documented in this file.
 - The privacy and security pages now say plainly that a model on your own computer gets the original text unless you set `redact_always: true`, that images are not scanned for secrets, and which commands contact npm or an HTTP adapter.
 
 ### Fixed
+- After a failed npm version check, `fusion_status` and `fusion-bridge status` now wait 1 hour before they ask npm again. Before, every status call tried again, so an open dashboard could contact npm every 10 seconds while the check kept failing. A successful check is still kept for 24 hours.
 - Secret redaction now removes OpenCode keys (`oc_...`) that appear on their own or in a sentence. Before, it removed them only next to a name such as `OPENCODE_API_KEY=`, in JSON, or after `Bearer`.
 - The dashboard's Cloud keys list no longer says "No key" for a provider whose `api_key_env` has a non-standard name, such as `GEMINI_FREE_API_KEY`. It also lists providers you added under your own name.
 - `fusion-bridge doctor` counts those providers as ready too.
