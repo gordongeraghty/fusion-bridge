@@ -14,6 +14,7 @@ import { runInit } from "../src/cli/init.mjs";
 import { loadConfig, validateConfig } from "../src/contracts/config_schema.mjs";
 import {
   UPDATE_CACHE_FILENAME,
+  UPDATE_FAILURE_BACKOFF_MS,
   checkForUpdates,
   compareSemver,
   isUpdateCheckDisabled,
@@ -609,6 +610,135 @@ test("update_check strictly disables remote checks in local-only/offline modes a
     assert.equal(errorCheck.checked, false);
     assert.equal(errorCheck.update_available, false);
     assert.match(errorCheck.reason, /ECONNREFUSED/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+const UPDATE_FAILURES = [
+  ["an HTTP error", async () => ({ ok: false, status: 503, json: async () => ({}) }), /HTTP 503/],
+  ["a reply with no version", async () => ({ ok: true, status: 200, json: async () => ({}) }), /valid version/],
+  [
+    "a thrown error",
+    async () => {
+      throw new Error("ECONNREFUSED");
+    },
+    /ECONNREFUSED/,
+  ],
+];
+
+// Runs checks against one cache folder and counts the registry requests they make.
+function makeUpdateChecker(cacheDir) {
+  const checker = { requests: 0, reply: null };
+  checker.check = (now, extra = {}) =>
+    checkForUpdates({
+      config: { privacy_mode: "hybrid", active_preset: "budget-hybrid" },
+      currentVersion: "2.0.0",
+      cacheDir,
+      env: {},
+      now,
+      fetchImpl: async () => {
+        checker.requests += 1;
+        return checker.reply();
+      },
+      ...extra,
+    });
+  return checker;
+}
+
+const UPDATE_SUCCESS = async () => ({ ok: true, status: 200, json: async () => ({ version: "2.3.0" }) });
+
+for (const [label, fail, reason] of UPDATE_FAILURES) {
+  test(`update_check waits before it retries after ${label}`, async () => {
+    const tmpDir = makeTempDir();
+    try {
+      const start = 1_700_000_000_000;
+      const checker = makeUpdateChecker(tmpDir);
+      checker.reply = fail;
+
+      const first = await checker.check(start);
+      assert.equal(first.checked, false);
+      assert.equal(first.cached, false);
+      assert.match(first.reason, reason);
+
+      // A dashboard refresh every 10 seconds sends nothing more in the same back-off period
+      for (let now = start + 10_000; now < start + UPDATE_FAILURE_BACKOFF_MS; now += 10_000) {
+        const waiting = await checker.check(now);
+        assert.equal(waiting.checked, false);
+        assert.equal(waiting.cached, true);
+        assert.equal(waiting.skipped, false);
+        assert.equal(waiting.update_available, false);
+        assert.match(waiting.reason, /last update check failed/);
+      }
+      assert.equal(checker.requests, 1);
+
+      // The next period allows one more request, and a second failure starts a new wait
+      const second = start + UPDATE_FAILURE_BACKOFF_MS;
+      await checker.check(second);
+      await checker.check(second + UPDATE_FAILURE_BACKOFF_MS - 1);
+      assert.equal(checker.requests, 2);
+
+      // A later success is reported and kept for 24 hours
+      checker.reply = UPDATE_SUCCESS;
+      const third = second + UPDATE_FAILURE_BACKOFF_MS;
+      const recovered = await checker.check(third);
+      assert.equal(recovered.checked, true);
+      assert.equal(recovered.cached, false);
+      assert.equal(recovered.latest_version, "2.3.0");
+      assert.equal(recovered.update_available, true);
+      const kept = await checker.check(third + 24 * 60 * 60 * 1000 - 1);
+      assert.equal(kept.cached, true);
+      assert.equal(kept.update_available, true);
+      assert.equal(checker.requests, 3);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("update_check still waits between checks when the cache cannot be written", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    // A file where the cache folder should be makes every write fail
+    const blocker = path.join(tmpDir, "not-a-folder");
+    fs.writeFileSync(blocker, "");
+    const start = 1_700_000_000_000;
+    const checker = makeUpdateChecker(path.join(blocker, "cache"));
+
+    checker.reply = UPDATE_FAILURES[0][1];
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await checker.check(start + i * 10_000)).checked, false);
+    }
+    assert.equal(checker.requests, 1);
+
+    checker.reply = UPDATE_SUCCESS;
+    const later = start + UPDATE_FAILURE_BACKOFF_MS;
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await checker.check(later + i * 10_000)).latest_version, "2.3.0");
+    }
+    assert.equal(checker.requests, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("update_check sends nothing in local-only or offline mode after a failure", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const start = 1_700_000_000_000;
+    const checker = makeUpdateChecker(tmpDir);
+    checker.reply = UPDATE_FAILURES[0][1];
+    await checker.check(start);
+
+    const later = start + UPDATE_FAILURE_BACKOFF_MS;
+    for (const blocked of [
+      { config: { privacy_mode: "local-only", active_preset: "budget-hybrid" } },
+      { offline: true },
+      { env: { FUSION_OFFLINE: "1" } },
+    ]) {
+      assert.equal((await checker.check(later, blocked)).skipped, true);
+    }
+    assert.equal(checker.requests, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
