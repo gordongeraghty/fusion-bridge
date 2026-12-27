@@ -59,7 +59,7 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 - `v2.5.0` cascade routing and repo policy:
   - `scoreZoneTUEscalation` applies trust-zone log-odds scoring with `untrusted_zone_u_clamp: [0.0, 0.45]` and `typescript_monorepo_bias: 0.35` inside `gradeRequestDifficulty` for `tier: "auto"`.
   - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
-- Secret redaction removes private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, and `gsk_*`.
+- Secret redaction removes private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, `gsk_*`, and `oc_*` keys.
 
 ## `llama-server` slot and KV cache options
 

@@ -394,6 +394,27 @@ test("doctor reports non-zero exit code and actionable remediation when safety c
   }
 });
 
+test("doctor counts a cloud provider whose api_key_env has a non-standard name", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const provider = (api_key_env) => ({ enabled: true, base_url: "https://cloud.example/v1", model: "m", api_key_env, cost_tier: "free" });
+    const config = {
+      ...loadConfig({ env: { FUSION_CONFIG_DIR: tmpDir } }),
+      cloud_providers: { gemini: provider("GEMINI_FREE_API_KEY"), groq: provider("GROQ_API_KEY"), nvidia: provider("NVIDIA_API_KEY") },
+    };
+    const res = await runDoctor({
+      config,
+      env: { FUSION_CONFIG_DIR: tmpDir, GEMINI_FREE_API_KEY: "test-value", GROQ_API_KEY: "test-value", NVIDIA_API_KEY: "  " },
+      stdout: createCaptureStream().stream,
+      deps: { ...mockDiscoveryDeps(), executeAdapter: async () => ({ ok: true, status: "ok", result: {} }) },
+    });
+    const check = res.report.checks.find((c) => c.id === "endpoints-and-adapters");
+    assert.match(check.details, /2 cloud provider\(s\) ready/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("live doctor passes when enabled auto_manage llama-server backend has existing llama_models_preset on disk", async () => {
   const tmpDir = makeTempDir("fusion-doctor-automanage-");
   try {

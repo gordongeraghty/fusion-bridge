@@ -215,6 +215,12 @@ export function redactSensitiveContent(text) {
     return "[REDACTED_TOKEN]";
   });
 
+  // 11c. OpenCode keys (oc_<tag>_<id>_<secret>). Both long parts are required, so names like oc_auto_mode stay.
+  out = out.replace(/\boc_[A-Za-z0-9]{2,8}_[A-Za-z0-9]{8,}_[A-Za-z0-9]{24,}(?![A-Za-z0-9])/g, () => {
+    recordMatch("opencode_key");
+    return "[REDACTED_TOKEN]";
+  });
+
   // 12. HTTP Authorization Bearer tokens
   out = out.replace(/\b(Bearer\s+)([A-Za-z0-9._~+/=-]{16,})/gi, (full, prefix, token) => {
     if (token.includes("REDACTED_")) {

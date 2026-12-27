@@ -579,6 +579,20 @@ test("dashboard counts a cloud model as ready only when the settings allow it", 
   assert.doesNotMatch(unsaid.text("status-now") + unsaid.text("key-list"), /are ready|No model is ready|in use|Blocked/);
 });
 
+test("dashboard finds a provider's key when its variable has a non-standard name", async () => {
+  const rows = (dash) => dash.el("key-list").children.map((row) => nodes(row).map((n) => n.textContent).filter(Boolean).join(" "));
+  const show = async (capabilities, cloud_keys_present) =>
+    rows(await loaded(settings({ privacy_mode: "hybrid", capabilities, cloud_keys_present }))).join("\n");
+  const free = (id) => cloud(id, { cost_tier: "free" });
+
+  // Gemini runs on GEMINI_FREE_API_KEY here, so GEMINI_API_KEY is not set.
+  const other = await show([free("gemini")], { GEMINI_API_KEY: false, OPENAI_API_KEY: false });
+  assert.match(other, /Gemini.*Key found, in use/);
+  assert.match(other, /OpenAI.*No key/);
+  assert.match(await show([], { GEMINI_API_KEY: true }), /Gemini.*Key found, not in use/);
+  assert.match(await show([free("my-cloud")], {}), /my-cloud.*Key found, in use/);
+});
+
 test("dashboard guesses no secret count or unmatched calls from a compact reply", async () => {
   const dash = openDashboard(() => null);
   await dash.settle();
