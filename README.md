@@ -349,7 +349,7 @@ Fusion Bridge runs 100% locally over `stdio` with zero publisher servers and zer
 
 - **Default (`local-only`, `$0.00` cap):** Model traffic stays strictly on local loopback (`127.0.0.1` / `localhost`). Cloud metadata ranges (`169.254.0.0/16`, `100.64.0.0/10`) are hard-blocked by built-in SSRF validation.
 - **Opt-In Hybrid/Cloud Presets:** Layer-1 secret-redacted prompts are sent only to provider endpoints you explicitly configure (`api.openai.com`, `api.anthropic.com`, `generativelanguage.googleapis.com`, `openrouter.ai`, `api.groq.com`, or your custom allowlisted HTTPS host).
-- **Update Notice:** Outside `local-only` and offline modes, `fusion_status` and the `fusion-bridge status` command check `registry.npmjs.org` for a new version. A successful check is cached for 24 hours, and a failed check is tried again on the next status call (disable anytime with `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1`).
+- **Update Notice:** Outside `local-only` and offline modes, `fusion_status` and the `fusion-bridge status` command check `registry.npmjs.org` for a new version. A successful check is cached for 24 hours, and a failed check is not tried again for 1 hour (disable anytime with `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1`).
 
 ---
 
