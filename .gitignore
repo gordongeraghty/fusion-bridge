@@ -28,3 +28,6 @@ website/dist/
 website/.astro/
 website/playwright-report/
 website/test-results/
+
+# Local bug log written by editor tools
+.wolf/buglog.json
