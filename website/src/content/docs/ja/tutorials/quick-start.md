@@ -1,6 +1,6 @@
 ---
 title: クイックスタート (5 分)
-description: Antigravity、Claude Code、Cursor (Grok Build)、Windsurf、Codex で Fusion Bridge を設定して検証します。
+description: Antigravity、Claude Code、Cursor (Grok Build)、Windsurf、Codex、OpenCode で Fusion Bridge を設定して検証します。
 ---
 
 ## 1. オフライン自己診断
@@ -28,3 +28,4 @@ npx -y fusion-bridge@latest doctor --offline
 
 - **Claude Code:** `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`
 - **Codex (`~/.codex/config.toml`):** `[mcp_servers.fusion-bridge]` に `command = "npx"` と `args = ["-y", "fusion-bridge@latest"]` を追加します。
+- **OpenCode (`~/.config/opencode/opencode.jsonc`):** `npx -y fusion-bridge@latest init --host opencode` を実行します。`--dry-run` を付けると、保存せずに変更内容を確認できます。

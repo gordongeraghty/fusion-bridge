@@ -3,7 +3,7 @@
   <div class="fb-tablist" role="tablist" aria-label="Choose routing scenario">
     <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-clean" aria-controls="fb-sim-panel" aria-selected="true" tabindex="0" data-fb-scenario="clean">Clean code refactor</button>
     <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-secret" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="secret">Diff with .env API key</button>
-    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-large" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="large">120 KB PR diff + lockfile</button>
+    <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-large" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="large">250 KB PR diff + lockfile</button>
     <button type="button" role="tab" class="fb-tab" id="fb-sim-tab-critique" aria-controls="fb-sim-panel" aria-selected="false" tabindex="-1" data-fb-scenario="critique">Security auth diff (/cross-critique)</button>
   </div>
 
@@ -41,14 +41,14 @@
         output: { tool: "fusion_delegate", route: "local:fast", provenance: { backend_used: "llama-server", model_used: "gemma4-26b", redactions_applied: 0, estimated_cost_usd: 0, verification_needed: true } },
       },
       secret: {
-        verdict: "BLOCKED: Sensitive .env hunk stripped and cloud egress blocked by Layer-1 airlock.",
+        verdict: "BLOCKED: Secret found in the .env hunk, so no cloud model can get this request. A local model still can, and it sees the original text unless redact_always is true.",
         gates: [
-          { name: "L1 Redact", state: "TRIGGERED (.env stripped)", ok: false, sym: "[!]" },
+          { name: "L1 Redact", state: "TRIGGERED (secret found)", ok: false, sym: "[!]" },
           { name: "L2 Airlock", state: "BLOCKED (cloud denied)", ok: false, sym: "[X]" },
           { name: "L3 Budget", state: "PASSED ($0.00)", ok: true, sym: "[OK]" },
           { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", ok: true, sym: "[OK]" },
         ],
-        output: { tool: "fusion_delegate", route: "local:fast (cloud egress blocked)", provenance: { backend_used: "llama-server", model_used: "gemma4-26b", redactions_applied: 1, secret_detected: true, estimated_cost_usd: 0, verification_needed: true } },
+        output: { tool: "fusion_delegate", route: "local:fast (cloud egress blocked)", provenance: { backend_used: "llama-server", model_used: "gemma4-26b", redactions_applied: 0, secret_detected: true, estimated_cost_usd: 0, verification_needed: true } },
       },
       large: {
         verdict: "TRIGGERED: Lockfile dropped and payload auto-bumped from fast to deep before dispatch.",
@@ -58,7 +58,7 @@
           { name: "Context Floor", state: "TRIGGERED (bumped to deep)", ok: false, sym: "[!]" },
           { name: "L4 VRAM Guard", state: "PASSED (11.9 GB free)", ok: true, sym: "[OK]" },
         ],
-        output: { tool: "fusion_delegate", route: "local:deep (auto-bumped)", provenance: { backend_used: "llama-server", model_used: "qwen3.8-27b", escalated: true, escalation_chain: ["fast->deep:context_floor"], verification_needed: true } },
+        output: { tool: "fusion_delegate", route: "local:deep (auto-bumped)", context_floor_bumped: true, dropped_files: ["package-lock.json"], provenance: { backend_used: "llama-server", model_used: "qwen3.8-27b", tier: "deep", escalated: false, verification_needed: true } },
       },
       critique: {
         verdict: "PASSED: Single-GPU critique serialized with strict JSON schema and diff anchor checks.",

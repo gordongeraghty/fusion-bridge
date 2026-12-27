@@ -28,7 +28,7 @@ Use `fusion_delegate` and `fusion_fanout` to peel off bounded subtasks to `$0.00
 
 ## 2. Check Readiness (`fusion_status`)
 
-- If you have not checked backend readiness in this session, call **`fusion_status`** to see discovered hardware (NVIDIA, Apple Silicon, AMD, or CPU-only), reachable local/cloud backends, active preset (`local-only`, `budget-hybrid`, `cloud-multi-model`, `research-multicloud`), and circuit-breaker health.
+- If you have not checked backend readiness in this session, call **`fusion_status`** to see discovered hardware (NVIDIA, Apple Silicon, AMD, or CPU-only), reachable local/cloud backends, active preset (`local-only`, `budget-hybrid`, `cloud-multi-model`, `research-multicloud`), and, with `verbose: true`, circuit-breaker health.
 
 ## 3. Dispatch a Self-Contained Contract
 
@@ -39,7 +39,7 @@ Use `fusion_delegate` and `fusion_fanout` to peel off bounded subtasks to `$0.00
   - `accept`: explicit acceptance criteria that define a usable result.
   - `constraints`: array of hard boundary strings (style, length, zero external deps, no invented APIs).
   - `refuse_if_uncertain: true`: instructs the delegated tier to refuse rather than fabricate when context is insufficient.
-  - `escalate: true`: optional cheap-first ladder that starts on `$0.00` local or low-cost tiers and automatically escalates (capped at `max_escalations: 2`) if the small tier refuses or hits context/quality limits.
+  - `escalate: true`: optional cheap-first ladder that starts on `$0.00` local or low-cost tiers and automatically escalates (capped by `max_escalations` in `config.json`, `2` by default) if the small tier refuses or hits context/quality limits.
   - `confidentiality`: set `"local_only"` or `"confidential"` to enforce loopback-only execution via the Layer-1 Privacy Airlock.
   - For image tasks, set `modality: "image"` and pass `images` items with a workspace-bounded `path` or base64 `data` plus `mime_type`.
   - Example `fusion_delegate` arguments:
@@ -57,7 +57,8 @@ Use `fusion_delegate` and `fusion_fanout` to peel off bounded subtasks to `$0.00
       "max_escalations": 2
     }
     ```
-- For 2+ independent bounded subtasks, batch them into a single **`fusion_fanout`** call (`mode: "delegate"`) so cloud/multi-GPU hosts execute in parallel and single-GPU local hosts queue safely without OOM:
+- For large files, pass `file_paths` to `fusion_delegate` (up to 32 text files, 512 KB each, 2 MB in total) and do not paste them. To continue an earlier call, pass its `continuation_id`.
+- For 2+ independent bounded subtasks, batch them into a single **`fusion_fanout`** call (`mode: "delegate"`). Items run in parallel when `privacy_mode` is `"cloud"` or the host has several GPUs. Otherwise they run one at a time. Fanout items accept only `id`, `task`, `content`, `tier`, and `images` in this mode, so put acceptance rules in `task`. For `file_paths`, `accept`, `constraints`, or `escalate`, use `fusion_delegate`:
   ```json
   {
     "mode": "delegate",

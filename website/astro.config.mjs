@@ -112,6 +112,7 @@ export default defineConfig({
             "zh-CN": "操作指南",
           },
           items: [
+            { label: "Dashboard", slug: "guides/dashboard" },
             { label: "Provider Cookbook", slug: "guides/providers" },
             { label: "Community Recipes", slug: "guides/recipes" },
             { label: "Skills & Subagents", slug: "guides/skills-and-subagents" },

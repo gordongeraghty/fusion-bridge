@@ -4,6 +4,7 @@ import AxeBuilder from "@axe-core/playwright";
 const ROUTES = [
   "/fusion-bridge/",
   "/fusion-bridge/tutorials/quick-start/",
+  "/fusion-bridge/guides/dashboard/",
   "/fusion-bridge/guides/providers/",
   "/fusion-bridge/reference/cli-and-tools/",
   "/fusion-bridge/explanation/architecture/",

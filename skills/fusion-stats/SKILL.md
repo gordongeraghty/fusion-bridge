@@ -12,10 +12,10 @@ Display a clear, verifiable breakdown of dollar savings, frontier context avoide
 
 ## 1. Gather Live Telemetry
 
-- In MCP-capable hosts (Antigravity, Claude Desktop, VS Code): call `fusion_status` with `{ "include_hints": true, "verbose": true }`.
-  - Read `telemetry` (current session) and `telemetry_all` (all-time ledger).
-  - GUI hosts automatically render the interactive `ui://fusion-bridge/dashboard.html` card and side-pane view.
-- In terminal-only hosts (Claude Code, Codex CLI): run `npx fusion-bridge stats --session --json` (or `--all --json` / `--days 7 --json`).
+- If you can call MCP tools: call `fusion_status` with `{ "include_hints": true, "verbose": true }`.
+  - Read `telemetry` (current session), `telemetry_7d` (last 7 days), and `telemetry_all` (all-time ledger).
+  - Hosts that support MCP Apps can also show the dashboard (`ui://fusion-bridge/dashboard.html`). Still give the summary below, because the user may not see it.
+- If the MCP tool is not available: run `npx -y fusion-bridge@latest stats --session --json` (or `--all --json` / `--days 7 --json`).
 
 ## 2. Present an Outcome-First Summary
 

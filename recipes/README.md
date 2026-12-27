@@ -9,7 +9,7 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 **Goal:** Keep routine exploration, boilerplate, and pre-commit critiques 100% local and air-gapped with zero cloud API spend.
 
 - **Preset:** `local-only` (default when skipping `init`)
-- **Local Stack:** Ollama (`http://127.0.0.1:11434`), `llama-server` Router Mode (`http://127.0.0.1:8080`, see [examples/llama-server/llama-models.ini.example](../examples/llama-server/llama-models.ini.example)), LM Studio, or vLLM.
+- **Local Stack:** Ollama (`http://127.0.0.1:11434`), `llama-server` Router Mode (`http://127.0.0.1:8080`, see [examples/llama-server/llama-models.ini.example](../examples/llama-server/llama-models.ini.example)), LM Studio, or vLLM. LM Studio and vLLM are off by default. `init` adds them if they are running. You can also turn them on with `npx fusion-bridge services enable lm-studio` or `npx fusion-bridge services enable vllm`.
 - **Workflow:**
   1. Run `fusion_status` to confirm discovered hardware headroom and local models.
   2. Delegate read-only symbol tracing to `@repo-scout` and targeted checks to `@test-runner`.
@@ -23,7 +23,7 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 
 **Goal:** Use `$0.00` local models for 80%+ of routine subtasks and automatically escalate only hard or oversized payloads to a low-cost or frontier cloud model under a strict spend cap.
 
-- **Preset:** `budget-hybrid` (configured via `npx fusion-bridge init`)
+- **Preset:** `budget-hybrid` (configured via `npx fusion-bridge init`). Check that a cloud provider is on with `npx fusion-bridge services list`. If it is not, run `npx fusion-bridge services enable openai --allow-cloud --opt-in-spend --max-cost-usd 0.25`.
 - **Sample `~/.config/fusion-bridge/config.json` excerpt:**
   ```json
   {
@@ -45,12 +45,12 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 **Goal:** Run fast, independent multi-lens anti-hallucination critiques on a laptop or CI machine without a local GPU.
 
 - **Preset:** `cloud-multi-model`
-- **Setup:** Export at least two distinct model-family API keys (for example, `OPENAI_API_KEY` + `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` / `OPENROUTER_API_KEY`) and set a tight `max_cost_usd` cap in `~/.config/fusion-bridge/config.json`.
+- **Setup:** Export at least two distinct model-family API keys (for example, `OPENAI_API_KEY` + `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` / `OPENROUTER_API_KEY`) and run `npx fusion-bridge init --preset cloud-multi-model`. Turn on each provider with `npx fusion-bridge services enable openai anthropic --allow-cloud --opt-in-spend --max-cost-usd 0.5`, and confirm them with `npx fusion-bridge services list`.
 - **Workflow:**
   1. Assemble a redacted verification packet (diff + intent + test output; never `.env*` or secrets).
   2. Invoke `fusion_fanout` with `mode: "critique"` and `items` covering 3–4 refutation lenses (`correctness`, `security`, `hallucination`, `scope_drift`) so lenses execute concurrently across cloud backends.
   3. Review the built-in structured JSON arbitration (`VERIFIED` / `VERIFIED_WITH_CAVEATS` / `REFUTED`).
-  4. Verify any `blocker` or `major` findings empirically in the repo before editing.
+  4. Verify any `P0` or `P1` findings empirically in the repo before editing.
 
 ---
 
@@ -62,9 +62,9 @@ Copy-pasteable workflow recipes built around the 4 core `fusion-bridge` presets 
 - **Setup:**
   1. Copy [`adapters/examples/cli_adapter_template.py`](../adapters/examples/cli_adapter_template.py) or [`adapters/examples/http_adapter_template.mjs`](../adapters/examples/http_adapter_template.mjs) and wire in your compute backend.
   2. Register the adapter under `adapters` in `~/.config/fusion-bridge/config.json`.
-  3. Run `npx fusion-bridge doctor` to verify `probe` and `dry_run` pass safely.
+  3. Run `npx fusion-bridge doctor` to check that `probe` works. `doctor` does not test `dry_run`; step 2 of the workflow does.
 - **Workflow:**
-  1. Call `fusion_status` to verify the adapter is healthy and `fusion_dispatch` is registered.
+  1. Call `fusion_status` with `refresh: true` and check that the adapter shows `probed.ok: true` and that `fusion_dispatch` is registered.
   2. Call `fusion_dispatch` with `operation: "dispatch"` and `payload: { "dry_run": true, ... }` first to validate routing and estimated cost against `max_cost_usd`:
      ```json
      {
