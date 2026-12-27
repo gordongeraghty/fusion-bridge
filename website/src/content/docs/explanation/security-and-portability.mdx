@@ -16,7 +16,7 @@ Every security and spend boundary executes in deterministic Node.js code before 
 
 ## Hardening controls (`G1` to `G12`)
 
-- **Secret redaction (`G3`, `redact.mjs`):** Strips `.env*` diff hunks, private keys, DB URIs, JWTs, Stripe, Slack, Hugging Face, OpenAI, Anthropic, GitHub, AWS, Google, NVIDIA NIM (`nvapi-`), Groq (`gsk_`), and Bearer tokens.
+- **Secret redaction (`G3`, `redact.mjs`):** Strips `.env*` diff hunks, private keys, DB URIs, JWTs, Stripe, Slack, Hugging Face, OpenAI, Anthropic, GitHub, AWS, Google, NVIDIA NIM (`nvapi-`), Groq (`gsk_`), OpenCode (`oc_`), and Bearer tokens.
 - **Privacy airlock (`G12`, `airlock.mjs`):** Blocks cloud egress whenever secrets appear or `local_only` / `confidential` markers are set.
 - **SSRF and redirect guard (`G7`, `ssrf.mjs`):** Requires HTTPS for non-loopback targets, blocks private/metadata IPs, and enforces `redirect: "error"`.
 - **Path guard (`path_guard.mjs`):** `file_paths` can read only files inside the workspace, up to 32 files, 512 KB each and 2 MB in total. It refuses `.env` files, key files, and credential folders such as `.ssh`, `.aws`, and `.kube`.

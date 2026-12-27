@@ -129,7 +129,8 @@ function normalizeDiscoveredEndpoints(raw) {
   return [];
 }
 
-function isCloudKeyPresent(providerName, apiKeyEnv, cloudEnvKeys, env) {
+/** True when the key a provider is set to use is present. That name can differ from the standard ones. */
+export function isCloudKeyPresent(providerName, apiKeyEnv, cloudEnvKeys, env) {
   if (apiKeyEnv && typeof env?.[apiKeyEnv] === "string" && env[apiKeyEnv].trim().length > 0) {
     return true;
   }

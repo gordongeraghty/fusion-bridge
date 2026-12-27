@@ -12,6 +12,7 @@ import { detectCloudEnvKeys, parseLlamaModelsPreset, probeLocalEndpoints } from 
 import { probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
 import { isLlamaServerBackend } from "../providers/local_manager.mjs";
+import { isCloudKeyPresent } from "../router/capability_router.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
@@ -33,6 +34,7 @@ const SYNTHETIC_SECRETS = Object.freeze({
   stripe: tok("sk_live_", "syntheticStripeKey0123456789"),
   nvidia: tok("nvapi-", "syntheticNvidiaKey0123456789abcdef"),
   groq: tok("gsk_", "syntheticGroqKey0123456789abcdef"),
+  opencode: tok("oc_", "sk_syntheticid1_syntheticOpenCodeKey0123456789ab"),
 });
 
 function runSecretRedactionCheck(redactFn) {
@@ -52,6 +54,7 @@ function runSecretRedactionCheck(redactFn) {
     `+const stripe = "${SYNTHETIC_SECRETS.stripe}";`,
     `+const nvidia = "${SYNTHETIC_SECRETS.nvidia}";`,
     `+const groq = "${SYNTHETIC_SECRETS.groq}";`,
+    `+const opencode = "${SYNTHETIC_SECRETS.opencode}";`,
     "-----BEGIN PRIVATE KEY-----\nSYNTHETIC_PRIVATE_KEY_BODY\n-----END PRIVATE KEY-----",
   ].join("\n");
 
@@ -505,7 +508,7 @@ async function runLiveEndpointsAndAdaptersCheck({ config, env, offline, deps }) 
   const discoveredModels = reachableEndpoints.flatMap((ep) => ep.model_ids || []);
   const cloudKeys = detectKeysImpl(env);
   const enabledCloudWithKey = Object.entries(config?.cloud_providers || {}).filter(
-    ([, prov]) => prov?.enabled && prov?.api_key_env && Boolean(cloudKeys[prov.api_key_env])
+    ([name, prov]) => prov?.enabled && prov?.api_key_env && isCloudKeyPresent(name, prov.api_key_env, cloudKeys, env)
   );
 
   const adapterResults = [];

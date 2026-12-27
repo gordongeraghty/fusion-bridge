@@ -92,7 +92,7 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 - `v2.5.0` cascade routing and repo policy:
   - `scoreZoneTUEscalation` applies trust-zone log-odds scoring with `untrusted_zone_u_clamp: [0.0, 0.45]` and `typescript_monorepo_bias: 0.35` inside `gradeRequestDifficulty` for `tier: "auto"`.
   - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
-- Secret redaction removes private keys, database URIs, JWTs, Bearer tokens, values assigned to names such as `API_KEY` or `PASSWORD`, and keys for OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack, Hugging Face, NVIDIA, and Groq.
+- Secret redaction removes private keys, database URIs, JWTs, Bearer tokens, values assigned to names such as `API_KEY` or `PASSWORD`, and keys for OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack, Hugging Face, NVIDIA, Groq, and OpenCode.
 - `redact_always` (`false` by default): secrets are always removed from requests that leave your computer. Set this to `true` to remove them from local model calls too.
 - `block_cloud_on_secret` (`true` by default): blocks a cloud call when a secret is found. If you set it to `false`, the redacted text can be sent, and the block on cloud images is also switched off.
 

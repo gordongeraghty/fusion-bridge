@@ -1400,9 +1400,12 @@
       }
 
       function cloudKeys(s) {
-        return Object.entries(s.cloud_keys_present || {}).map(([env, found]) => {
-          const id = env.replace("_API_KEY", "").toLowerCase();
-          const mine = list(s.capabilities).filter((c) => c.locality !== "local" && c.backend_id === id).map((c) => capState(s, c));
+        const cloud = list(s.capabilities).filter((c) => c.locality !== "local" && c.backend_id);
+        const keys = new Map(Object.entries(s.cloud_keys_present || {}).map(([env, found]) => [env.replace("_API_KEY", "").toLowerCase(), found]));
+        // A cloud model is listed only when its provider's own key is set, even if that key has another name.
+        for (const c of cloud) keys.set(c.backend_id, true);
+        return [...keys].map(([id, found]) => {
+          const mine = cloud.filter((c) => c.backend_id === id).map((c) => capState(s, c));
           const name = KEY_NAMES.get(id) || id;
           if (!found) return [name, "off", "No key"];
           if (mine.includes("ready")) return [name, "good", "Key found, in use"];

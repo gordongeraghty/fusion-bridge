@@ -558,6 +558,18 @@ test("path_guard.mjs: blocks path traversal, sibling prefix bypasses, non-images
   }
 });
 
+test("redact.mjs strips OpenCode keys anywhere in text and leaves ordinary oc_ names alone", () => {
+  const key = tok("oc_", "sk_syntheticid1_syntheticOpenCodeKey0123456789ab");
+  for (const text of [key, `my key is ${key} ok`, `(${key}).`, `OPENCODE_API_KEY=${key}`, `{"apiKey": "${key}"}`]) {
+    const out = redactSensitiveContent(text);
+    assert.equal(out.text.includes(key), false, text.replace(key, "<key>"));
+    assert.equal(out.secretDetected, true);
+  }
+  assert.deepEqual(redactSensitiveContent(`use ${key} now`).redactionTypes, ["opencode_key"]);
+  const names = "oc_auto_mode oc_local_profile_name oc_run_configuration_loader proc_sk_syntheticid1_x";
+  assert.equal(redactSensitiveContent(names).text, names);
+});
+
 test("Phase 1: redact.mjs strips nvapi- and gsk_ keys, and airlock enforces public_only, free-cloud, and image egress", () => {
   const nvToken = tok("nvapi-", "SyntheticNvidiaNimKey0123456789abcd");
   const gskToken = tok("gsk_", "SyntheticGroqApiKey0123456789abcd");
