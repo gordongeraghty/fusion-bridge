@@ -9,6 +9,9 @@ All notable changes to `fusion-bridge` are documented in this file.
 - The CLI, configuration, provider, and troubleshooting pages now list every command option, the settings and environment variables that were missing, and the common error codes.
 - The privacy and security pages now say plainly that a model on your own computer gets the original text unless you set `redact_always: true`, that images are not scanned for secrets, and which commands contact npm or an HTTP adapter.
 
+### Fixed
+- After a failed npm version check, `fusion_status` and `fusion-bridge status` now wait 1 hour before they ask npm again. Before, every status call tried again, so an open dashboard could contact npm every 10 seconds while the check kept failing. A successful check is still kept for 24 hours.
+
 ## [2.5.0] - 2026-12-26
 
 ### Added

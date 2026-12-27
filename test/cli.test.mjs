@@ -656,14 +656,24 @@ for (const [label, fail, reason] of UPDATE_FAILURES) {
       const checker = makeUpdateChecker(tmpDir);
       checker.reply = fail;
 
+      // Yesterday's success has expired, so the first check asks npm
+      fs.writeFileSync(
+        path.join(tmpDir, UPDATE_CACHE_FILENAME),
+        JSON.stringify({
+          package_name: "fusion-bridge",
+          latest_version: "2.3.0",
+          checked_at: start - 24 * 60 * 60 * 1000,
+        })
+      );
       const first = await checker.check(start);
       assert.equal(first.checked, false);
       assert.equal(first.cached, false);
       assert.match(first.reason, reason);
 
-      // A dashboard refresh every 10 seconds sends nothing more in the same back-off period
-      for (let now = start + 10_000; now < start + UPDATE_FAILURE_BACKOFF_MS; now += 10_000) {
-        const waiting = await checker.check(now);
+      // The docs promise 1 hour. A dashboard refresh in that time sends nothing more
+      assert.equal(UPDATE_FAILURE_BACKOFF_MS, 60 * 60 * 1000);
+      for (const wait of [10_000, UPDATE_FAILURE_BACKOFF_MS / 2, UPDATE_FAILURE_BACKOFF_MS - 1]) {
+        const waiting = await checker.check(start + wait);
         assert.equal(waiting.checked, false);
         assert.equal(waiting.cached, true);
         assert.equal(waiting.skipped, false);
@@ -717,6 +727,39 @@ test("update_check still waits between checks when the cache cannot be written",
       assert.equal((await checker.check(later + i * 10_000)).latest_version, "2.3.0");
     }
     assert.equal(checker.requests, 2);
+
+    // Once the folder can be written again, the saved file takes over from memory
+    fs.rmSync(blocker);
+    const nextDay = later + 24 * 60 * 60 * 1000;
+    for (let i = 0; i < 3; i += 1) {
+      assert.equal((await checker.check(nextDay + i * 10_000)).latest_version, "2.3.0");
+    }
+    assert.equal(checker.requests, 3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("update_check keeps a success that another check saved while this one was failing", async () => {
+  const tmpDir = makeTempDir();
+  try {
+    const start = 1_700_000_000_000;
+    const other = makeUpdateChecker(tmpDir);
+    other.reply = UPDATE_SUCCESS;
+    const checker = makeUpdateChecker(tmpDir);
+    checker.reply = async () => {
+      await other.check(start + 10);
+      return { ok: false, status: 503, json: async () => ({}) };
+    };
+
+    // An older success has expired, so both checks ask npm
+    await other.check(start - 24 * 60 * 60 * 1000);
+    assert.equal((await checker.check(start)).checked, false);
+
+    const next = await checker.check(start + 10_000);
+    assert.equal(next.checked, true);
+    assert.equal(next.latest_version, "2.3.0");
+    assert.equal(checker.requests, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

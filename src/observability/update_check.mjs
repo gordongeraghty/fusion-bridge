@@ -275,7 +275,13 @@ export async function checkForUpdates(options = {}) {
     checked_at: null,
   });
   const recordFailure = (reason) => {
-    writeUpdateCache(cachePath, { package_name: packageName, failed_at: now });
+    // Keep a success that another session saved while this check was running
+    const latest = readUpdateCache(cachePath);
+    const savedSince =
+      latest?.package_name === packageName && latest.checked_at > (cached?.checked_at ?? 0);
+    if (!savedSince) {
+      writeUpdateCache(cachePath, { package_name: packageName, failed_at: now });
+    }
     return notChecked(reason);
   };
 
