@@ -1,6 +1,6 @@
 ---
 title: Démarrage rapide (5 minutes)
-description: Installer et vérifier Fusion Bridge sur Antigravity, Claude Code, Cursor (Grok Build), Windsurf et Codex.
+description: Installer et vérifier Fusion Bridge sur Antigravity, Claude Code, Cursor (Grok Build), Windsurf, Codex et OpenCode.
 ---
 
 ## 1. Vérification hors ligne
@@ -28,3 +28,4 @@ Vérifiez la présence de `ok=true | PASS` en haut de la sortie.
 
 - **Claude Code :** `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`
 - **Codex (`~/.codex/config.toml`) :** `[mcp_servers.fusion-bridge]` avec `command = "npx"` et `args = ["-y", "fusion-bridge@latest"]`.
+- **OpenCode (`~/.config/opencode/opencode.jsonc`) :** `npx -y fusion-bridge@latest init --host opencode`. Ajoutez `--dry-run` pour voir le changement sans l'enregistrer.

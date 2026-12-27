@@ -73,7 +73,7 @@ Choose a request to see what the Layer-1 checks do with it.
 
 ## Terms in plain language
 
-- **Layer-1 safety airlock:** Node.js code that strips secrets from prompts and blocks external network calls before any model sees your data.
+- **Layer-1 safety airlock:** Node.js code that checks every request for secrets before any model gets it. By default, if it finds a secret, or the work is marked private, the request cannot go to a cloud model.
 - **Context-floor guard:** Automatic size check that moves oversized payloads to a larger-context model before dispatch.
 - **Single-GPU serialization:** `fusion_fanout` runs batch tasks one at a time when one local GPU is present so your desktop stays responsive.
 - **Provenance (`verification_needed: true`):** Every reply marks local-model output as a claim your main agent must check against real files and tests.

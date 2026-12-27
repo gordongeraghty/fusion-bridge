@@ -14,20 +14,20 @@ Five tested workflows built around `fusion-bridge` presets and MCP tools.
 
 ## Recipe 2: Budget-hybrid escalation ladder (`budget-hybrid`)
 
-1. Set `"active_preset": "budget-hybrid"` and `"max_cost_usd": 0.5` in `~/.config/fusion-bridge/config.json`.
+1. Set your provider key (for example `OPENAI_API_KEY`) in the environment your MCP host uses. Then run `npx -y fusion-bridge@latest init --preset budget-hybrid` and `npx -y fusion-bridge@latest services enable openai --allow-cloud --opt-in-spend --max-cost-usd 0.5`. Changing only `active_preset` in the file does not turn on a cloud provider.
 2. Call `fusion_delegate` with `accept`, `constraints`, `refuse_if_uncertain: true`, and `escalate: true`.
 3. If the fast local tier refuses or exceeds its context window, `fusion-bridge` escalates up to `max_escalations: 2`.
 
 ## Recipe 3: GPU-less multi-cloud parallel critique (`cloud-multi-model`)
 
-1. Export at least two distinct model-family API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY`) and set a tight `max_cost_usd`.
+1. Export at least two distinct model-family API keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `GROQ_API_KEY`) and run `npx -y fusion-bridge@latest init --preset cloud-multi-model`. Then turn on each provider with a tight cap, for example `npx -y fusion-bridge@latest services enable openai anthropic --allow-cloud --opt-in-spend --max-cost-usd 0.5`. Items run in parallel because this preset sets `privacy_mode: "cloud"`.
 2. Invoke `fusion_fanout` with `mode: "critique"` across `correctness`, `security`, `hallucination`, and `scope_drift`.
 3. Verify any findings empirically in the workspace before editing.
 
 ## Recipe 4: Long-running research and GPU compute bridge (`research-multicloud`)
 
 1. Configure a CLI or HTTP adapter in `config.json` using the [Compute Adapters guide](/fusion-bridge/guides/compute-adapters/).
-2. Run `fusion_dispatch` with `dry_run: true` first to validate routing and spend against `max_cost_usd`, then submit `dry_run: false`.
+2. Call `fusion_dispatch` with `operation: "dispatch"` and `payload: { "dry_run": true, ... }` first to check the job and its cost against `max_cost_usd`. Then send the same payload with `"dry_run": false`.
 
 ## Recipe 5: Airlocked non-TTY OpenCode runner (`init --host opencode --project --offline`)
 

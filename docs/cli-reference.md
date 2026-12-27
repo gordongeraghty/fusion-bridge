@@ -19,7 +19,7 @@ fusion-bridge init --host opencode --project --offline --dry-run  # Preview offl
 fusion-bridge doctor
 fusion-bridge doctor --offline
 
-# Print discovered hardware, local endpoints, and active preset
+# Print the active preset, spend settings, and hardware (--json adds local endpoints, cloud key presence, and adapters)
 fusion-bridge status
 fusion-bridge status --json
 
@@ -40,11 +40,35 @@ fusion-bridge --version
 fusion-bridge --help
 ```
 
+The `stats` command and the dashboard read only the latest 5,000 records in `ledger.jsonl`. If the file holds more, the totals leave out the older records.
+
+### Options
+
+| Option | Used with | What it does |
+| :--- | :--- | :--- |
+| `--config <path>` | all commands except `init --host` | Use another `config.json`. |
+| `--offline` | `serve`, `doctor`, `status`, `init`, `services` | Skip network checks. With `serve`, block all calls that leave this computer. With `init --host`, write `FUSION_OFFLINE=1` in the host config. |
+| `--json` | `status`, `doctor`, `init`, `services`, `stats` | Print JSON. |
+| `--preset <name>` | `init` | Choose a preset. |
+| `--non-interactive`, `--yes`, `-y` | `init` | Ask no questions. |
+| `--overwrite` | `init` | Replace custom fields in an existing config. |
+| `--dry-run` | `init`, `services` | Show the result and write no files. |
+| `--host opencode` | `init` | Write the MCP config for OpenCode. |
+| `--project` | `init --host` | Write to the current folder. |
+| `--llama-url <url>` | `init --host` | Set `FUSION_LLAMA_URL` in the host config. |
+| `--allow-cloud` | `services enable` | Change `privacy_mode` from `local-only` to `hybrid` when you enable a cloud service. |
+| `--opt-in-spend` | `services enable` | Allow paid cloud calls when you enable a paid service. |
+| `--max-cost-usd <n>` | `services enable` | Set the spend cap. Needs `--opt-in-spend`. |
+| `--refresh` | `status` | Check hardware, local servers, and adapters again. |
+| `--session`, `--days <n>`, `--all` | `stats` | Choose the time range. The default is all time. |
+
+Service names: `llama-server`, `ollama`, `lm-studio`, `vllm`, `magnitude`, `openrouter-free`, `groq-free`, `nvidia-nim`, `openai`, `anthropic`, `gemini`.
+
 ## MCP tools
 
 ### `fusion_status`
 
-Checks live GPU and CPU headroom, battery and thermal status, local model servers, cloud key presence (`true`/`false` only), active preset, circuit breakers, and session, 7-day, and all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`, `scorecard`, and with `verbose: true` also `telemetry_daily`, the last 14 local days). It also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
+Checks live GPU and CPU headroom, battery and thermal status, local model servers, cloud key presence (`true`/`false` only), active preset, and session, 7-day, and all-time telemetry (`session_id`, `telemetry`, `telemetry_7d`, `telemetry_all`). With `verbose: true` it also returns `scorecard` (with circuit breaker state), `managed_local_servers`, and `telemetry_daily` (the last 14 local days). The default compact reply leaves out `cloud_spend_opt_in`, `max_cost_usd`, and `allow_adapters` when they are off or `0`. It also binds the self-contained MCP App resource `ui://fusion-bridge/dashboard.html` (`text/html;profile=mcp-app`).
 
 - Parameters: `refresh` (boolean, bypasses endpoint and hardware caches), `cached_hardware` (boolean, reuses the last hardware reading at any age, for dashboard polling; after a failed GPU check it probes again, at most once a minute), `include_hints` (boolean, defaults to `false` in compact mode and `true` when `verbose` is `true`), `verbose` (boolean, defaults to `false` for `<= 4 KB` compact summary).
 - Annotations: `readOnlyHint: true`, `idempotentHint: true`, `openWorldHint: true`.
@@ -55,7 +79,8 @@ Sends bounded `text` or `image` subtasks with explicit acceptance rules.
 
 - Required: `task` (string).
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.
-- Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte checks), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"local_only" | "internal" | "public"`), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (max `2`), `max_cost_usd`, `backend_id`, `model`.
+- Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte checks), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"public" | "internal" | "confidential" | "local_only"`, default `"internal"`; the last two never leave this machine), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (cannot go above `max_escalations` in `config.json`, which is `2` by default), `max_cost_usd` (can only lower the configured cap), `backend_id`, `model`, `has_json_tools` (boolean, avoids presets that work badly with JSON tool calls).
+- File limits: `file_paths` takes text files, not folders. Each file can be up to 512 KiB, and one call can hold up to 32 files and 2 MiB in total. `images` takes up to 16 PNG, JPEG, WebP, or GIF images. An image given as a path can be up to 20 MiB. Base64 `data` can be up to 25,000,000 characters (about 17 MiB of image). Every path must be inside the folder where your host started Fusion Bridge. Other paths in `file_paths` fail with `PATH_GUARD_BLOCKED`. Other paths in `images` fail with `Image path rejected` in the error text. The same `file_paths` limits apply to `fusion_critique`.
 
 ### `fusion_critique`
 
@@ -63,13 +88,15 @@ Runs cross-family code or spec reviews with JSON arbitration (`VERIFIED`, `VERIF
 
 - Required: non-empty `content` or `file_paths`.
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.
-- Common parameters: `content`, `file_paths`, `continuation_id`, `context`, `lenses` (`["correctness", "security", "hallucination", "scope_drift"]`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier`, `confidentiality`, `escalate`.
+- Common parameters: `content`, `file_paths`, `continuation_id`, `context`, `lenses` (any of `"correctness"`, `"security"`, `"hallucination"`, `"scope_drift"`; default `correctness` and `security`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier` (default `"deep"`), `confidentiality`, `escalate`.
+- Each finding has a `severity` of `P0`, `P1`, or `P2`, plus `location`, `claim`, `evidence`, and `patch_guidance`. A `P0` finding always gives `REFUTED`.
 
 ### `fusion_fanout`
 
-Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs in parallel on cloud or multi-GPU hosts, and one by one (`effective_concurrency: 1`) on single-GPU hosts to prevent out-of-memory errors. Items accept `images` in `delegate` mode, up to 16 per item, and calls with images run at the local concurrency limit.
+Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs items in parallel when `privacy_mode` is `"cloud"` (up to `max_concurrency`, default 4, limit 8) or when the host has several GPUs (up to one per GPU). In all other cases it runs them one by one (`effective_concurrency: 1`) to prevent out-of-memory errors. This includes `hybrid` mode on a host with one GPU or no GPU, even for items that go to the cloud. Items accept `images` in `delegate` mode, up to 16 per item, and calls with images run at the local concurrency limit.
 
-- Required: `items` (array of `{ id, task }` or critique items).
+- Required: `items` (1 to 64). Each item accepts only `id`, `task`, `content`, `lens` (critique mode), `tier`, and `images` (delegate mode). Items do not accept `file_paths`, `accept`, `constraints`, or `escalate`. Use `fusion_delegate` or `fusion_critique` for those.
+- When the combined reply is over 8,000 characters, it includes a `warning` field near the top. Send fewer items per call.
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.
 - Common parameters: `mode` (`"delegate" | "critique"`), `context`, `confidentiality`, `max_concurrency`.
 
@@ -78,6 +105,8 @@ Runs multiple bounded subtasks or multi-lens critiques in one MCP call. It runs 
 Appears in `tools/list` only when you enable at least one CLI or HTTP compute adapter in `config.json`.
 
 - Required: `operation` (`"probe" | "route" | "dispatch"`).
+- Common parameters: `adapter_id` (default: the first enabled adapter), `payload` (object sent to the adapter; put `dry_run` and `max_cost_usd` here), `confidentiality` (default `"internal"`), `timeout_ms`.
+- Calls also need `allow_adapters: true` and a `privacy_mode` other than `"local-only"`. The `research-multicloud` preset sets both. An adapter with `locality: "local"` can also run in `local-only` mode.
 - Annotations: `readOnlyHint: false`, `openWorldHint: true`.
 
 ## Provenance envelope
@@ -86,14 +115,21 @@ Every tool response includes provenance fields:
 
 ```json
 {
+  "schema_version": 1,
   "backend_used": "llama-server",
   "model_used": "gemma4-26b",
   "locality": "local",
   "tier": "fast",
   "escalated": false,
+  "escalation_chain": [],
   "redactions_applied": 0,
+  "secret_detected": false,
+  "estimated_cost_usd": 0,
+  "latency_ms": 1840,
   "verification_needed": true
 }
 ```
+
+When several backends run, `backend_used` and `model_used` join their names with `+`. A failed call returns `ok: false` with `error` and `code`. A call with invalid arguments returns an MCP protocol error instead. See [Troubleshooting](troubleshooting.md).
 
 Because `verification_needed` is always `true`, host agents must treat tool outputs as claims and check file paths and tests locally. Responses can also include `routing_reason` and `continuation_id` when structural auto-grading or multi-turn continuity runs.

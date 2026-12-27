@@ -4,6 +4,11 @@ All notable changes to `fusion-bridge` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Documentation now matches v2.5.0. A new [Dashboard guide](docs/dashboard.md) explains the four pages, the side-pane layout, the status labels, and the settings. The README pictures, the demo, and the social card show the current dashboard with example data.
+- The CLI, configuration, provider, and troubleshooting pages now list every command option, the settings and environment variables that were missing, and the common error codes.
+- The privacy and security pages now say plainly that a model on your own computer gets the original text unless you set `redact_always: true`, that images are not scanned for secrets, and which commands contact npm or an HTTP adapter.
+
 ### Fixed
 - Secret redaction now removes OpenCode keys (`oc_...`) that appear on their own or in a sentence. Before, it removed them only next to a name such as `OPENCODE_API_KEY=`, in JSON, or after `Bearer`.
 - The dashboard's Cloud keys list no longer says "No key" for a provider whose `api_key_env` has a non-standard name, such as `GEMINI_FREE_API_KEY`. It also lists providers you added under your own name.

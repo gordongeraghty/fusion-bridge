@@ -39,7 +39,7 @@ Use `fusion_critique` (and `fusion_fanout` for parallel multi-lens reviews) as a
       "confidentiality": "local_only"
     }
     ```
-- For high-risk changes, call **`fusion_fanout`** with `mode: "critique"` and `items` entries (`{ "id", "content", "lens" }`) to run multiple refutation lenses in one MCP round-trip (executed concurrently on cloud/multi-GPU hosts and safely queued on single-GPU local machines):
+- For high-risk changes, call **`fusion_fanout`** with `mode: "critique"` and `items` entries (`{ "id", "content", "lens" }`) to run multiple refutation lenses in one MCP round-trip (run in parallel when `privacy_mode` is `"cloud"` or the host has several GPUs, and one at a time in all other cases):
   ```json
   {
     "mode": "critique",
@@ -58,5 +58,5 @@ Use `fusion_critique` (and `fusion_fanout` for parallel multi-lens reviews) as a
 - Treat every returned finding strictly as an **unverified claim**, never as ground truth:
   1. Open the cited files and line ranges in the workspace to confirm whether each finding actually holds.
   2. Dismiss findings whose citations contradict the live code; note why in one sentence.
-  3. For each confirmed finding (prioritizing `blocker` and `major` items), apply a surgical fix and re-run the narrowest real test/typecheck/build command.
+  3. For each confirmed finding (prioritizing `P0` and `P1` items), apply a surgical fix and re-run the narrowest real test/typecheck/build command.
 - Never report `VERIFIED` or `PASS` without observed command output from real workspace verification.

@@ -4,7 +4,7 @@ description: Plug in Colab, Kaggle, Modal, RunPod, Slurm, or custom local pipeli
 ---
 
 :::note[Why is fusion_dispatch hidden by default?]
-`fusion_dispatch` stays hidden from `tools/list` until at least one enabled CLI or HTTP adapter exists in `~/.config/fusion-bridge/config.json`. That keeps host tool-list token overhead small.
+`fusion_dispatch` stays hidden from `tools/list` until at least one enabled CLI or HTTP adapter exists in `~/.config/fusion-bridge/config.json`. That keeps host tool-list token overhead small. Calls also need `allow_adapters: true` and `privacy_mode: "hybrid"` or `"cloud"`. The `research-multicloud` preset sets both. An adapter with `locality: "local"` can also run in `local-only` mode.
 :::
 
 ## Starter templates

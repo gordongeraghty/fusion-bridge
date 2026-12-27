@@ -9,16 +9,18 @@ On startup and `fusion_status` calls, Fusion Bridge probes these loopback endpoi
 | Backend | Default URL | Notes |
 | :--- | :--- | :--- |
 | `llama-server` | `http://127.0.0.1:8080/v1` | Supports single-model and Router Mode (`--models-preset`) |
-| Ollama | `http://127.0.0.1:11434` | Queries `/api/tags` and `/api/show` for context and vision metadata |
+| Ollama | `http://127.0.0.1:11434` | Queries `/api/tags`, `/api/show`, and `/api/ps` for context size, image support, and loaded models |
 | LM Studio | `http://127.0.0.1:1234/v1` | OpenAI-compatible local server |
 | vLLM | `http://127.0.0.1:8000/v1` | OpenAI-compatible local GPU server |
 | `magnitude` *(opt-in)* | `http://127.0.0.1:10100/inference/v1` | `@magnitudedev/cli@0.3.53` (`enabled: false` by default, `30,000`-token cap, `gpu0.lease.lock`) |
+
+`llama-server` and Ollama are used as soon as they are running. LM Studio and vLLM show up in `fusion_status`, but no work goes to them until you add them. Start the server and run `fusion-bridge init`, or run `fusion-bridge services enable lm-studio` or `fusion-bridge services enable vllm`.
 
 **Community-reported server:** [colibri](https://github.com/JustVugg/colibri) (Apache-2.0) is community-reported and not tested by this project. Its documented OpenAI-compatible address is `http://127.0.0.1:8000/v1`. Because Fusion Bridge already probes that address for vLLM, `colibri` will probably show up as `vllm`. Keep it bound to `127.0.0.1`, never `0.0.0.0`. Each model keeps its own licence.
 
 ### Opt-in local MoE servers (`magnitude` and `Strata`)
 
-- **`magnitude` (`@magnitudedev/cli@0.3.53`, PR #46):** Opt-in local backend (`enabled: false` by default) listening on `http://127.0.0.1:10100/inference/v1` (health check `http://127.0.0.1:10100/health`). Fusion Bridge enforces a `30,000`-token input cap (`max_input_tokens: 30000`) and serializes GPU 0 access with `gpu0.lease.lock` (`lease_guard` enabled by default). Before releasing GPU 0 back to `llama-server`, `drainMagnitudeVram` runs `magnitude models stop` and polls free VRAM to mitigate VRAM retention (`#578`). Targets `qwen4-35b-a3b` `EQ1-EQ4` (upstream Magnitude fixes `#704`, `#828`, `#811`). Enable explicitly with `fusion-bridge services enable magnitude`.
+- **`magnitude` (`@magnitudedev/cli@0.3.53`, PR #46):** Opt-in local backend (`enabled: false` by default) listening on `http://127.0.0.1:10100/inference/v1` (health check `http://127.0.0.1:10100/health`). Fusion Bridge enforces a `30,000`-token input cap (`max_input_tokens: 30000`) and serializes GPU 0 access with `gpu0.lease.lock` (`lease_guard` enabled by default). Before releasing GPU 0 back to `llama-server`, `drainMagnitudeVram` runs `magnitude models stop` and polls free VRAM to mitigate VRAM retention (`#578`). Targets `qwen4-35b-a3b` `EQ1-EQ4` (upstream Magnitude fixes `#704`, `#828`, `#811`). Enable explicitly with `fusion-bridge services enable magnitude`. You must start the Magnitude server yourself. Fusion Bridge does not start it, even though the entry says `auto_manage: true`. After each call it runs `magnitude models stop` to free GPU memory, unless you set `lease_guard: false`. If `magnitude` is not on your `PATH`, set `magnitude_exe`.
 - **`Niko1221/Strata v0.2.40` (MIT, zero vendoring):** Opt-in external OpenAI-compatible MoE server exposed on standard loopback `http://127.0.0.1:8080/v1` (replaces `llama-server` on `:8080` when you launch it yourself; Fusion Bridge bundles zero Strata binaries). Measured at `136-147 tok/s` decode and `4,608-4,850 tok/s` prefill on `Qwen4-35B-A3B UD-IQ4_XS`. Requires `>= 16.25 GiB` free host RAM at launch, mandatory `STRATA_NO_AUTO_UPDATE=1` and `STRATA_UPDATE_CHECK=0` (`Strata#544`), and Hyper-V/VBS IOMMU awareness on Windows (`microsoft/WSL#40732`).
 
 ### Verified hardware-tier local model guide
@@ -37,7 +39,7 @@ Require `ggml-org/llama.cpp` `b13580+` (`PR #35153` Muse Glimmer 1.5 vision, `PR
 
 To run a fast daily model and a deep coding or critique model behind one `llama-server` process, copy [examples/llama-server/llama-models.ini.example](../examples/llama-server/llama-models.ini.example) to `~/.config/fusion-bridge/llama-models.ini` and update the `model =` paths to your GGUF files.
 
-Fusion Bridge can also auto-start `llama-server` on demand when `auto_manage: true` is enabled for that backend in `config.json`, and cleanly reaps the child process on MCP shutdown.
+Fusion Bridge can also start `llama-server` when it is needed. In the `llama-server` entry under `local_backends` in `config.json`, set `auto_manage: true` and set `llama_models_preset` to the full path of your `llama-models.ini`. The path is empty by default and `~` is not expanded. If `llama-server` is not on your `PATH`, also set `llama_server_exe`. Fusion Bridge stops the server when it is idle and when the MCP session ends.
 
 From v2.4.0, sessions that share a config folder also share a startup lock (`llama-server-<port>.lock` in that folder), so sessions that start together use one `llama-server` per port. If one session is already starting the server, the others wait for it and then use it. A lock left by a crashed session is recovered automatically.
 
@@ -59,7 +61,7 @@ Fusion Bridge checks for the presence of these environment variables (without lo
 - `NVIDIA_API_KEY`
 - `OPENCODE_API_KEY`
 
-Cloud providers are **never called** in `local-only` mode (`max_cost_usd: 0.0`). To allow controlled cloud escalation or cloud-only routing on GPU-less machines, run `npx -y fusion-bridge@latest init` and choose `budget-hybrid` or `cloud-multi-model`.
+Cloud providers are **never called** in `local-only` mode (`max_cost_usd: 0.0`). To allow cloud calls, run `npx -y fusion-bridge@latest init` and choose `budget-hybrid` or `cloud-multi-model`. The first run switches on OpenAI, Anthropic, and Gemini when their keys are set. If your `config.json` already lists a provider as `enabled: false`, `init` leaves it off, so also run `npx -y fusion-bridge@latest services enable openai` (or `anthropic` or `gemini`). For the others, run `npx -y fusion-bridge@latest services enable openrouter-free --allow-cloud`, or use `groq-free` or `nvidia-nim`. `OPENCODE_API_KEY` is only reported as present or missing. No built-in service uses it.
 
 ### BYOK data-retention and ZDR policies
 
