@@ -28,9 +28,11 @@ This document summarizes the empirical findings and static security, architectur
 | `G11` | P1 | Strict `inputSchema` validation + progress notifications | MCP server validator & streaming progress (`src/mcp/`) |
 | `G12` | P1 | Block cloud forwarding when secrets or confidential markers trigger | Privacy airlock gate (`src/safety/airlock.mjs`) |
 
-## Prioritized Gaps (`G1`–`G12`) for Public Release
+## What `G1` to `G12` Covered (All Fixed)
 
-### P0 Blockers (Must Fix Before Public Release)
+This list is the original audit plan. Every item below has shipped. The table above shows where each fix lives.
+
+### P0 Items (Fixed Before Public Release)
 1. **`G6` — Cross-Platform & Standalone Portability**:
    - Remove hardcoded Windows-only shell assumptions from `agents/repo-scout.md` and `agents/test-runner.md` so macOS, Linux, and Windows users all work out of the box.
    - Remove external local/third-party plugin dependencies from `skills/cross-critique/SKILL.md` in favor of `fusion_critique`'s built-in structured arbitrator and adversarial lenses.
@@ -43,7 +45,7 @@ This document summarizes the empirical findings and static security, architectur
    - Route routine, clean, or secret-bearing workloads locally (`$0.00`) instead of static parallel broadcast.
    - Enforce a structured JSON critique schema (`VERIFIED` / `VERIFIED_WITH_CAVEATS` / `REFUTED`) and built-in arbitration to eliminate raw-union false positives.
 
-### P1 / Major Hardening Items
+### P1 Items (Fixed)
 - **`G3` & `G12` — Redaction & Privacy Routing**: Expand secret regexes (DB URIs, JWT `eyJ...`, Stripe `sk_live_`, Slack `xoxb-`, Hugging Face `hf_`, OpenAI `sk-...`, GitHub `ghp_`/`github_pat_`, AWS `AKIA...`, Google `AIza...`, Bearer tokens) and block cloud forwarding outright when secrets or confidential markers are detected.
 - **`G4` — Smart Context Packing**: Prioritize source and security-relevant hunks over lockfiles/generated assets instead of naive prefix slicing at `40,000` chars.
 - **`G5` & `G10` — Token Budget & Reasoning Fallback**: Handle reasoning-token exhaustion (`num_predict` / `4096`) and reasoning-model `400` parameter errors gracefully without silent quota waste.

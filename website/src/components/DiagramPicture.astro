@@ -4,13 +4,14 @@ interface Props {
   darkSrc: string;
   alt: string;
   label: string;
+  width?: number;
 }
-const { lightSrc, darkSrc, alt, label } = Astro.props;
+const { lightSrc, darkSrc, alt, label, width } = Astro.props;
 ---
 <div class="fb-diagram-frame" tabindex="0" role="region" aria-label={label}>
   <picture>
     <source data-fb-dark-src media="(prefers-color-scheme: dark)" srcset={darkSrc} />
-    <img src={lightSrc} alt={alt} />
+    <img src={lightSrc} alt={alt} width={width} />
   </picture>
 </div>
 

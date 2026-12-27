@@ -28,7 +28,21 @@ npm run doctor:offline
 npm run doctor
 ```
 
-Make sure all JSON manifests (`package.json`, `plugin.json`, `.claude-plugin/plugin.json`, `mcp_config.json`) parse cleanly and all tests pass before submitting a PR.
+Make sure all JSON manifests (`package.json`, `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `server.json`, `mcp_config.json`) parse cleanly and all tests pass before submitting a PR.
+
+If you change `docs/`, `website/`, `README.md`, `recipes/`, or `assets/dashboard.html`, run the docs checks too:
+
+```bash
+npm --prefix website ci
+npm --prefix website run build
+npm --prefix website run lint:html
+npm --prefix website run lint:md
+node website/tests/verify-links.mjs
+
+# First time only: install the test browser
+npm --prefix website exec --no -- playwright install chromium
+npm --prefix website run test:a11y
+```
 
 ---
 
@@ -56,7 +70,7 @@ Register adapters in `~/.config/fusion-bridge/config.json` with `active_preset` 
 - [ ] Read full contract details in [adapters/examples/README.md](../adapters/examples/README.md).
 - [ ] Emit pure JSON on `stdout` (CLI) or `application/json` (HTTP); send diagnostics to `stderr`.
 - [ ] Never hardcode API keys or echo secrets in stdout, stderr, or HTTP responses.
-- [ ] Enforce `max_cost_usd` and support `dry_run: true` for safe `doctor` checks.
+- [ ] Enforce `max_cost_usd`, support `dry_run: true`, and make `probe` safe to run, because `doctor` calls it.
 - [ ] Bind example HTTP servers to `127.0.0.1` by default (never expose unauthenticated `0.0.0.0` listeners).
 - [ ] Document setup and smoke-test steps in a concise README alongside your adapter.
 
@@ -87,10 +101,10 @@ Workflow recipes live under [recipes/](../recipes/README.md) and reusable host s
 ## Asset & Manifest Boundaries
 
 - **`plugin.json` + `mcp_config.json` (repository root):** Antigravity plugin and MCP server manifests (`${PLUGIN_ROOT}/bin/fusion-bridge.mjs`). Keep both at root so Antigravity auto-discovery works. User-facing copy-paste config examples live in `examples/mcp_config.example.json` and `examples/fusion-bridge.env.example`.
-- **`.claude-plugin/`:** Claude Code plugin and marketplace manifests (`plugin.json`, `marketplace.json`), version-locked with root `plugin.json` and `package.json`.
+- **`.claude-plugin/`:** Claude Code plugin and marketplace manifests (`plugin.json`, `marketplace.json`), version-locked with root `plugin.json` and `package.json`. A version bump must also change `server.json`, `assets/dashboard.html`, `website/package.json`, `website/package-lock.json`, `website/astro.config.mjs`, `CHANGELOG.md`, the fallback in `src/contracts/version.mjs`, and the version check in `test/contracts.test.mjs`.
 - **`server.json`, `glama.json`, `Dockerfile`:** Official MCP Registry, Glama, and container manifests.
 - **`assets/` (`dashboard.html`, `logo.svg`):** Runtime `ui://fusion-bridge/dashboard.html` MCP App and plugin icon shipped inside the npm tarball.
-- **`docs/assets/`:** README and repository documentation graphics.
+- **`docs/assets/`:** README and repository documentation graphics. The website uses its own copy in `website/public/assets/`, so change both.
 - **`website/`:** Isolated Astro Starlight documentation site deployed to GitHub Pages. Excluded from `package.json` `"files"` and `npm pack` so the published npm package keeps `"dependencies": {}`.
 
 ---

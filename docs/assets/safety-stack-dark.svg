@@ -27,7 +27,7 @@
   <rect x="152" y="124" width="32" height="20" rx="2" fill="none" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="0.8"/>
   <text x="168" y="137" fill="#38bdf8" font-size="8" font-family="Arial, Helvetica, Verdana, sans-serif" font-weight="700" text-anchor="middle">L2</text>
   <text x="204" y="139" fill="#f3f4f6" font-size="13" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif">Privacy Airlock</text>
-  <text x="900" y="138" fill="#f3f4f6" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="end">Blocks cloud egress if unredacted secrets or local_only remain</text>
+  <text x="900" y="138" fill="#f3f4f6" font-size="10" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="end">Blocks cloud egress if a secret is found or data is local_only</text>
 
   <!-- Layer 3 -->
   <rect x="136" y="168" width="784" height="52" rx="6" fill="#1e293b" stroke="#f3f4f6" stroke-opacity="0.20" stroke-width="1"/>

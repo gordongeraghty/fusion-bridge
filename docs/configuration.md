@@ -11,6 +11,8 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | `cloud-multi-model` | `"cloud"` | `2.0` | Routes across configured cloud API keys for GPU-less machines. |
 | `research-multicloud` | `"hybrid"` | `5.0` | Enables CLI and HTTP compute adapters (`fusion_dispatch`). |
 
+A preset sets the privacy mode and spend limit. It does not switch on a cloud provider by itself. The first time you run `fusion-bridge init` with a preset that allows spending, it switches on OpenAI, Anthropic, and Gemini if their API keys are in your environment. If your `config.json` already lists a provider as `enabled: false`, `init` leaves it off. In that case, or for OpenRouter, Groq, or NVIDIA, or if you write `config.json` by hand, run `fusion-bridge services enable <id>` or set `enabled: true` under `cloud_providers`.
+
 ## Default cloud models
 
 Cloud providers are off until you enable them. When you do, these models are used unless you set `model` or `frontier_model` for the provider. Prices are USD per million input / output tokens on the vendors' standard tier, checked on 2026-12-24.
@@ -44,9 +46,40 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 - `cloud_spend_opt_in`: `boolean` (`false` in `local-only`, `true` in hybrid/cloud presets).
 - `max_cost_usd`: hard spend limit (`0.0` blocks all paid providers).
 - `allow_adapters`: `boolean` (`true` enables `fusion_dispatch` when adapters are configured).
-- `max_escalations`: hard cap on cheap-first escalation hops (maximum `2`).
+- `max_escalations`: hard cap on cheap-first escalation hops. Default `2`. Allowed values are whole numbers from `0` to `10`. A single request can lower this cap but not raise it.
 - `min_free_vram_mib`: minimum free GPU memory required before starting local inference.
-- `timeout_ms`: request timeout in milliseconds (default `150000`). Deep and frontier OpenAI reasoning calls raise the default timeout to `300000` ms unless you set a different value; setting `timeout_ms` to `150000` matches the default and is also raised to `300000`.
+- `timeout_ms`: request timeout in milliseconds (default `150000`). Calls to `gpt-6.2-sol`, and deep `gpt-6-luna` calls other than `fusion_critique`, raise the default timeout to `300000` ms unless you set a different value; setting `timeout_ms` to `150000` matches the default and is also raised to `300000`.
+- `max_gpu_util_pct`: skips local work when the GPU is busier than this percentage. Default `85`. Must be above `0` and no more than `100`. The check is skipped while a server that Fusion Bridge started is running.
+- `custom_presets`: an object of named presets. Each one can set `privacy_mode`, `cloud_spend_opt_in`, `max_cost_usd`, `allow_adapters`, `escalation_enabled`, and `description`. Any setting you leave out uses the `local-only` value.
+- `escalation_enabled`: saved with a preset, but routing does not use it. To escalate, a request must set `escalate: true`. To stop all escalation, set `max_escalations` to `0`. That also stops the switch to another model after a rate limit, timeout, or connection failure. If a server answers `HTTP 400` or `404`, Fusion Bridge still tries the other model set for the same backend once, if it does not cost more.
+
+### `local_backends[]` keys
+
+| Key | Default | Purpose |
+| :--- | :--- | :--- |
+| `id`, `backend`, `base_url` | required | Name, server type, and address. |
+| `enabled` | `true` | Switches the entry on or off. |
+| `auto_manage` | `false` | Starts and stops `llama-server` or Ollama for you. |
+| `idle_stop_ms` | `900000` | How long a managed server stays idle before it stops. |
+| `num_ctx` | `32768` (`65536` in the built-in `llama-server` entry) | Context size used for routing and for Ollama. |
+| `fast_model`, `deep_model` | empty (`gemma4-26b` and `qwen3.8-27b` in the built-in `llama-server` entry) | Model for each tier. If empty, the first models the server lists are used. |
+| `vram_mib`, `fast_vram_mib`, `deep_vram_mib` | not set | GPU memory the model needs. The `fast_` and `deep_` keys override `vram_mib` for that tier. |
+| `llama_server_exe` | `llama-server` | Path to the program. |
+| `llama_models_preset` | empty | Full path to your `llama-models.ini`. Needed for `auto_manage` with `llama-server`. |
+| `llama_models_max` | `1` | How many models `llama-server` keeps loaded. |
+| `magnitude_exe` | `magnitude` | Path to the Magnitude program. |
+| `lease_guard` | on | Set to `false` to switch off the shared GPU lock for Magnitude. |
+
+### `cloud_providers` keys
+
+| Key | Default | Purpose |
+| :--- | :--- | :--- |
+| `enabled` | `false` | Switches the provider on. |
+| `base_url` | set for OpenAI, Anthropic, and Gemini | Remote addresses must use `https://`. Required for any other provider. |
+| `model`, `frontier_model` | see the table above | Models for the deep and frontier tiers. |
+| `api_key_env` | `<NAME>_API_KEY` | Name of the environment variable that holds the key. An `api_key` value in this file is refused. |
+| `cost_tier`, `frontier_cost_tier` | `low`, `frontier` | `free`, `low`, or `frontier`. If `cost_tier` is `free`, `frontier_cost_tier` is `free` too unless you set it. |
+| `context_window`, `frontier_context_window` | `128000`, `200000` | Context size used for routing. If you set only `context_window`, it applies to both. |
 
 ## Safety and transport controls
 
@@ -55,15 +88,17 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 - Cloud backend `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`) and `enforce_zdr` (`boolean`): free providers default fail-closed to `public_only: true` until you declare `"no_training"` or `"zdr"`. `data_retention: "trains_or_logs"` cannot set `public_only: false`. On OpenRouter (`openrouter.ai`), `data_retention: "zdr"` auto-enables `enforce_zdr: true` and sends `provider: { zdr: true, data_collection: "deny" }` on the wire; `data_retention: "no_training"` sends `provider: { data_collection: "deny" }`. `confidential`, `local_only`, detected secrets, and uninspected images stay blocked on all cloud backends.
 - Automatic `HTTP 429` and `Retry-After` cooldowns: applies a 1-hit `(backend_id, model)` cooldown with safe same-locality, non-increasing `cost_tier` failover even when `escalate` is `false`.
 - Cache-aware routing policy: redirects retired model names set under `cloud_providers` and skips `claude-haiku-5-5` above an estimated `100,000` input tokens. The redirects include `gemini-4-argon` to `gemini-4-neon`; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` to `gpt-6-luna`; and `claude-opus-4-5` and `claude-opus-4-5-20251101` to `claude-opus-5-5`. A name must match in full, ignoring case, so other variants such as `gpt-4.1-nano` or `gpt-4o-2024-08-06` are not redirected. The policy is built into the package and is not a `config.json` setting. `config/routing_policy.v1.json` is a readable copy of it, so editing that file changes nothing.
-- Uncapped default `free` / `local` output policy (`PR #50`): when `max_tokens` is omitted by the caller, Fusion Bridge sends no default `max_tokens`, `max_completion_tokens`, `maxOutputTokens`, or `num_predict` limit to `free` cloud or `local` endpoints, except for Anthropic API calls (which always require `max_tokens` and receive `4096` when omitted) and models matching `local_runaway_token_ceilings` (`16384` tokens for `cascade-3`, `nemotron-labs-cascade-3`, and `inkling-2`). Paid cloud routes keep the `4096` default (`16000` for deep/frontier `gpt-6-luna` and `gpt-6.2-sol`), and `timeout_ms` continues to apply everywhere.
+- Output limits (v2.5.0 and later): Fusion Bridge sets no output token limit on `free` cloud or `local` requests. There are two exceptions. Anthropic calls always send `4096`, because that API requires a limit. Local models whose name contains `cascade-3`, `nemotron-labs-cascade-3`, or `inkling-2` get `16384`, to stop runaway output. Paid cloud requests use `4096`. On the `openai` provider the limit is `16000` for `gpt-6.2-sol`, and for `gpt-6-luna` on deep tier work other than `fusion_critique`. If `16000` would pass your spend cap, the request uses `4096`. There is no `config.json` key or tool parameter for this limit. `timeout_ms` applies everywhere.
 - `v2.5.0` cascade routing and repo policy:
   - `scoreZoneTUEscalation` applies trust-zone log-odds scoring with `untrusted_zone_u_clamp: [0.0, 0.45]` and `typescript_monorepo_bias: 0.35` inside `gradeRequestDifficulty` for `tier: "auto"`.
   - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
-- Secret redaction removes private keys, DB URIs, JWTs, `sk-*`, `ghp_*`, `AKIA*`, `nvapi-*`, and `gsk_*`.
+- Secret redaction removes private keys, database URIs, JWTs, Bearer tokens, values assigned to names such as `API_KEY` or `PASSWORD`, and keys for OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack, Hugging Face, NVIDIA, and Groq.
+- `redact_always` (`false` by default): secrets are always removed from requests that leave your computer. Set this to `true` to remove them from local model calls too.
+- `block_cloud_on_secret` (`true` by default): blocks a cloud call when a secret is found. If you set it to `false`, the redacted text can be sent, and the block on cloud images is also switched off.
 
 ## `llama-server` slot and KV cache options
 
-These optional keys go on a `local_backends[]` entry and need a release newer than v2.4.1. Earlier versions ignore them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
+These optional keys go on a `local_backends[]` entry and need v2.5.0 or later. Earlier versions ignore them. They only affect a `llama-server` process that Fusion Bridge starts itself, so the entry needs `auto_manage: true`, a `llama_models_preset` file that exists, and a `fast_model` or `deep_model`. If a server is already running at `base_url`, Fusion Bridge uses it as it is. When no key is set, the launch arguments do not change.
 
 ```json
 {
@@ -90,9 +125,9 @@ These optional keys go on a `local_backends[]` entry and need a release newer th
 | :--- | :--- | :--- |
 | `slot_prompt_similarity` | number, `0` to `1` | Sets `--slot-prompt-similarity`. A low value above `0` lets large diffs reuse a cached prefix. `0` turns slot matching off. |
 | `no_kv_unified` | boolean | `true` adds `--no-kv-unified` and overrides `kv_unified`. Use it for Gemma 4 with several slots, where a shared KV buffer has been linked to end-of-sequence loops. |
-| `kv_unified` | boolean | `true` adds `--kv-unified`. `false` stops `parallel` from adding it, but only `no_kv_unified: true` forces separate buffers. |
-| `cache_ram_mib` | number, `0` or more, or `-1` | Sets `--cache-ram` in MiB, but only when `parallel` is `2` or more. `-1` means no limit. `0` adds no flag, so the `llama-server` default cache still applies. |
-| `parallel` | positive integer, or `-1` | Sets `--parallel`, but only when it is `2` or more and `cache_ram_mib` is set and not `0`. The pair also adds `--cache-idle-slots` and, unless `kv_unified` is `false` or `no_kv_unified` is `true`, `--kv-unified`. `-1` and `1` add no flag, so `llama-server` or your preset file picks the slot count. |
+| `kv_unified` | boolean | `true` adds `--kv-unified`, except when `cache_ram_mib` is set (not `0`) and `parallel` is `1` or not set. `false` stops `parallel` from adding it, but only `no_kv_unified: true` forces separate buffers. |
+| `cache_ram_mib` | number, `0` or more, or `-1` | Sets `--cache-ram` in MiB. If `parallel` is `1` or not set, it also adds `--parallel 1`. If `parallel` is `-1`, it adds neither flag. `-1` means no limit. `0` adds no `--cache-ram` flag, so the `llama-server` default cache still applies. |
+| `parallel` | positive integer, or `-1` | Sets `--parallel`, but only when `cache_ram_mib` is set and not `0`. With `2` or more, it also adds `--cache-idle-slots` and, unless `kv_unified` is `false` or `no_kv_unified` is `true`, `--kv-unified`. `-1` adds no flag, so `llama-server` or your preset file picks the slot count. |
 | `hybrid_checkpoints` | boolean | `true` turns on the checkpoint and KV cache flags with their defaults. |
 | `ctx_checkpoints` | integer, `0` or more | Sets `--ctx-checkpoints` (default `16`). `0` turns checkpoints off. |
 | `checkpoint_min_step` | integer, `0` or more | Sets `--checkpoint-min-step` (default `1024`). `0` means no minimum spacing. |
@@ -110,9 +145,11 @@ When the opt-in `magnitude` backend is enabled (with `lease_guard` not set to `f
 
 ## Laptop and VRAM guards
 
-- `on_battery_policy` (`"allow" | "fast_only" | "prefer_cloud" | "block_local"`): controls local GPU work when running on battery power.
-- `max_gpu_temp_c` and `battery_idle_stop_ms`: GPU temperature threshold and shorter idle auto-stop timeout on battery.
-- `min_free_ram_mib` and local `vram_mib`: checks both free RAM and free VRAM on discrete-GPU computers and filters models by VRAM size.
+- `on_battery_policy` (default `"allow"`): what happens to local work on battery power. `"allow"` changes nothing. `"fast_only"` allows only the fast tier. `"prefer_cloud"` picks an allowed cloud model over a local one for deep work, but fast work still runs on a local fast model if you have one. `"block_local"` stops local work.
+- `max_gpu_temp_c` (default `85`, from `0` to `120`): skips local work when the GPU is hotter than this. `0` switches the check off.
+- `battery_idle_stop_ms` (default `120000`): how long a managed server can stay idle on battery before it stops. If the backend's `idle_stop_ms` is shorter, that is used.
+- `min_free_ram_mib` (default `2048`): free system memory needed before local work on a computer with a separate GPU. It is not checked when the local server is already running.
+- `vram_mib`, `fast_vram_mib`, and `deep_vram_mib` on a `local_backends[]` entry: GPU memory the model needs. When set, this is used in place of `min_free_vram_mib`, and a model that is too big for your GPU is skipped.
 
 ## Service bricks and optional role bindings (`schema_version: 1`)
 
@@ -126,7 +163,8 @@ fusion-bridge services enable openai --allow-cloud --opt-in-spend --max-cost-usd
 fusion-bridge services disable openrouter-free
 ```
 
-- Billing isolation labels: `airgapped` (local loopback), `free_logged` (free cloud locked to `public_only: true`, preventing default `internal` or commercial workspace leakage), and `commercial_zdr` (paid cloud requiring `--opt-in-spend`).
+- Service ids: `llama-server`, `ollama`, `lm-studio`, `vllm`, `magnitude`, `openrouter-free`, `groq-free`, `nvidia-nim`, `openai`, `anthropic`, `gemini`.
+- Billing labels in `services list`: `airgapped` (local only), `free_logged` (free cloud, locked to `public_only: true` so private work is not sent), `commercial_zdr` (paid cloud, needs `--opt-in-spend` unless your config already allows spending), and `paid_configured` (a free service whose entry in your config names a paid model). `commercial_zdr` is only a label. It does not switch on zero data retention with the provider. Set `data_retention` to match your contract.
 - Enabling a `free_logged` brick over an existing entry with a paid model (any `cost_tier` or `frontier_cost_tier` other than `"free"`; a missing `cost_tier` counts as `"low"`) is refused. Disabling a brick changes only `enabled` in its entry; the $0.00 spend lock still applies when no paid provider is left.
 - When only local or `free_logged` bricks are enabled (without `--opt-in-spend`), `cloud_spend_opt_in` is locked to `false` and `max_cost_usd` is locked to `0.0`.
 - Optional `roles` bindings (`fast`, `deep`, `critique`, `fallback`) promote matching eligible candidates **after** Layer-1 airlock, budget, secret, and VRAM headroom gates pass (explicit caller `backend_id` or `model` pins always take precedence):
@@ -146,8 +184,18 @@ fusion-bridge services disable openrouter-free
 
 | Variable | Purpose |
 | :--- | :--- |
-| `FUSION_CONFIG_DIR` | Override the directory containing `config.json` and the local JSONL ledger |
-| `FUSION_LEGACY_ENV_PATH` | Path to a legacy `.env` file for fallback discovery |
+| `FUSION_CONFIG_DIR` | Override the directory containing `config.json`, the local JSONL ledger, and the lock files |
+| `FUSION_CONFIG_PATH` | Override the path to `config.json` only |
+| `FUSION_DISABLE_UPDATE_CHECK` | Set to `1` to turn off the daily npm version check and the dashboard's update banner. The check is already off in `local-only` mode |
+| `FUSION_ACTIVE_PRESET` (or `FUSION_PRESET`), `FUSION_PRIVACY_MODE`, `FUSION_CLOUD_SPEND_OPT_IN`, `FUSION_MAX_COST_USD`, `FUSION_MAX_ESCALATIONS`, `FUSION_ALLOW_ADAPTERS` | Override the matching policy key in `config.json` |
+| `FUSION_REDACT_ALWAYS`, `FUSION_BLOCK_CLOUD_ON_SECRET`, `FUSION_ALLOW_CLOUD_IMAGES` | Override the matching safety key in `config.json` |
+| `FUSION_TIMEOUT_MS`, `FUSION_MIN_FREE_VRAM_MIB`, `FUSION_MIN_FREE_RAM_MIB`, `FUSION_MAX_GPU_UTIL_PCT`, `FUSION_MAX_GPU_TEMP_C`, `FUSION_ON_BATTERY_POLICY`, `FUSION_BATTERY_IDLE_STOP_MS` | Override the matching timeout, hardware, or battery key in `config.json` |
+| `FUSION_LOCAL_BACKEND`, `FUSION_LOCAL_BASE_URL`, `FUSION_LOCAL_ENABLED`, `FUSION_LOCAL_FAST_MODEL`, `FUSION_LOCAL_DEEP_MODEL`, `FUSION_LOCAL_NUM_CTX`, `FUSION_LOCAL_AUTO_MANAGE`, `FUSION_LOCAL_IDLE_STOP_MS` | Override one local backend. This is `llama-server`, unless you choose `ollama` or the address uses port `11434` |
+| `FUSION_LLAMA_*` and `FUSION_OLLAMA_*` (`BASE_URL`, `ENABLED`, `FAST_MODEL`, `DEEP_MODEL`, `NUM_CTX`, `AUTO_MANAGE`, `IDLE_STOP_MS`) | Override one named backend |
+| `FUSION_LLAMA_SERVER_EXE`, `FUSION_LLAMA_MODELS_PRESET`, `FUSION_LLAMA_MODELS_MAX`, `FUSION_OLLAMA_EXE` | Paths and model limit for servers that Fusion Bridge starts |
+| `FUSION_OPENAI_*`, `FUSION_ANTHROPIC_*`, `FUSION_GEMINI_*` (`ENABLED`, `BASE_URL`, `MODEL`, `FRONTIER_MODEL`) | Override one cloud provider |
+| `OPENAI_BASE_URL` | Overrides the OpenAI address when `FUSION_OPENAI_BASE_URL` is not set. Check this if another tool sets it on your computer |
+| `FUSION_LEGACY_ENV_PATH` | Path to a legacy `.env` settings file (default `~/.gemini/config/fusion-bridge.env`). It is read only when `config.json` does not exist. API keys in it are ignored |
 | `FUSION_OFFLINE` | Set to `1` to disable all non-loopback network calls and daily update checks |
 | `FUSION_DASHBOARD_HTML` | Override the HTML file path served for `ui://fusion-bridge/dashboard.html` |
 

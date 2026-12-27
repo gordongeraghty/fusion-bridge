@@ -116,7 +116,7 @@ Every improvement in this roadmap must preserve these core constraints:
 Shipped in v2.3.0 (see `CHANGELOG.md` for the full list):
 
 - Model deprecation redirects and the `claude-haiku-5-5` 100,000-token ceiling (built into `src/router/routing_policy.mjs`, with a readable copy in `config/routing_policy.v1.json`).
-- `slot_prompt_similarity` and `no_kv_unified` in the `llama-server` launch builder, alongside matching `q8_0` KV cache types. Setting them in `config.json` needs a release newer than v2.4.1.
+- `slot_prompt_similarity` and `no_kv_unified` in the `llama-server` launch builder, alongside matching `q8_0` KV cache types. Setting them in `config.json` needs v2.5.0 or newer.
 - A loopback-only HTTP request guard (`src/safety/loopback_http.mjs`). The server itself still runs over `stdio` only.
 - `fusion_critique` warnings when a diff edits tests, skips them, or swallows exceptions (advisory only), an `UNVERIFIED_ANCHOR` tag on findings whose evidence and location do not match the reviewed content, and a larger inline result hint for Claude Code.
 - In cloud `fusion_fanout` critiques, every item after the first sends Gemini cache control `OFF`. `gemini-4-hydrogen` thinking is limited to `MEDIUM` or `LOW`.
@@ -125,11 +125,17 @@ Shipped in v2.5.0:
 
 - **Deterministic `file_paths` block ordering:** `loadGuardedFilePaths` (`src/safety/path_guard.mjs`) sorts `=== File: ... ===` blocks generated from `file_paths` by `displayPath` while leaving caller-supplied `content` text and diff order verbatim.
 - **Escalation scoring wired into `tier: "auto"`:** `scoreZoneTUEscalation` and `detectStaticTypingFromPaths` (`src/router/difficulty.mjs`) run inside `gradeRequestDifficulty` for `tier: "auto"` routing (clamping untrusted content cues in Zone-U to `[0.0, 0.45]` and adding `0.35` bias for 2+ edited `.ts` files), alongside `local_runaway_token_ceilings` and `config.json` `no_qwen`.
+- **New dashboard layout:** four pages (Today, Models & GPU, Runs & Critiques, Safety & Policy) and controls that write a chat request for you to review.
+- **Setup commands:** `fusion-bridge services list`, `enable`, and `disable`, and an `--offline` option for `fusion-bridge init --host opencode`.
+- **`roles` in `config.json`:** choose the preferred model for `fast`, `deep`, `critique`, and `fallback` work.
+- **`doctor` checks:** `llama-models.ini` presets and an existing OpenCode config.
+- **Images in `fusion_fanout`:** `delegate` items accept `images`.
+- **`magnitude` local backend:** off until you enable it.
 
 Still open (later work, deferred from v2.5.0):
 
-- **Host output limits:** tool responses are not capped or paged per MCP host. This needs confirmed client names and byte limits for each host first.
-- **Cache-adjusted threshold routing and per-repo estimator wiring:** `computeCacheAdjustedThreshold` (`tier_cost_ratios`, `cache_multipliers`, `default_horizon_k`, `provider_cache_ttl_ms`, `cacheWarm`, `ttlRemainingMs`, `horizonK`), `stackTraceDepth`, `trajectoryShift`, `tsconfig` / `checkJs`, `createRepoDifficultyEstimator` (`repoKey`, `estimator_defaults`), per-repo `repo_model_policies`, `packTailRolePrefix`, and `clampClaudeOpusEffort` (`opus_5_6_default_effort` / `opus_5_6_max_effort`) are not exposed by MCP tools and were removed from v2.5.0 until tool wiring and telemetry are designed.
+- **Host output limits:** tool responses are not capped or paged per MCP host. Since v2.5.0, `fusion_fanout` warns when its combined reply is longer than 8,000 characters, but it does not cut the reply. This needs confirmed client names and byte limits for each host first.
+- **Cache-adjusted threshold routing and per-repo estimator wiring:** `computeCacheAdjustedThreshold` (`tier_cost_ratios`, `cache_multipliers`, `default_horizon_k`, `provider_cache_ttl_ms`, `cacheWarm`, `ttlRemainingMs`, `horizonK`), `stackTraceDepth`, `trajectoryShift`, `tsconfig` / `checkJs`, `createRepoDifficultyEstimator` (`repoKey`, `estimator_defaults`), per-repo `repo_model_policies`, `packTailRolePrefix`, and `clampClaudeOpusEffort` (`opus_5_6_default_effort` / `opus_5_6_max_effort`) are not exposed by MCP tools. `createRepoDifficultyEstimator` (`repoKey`), `stackTraceDepth`, `trajectoryShift`, and `tsconfig` / `checkJs` remain in `src/router/difficulty.mjs` but have no tool or config setting. Of these, only `trajectoryShift` is used today: `tier: "auto"` works it out from the results of calls since the server started (at least 5 calls to the same model). The other items in this list (`computeCacheAdjustedThreshold`, `repo_model_policies`, `packTailRolePrefix`, and `clampClaudeOpusEffort`) were removed from v2.5.0 until tool wiring and telemetry are designed.
 
 ---
 

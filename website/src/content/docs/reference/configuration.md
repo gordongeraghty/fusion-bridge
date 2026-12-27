@@ -3,7 +3,7 @@ title: Configuration Schema
 description: Full config.json schema_version 1 reference, starter presets, battery/VRAM guards, and environment overrides.
 ---
 
-User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`).
+User configuration lives outside the npm package at `~/.config/fusion-bridge/config.json` (`schema_version: 1`). On Windows this is `%USERPROFILE%\.config\fusion-bridge\config.json`.
 
 ## Starter presets
 
@@ -13,6 +13,8 @@ User configuration lives outside the npm package at `~/.config/fusion-bridge/con
 | `budget-hybrid` | `"hybrid"` | `true` | `0.5` | `false` |
 | `cloud-multi-model` | `"cloud"` | `true` | `2.0` | `false` |
 | `research-multicloud` | `"hybrid"` | `true` | `5.0` | `true` |
+
+A preset sets the privacy mode and spend limit. It does not switch on a cloud provider by itself. The first time you run `fusion-bridge init` with a preset that allows spending, it switches on OpenAI, Anthropic, and Gemini if their API keys are in your environment. If your `config.json` already lists a provider as `enabled: false`, `init` leaves it off. In that case, or for OpenRouter, Groq, or NVIDIA, or if you write `config.json` by hand, run `fusion-bridge services enable <id>` or set `enabled: true` under `cloud_providers`.
 
 ## Default cloud models
 
@@ -42,13 +44,29 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 }
 ```
 
+- `schema_version`: must be `1`.
+- `active_preset`: a starter preset name, or a name you define under `custom_presets`.
+- `privacy_mode`: `"local-only"`, `"hybrid"`, or `"cloud"`.
+- `cloud_spend_opt_in`: must be `true` before any paid call.
+- `max_cost_usd`: hard spend limit for each task. `0.0` blocks all paid providers.
+- `allow_adapters`: `true` allows `fusion_dispatch` when you have added an adapter.
+- `max_escalations`: cap on escalation hops. Default `2`, allowed `0` to `10`.
+- `min_free_vram_mib`: free GPU memory needed before local work starts. Default `4096`.
+- `max_gpu_util_pct`: skips local work when the GPU is busier than this percentage. Default `85`.
+- `timeout_ms`: request timeout. Default `150000`. Calls to `gpt-6.2-sol`, and deep `gpt-6-luna` calls other than `fusion_critique`, use `300000` unless you set a different value.
+- `redact_always`: `false` by default. Set to `true` to remove secrets from local model calls too.
+- `block_cloud_on_secret`: `true` by default. Blocks a cloud call when a secret is found.
+- `allow_cloud_images`: `false` by default. Blocks images to cloud providers unless the request is marked `public`.
+
+Never store API keys in `config.json`. Keep them in your shell environment.
+
 See `examples/fusion-bridge.env.example` for legacy environment-file mapping and `examples/mcp_config.example.json` for host `npx` setup.
 
 ## Routing policy
 
 The cache-aware routing policy redirects retired model names set under `cloud_providers` and skips `claude-haiku-5-5` above an estimated `100,000` input tokens. The redirects include `gemini-4-argon` to `gemini-4-neon`; `gpt-4o`, `gpt-4o-mini`, `gpt-4.1`, and `gpt-4.1-mini` to `gpt-6-luna`; and `claude-opus-4-5` and `claude-opus-4-5-20251101` to `claude-opus-5-5`. A name must match in full, ignoring case, so other variants such as `gpt-4.1-nano` or `gpt-4o-2024-08-06` are not redirected. The policy is built into the package and is not a `config.json` setting. `config/routing_policy.v1.json` is a readable copy of it, so editing that file changes nothing.
 
-- **Uncapped default `free` / `local` output policy (`PR #50`):** When `max_tokens` is omitted by the caller, Fusion Bridge sends no default `max_tokens`, `max_completion_tokens`, `maxOutputTokens`, or `num_predict` limit to `free` cloud or `local` endpoints, except for Anthropic API calls (which always require `max_tokens` and receive `4096` when omitted) and models matching `local_runaway_token_ceilings` (`16384` tokens for `cascade-3`, `nemotron-labs-cascade-3`, and `inkling-2`). Paid cloud routes keep `4096` (`16000` for deep/frontier `gpt-6-luna` and `gpt-6.2-sol`), and `timeout_ms` applies everywhere.
+- **Output limits (v2.5.0 and later):** Fusion Bridge sets no output token limit on `free` cloud or `local` requests. There are two exceptions. Anthropic calls always send `4096`, because that API requires a limit. Local models whose name contains `cascade-3`, `nemotron-labs-cascade-3`, or `inkling-2` get `16384`, to stop runaway output. Paid cloud requests use `4096`. On the `openai` provider the limit is `16000` for `gpt-6.2-sol`, and for `gpt-6-luna` on deep tier work other than `fusion_critique`. If `16000` would pass your spend cap, the request uses `4096`. There is no `config.json` key or tool parameter for this limit. `timeout_ms` applies everywhere.
 - **`v2.5.0` cascade routing and repo policy:**
   - `scoreZoneTUEscalation` applies trust-zone log-odds scoring (`untrusted_zone_u_clamp: [0.0, 0.45]`, `typescript_monorepo_bias: 0.35`) inside `gradeRequestDifficulty` for `tier: "auto"`.
   - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
@@ -82,9 +100,9 @@ These optional keys go on a `local_backends[]` entry and need a release newer th
 | :--- | :--- | :--- |
 | `slot_prompt_similarity` | number, `0` to `1` | Sets `--slot-prompt-similarity`. A low value above `0` lets large diffs reuse a cached prefix. `0` turns slot matching off. |
 | `no_kv_unified` | boolean | `true` adds `--no-kv-unified` and overrides `kv_unified`. Use it for Gemma 4 with several slots, where a shared KV buffer has been linked to end-of-sequence loops. |
-| `kv_unified` | boolean | `true` adds `--kv-unified`. `false` stops `parallel` from adding it, but only `no_kv_unified: true` forces separate buffers. |
-| `cache_ram_mib` | number, `0` or more, or `-1` | Sets `--cache-ram` in MiB, but only when `parallel` is `2` or more. `-1` means no limit. `0` adds no flag, so the `llama-server` default cache still applies. |
-| `parallel` | positive integer, or `-1` | Sets `--parallel`, but only when it is `2` or more and `cache_ram_mib` is set and not `0`. The pair also adds `--cache-idle-slots` and, unless `kv_unified` is `false` or `no_kv_unified` is `true`, `--kv-unified`. `-1` and `1` add no flag, so `llama-server` or your preset file picks the slot count. |
+| `kv_unified` | boolean | `true` adds `--kv-unified`, except when `cache_ram_mib` is set (not `0`) and `parallel` is `1` or not set. `false` stops `parallel` from adding it, but only `no_kv_unified: true` forces separate buffers. |
+| `cache_ram_mib` | number, `0` or more, or `-1` | Sets `--cache-ram` in MiB. If `parallel` is `1` or not set, it also adds `--parallel 1`. If `parallel` is `-1`, it adds neither flag. `-1` means no limit. `0` adds no `--cache-ram` flag, so the `llama-server` default cache still applies. |
+| `parallel` | positive integer, or `-1` | Sets `--parallel`, but only when `cache_ram_mib` is set and not `0`. With `2` or more, it also adds `--cache-idle-slots` and, unless `kv_unified` is `false` or `no_kv_unified` is `true`, `--kv-unified`. `-1` adds no flag, so `llama-server` or your preset file picks the slot count. |
 | `hybrid_checkpoints` | boolean | `true` turns on the checkpoint and KV cache flags with their defaults. |
 | `ctx_checkpoints` | integer, `0` or more | Sets `--ctx-checkpoints` (default `16`). `0` turns checkpoints off. |
 | `checkpoint_min_step` | integer, `0` or more | Sets `--checkpoint-min-step` (default `1024`). `0` means no minimum spacing. |
@@ -102,26 +120,48 @@ When the opt-in `magnitude` backend is enabled (with `lease_guard` not set to `f
 
 ## Laptop and VRAM guards
 
-- `on_battery_policy`: `"allow" | "fast_only" | "prefer_cloud" | "block_local"`.
-- `max_gpu_temp_c` and `battery_idle_stop_ms`: thermal cap and shorter idle auto-stop on battery.
-- `min_free_ram_mib` and `vram_mib`: discrete-GPU system RAM floor and per-model VRAM fit.
+- `on_battery_policy` (default `"allow"`): `"fast_only"` allows only the fast tier on battery. `"prefer_cloud"` picks an allowed cloud model over a local one for deep work, but fast work still runs on a local fast model if you have one. `"block_local"` stops local work.
+- `max_gpu_temp_c` (default `85`): skips local work when the GPU is hotter than this. `0` switches the check off.
+- `battery_idle_stop_ms` (default `120000`): how long a managed server can stay idle on battery before it stops.
+- `min_free_ram_mib` (default `2048`): free system memory needed on a computer with a separate GPU. It is not checked when the local server is already running.
+- `vram_mib` on a `local_backends[]` entry: GPU memory the model needs. When set, it is used in place of `min_free_vram_mib`.
 
 ## BYOK data-retention and ZDR controls
 
 - Cloud backend `data_retention` (`"zdr" | "no_training" | "trains_or_logs"`) and `enforce_zdr` (`boolean`): free providers default fail-closed to `public_only: true` until you declare `"no_training"` or `"zdr"`. `data_retention: "trains_or_logs"` cannot set `public_only: false`. On OpenRouter (`openrouter.ai`), `data_retention: "zdr"` auto-enables `enforce_zdr: true` and sends `provider: { zdr: true, data_collection: "deny" }` on the wire; `data_retention: "no_training"` sends `provider: { data_collection: "deny" }`. `confidential`, `local_only`, detected secrets, and uninspected images stay blocked on all cloud backends.
+- Cloud backend `cost_tier` (`"free" | "low" | "frontier"`): a `"free"` entry works without paid spend opt-in. It takes only `public` requests unless you set `data_retention` to `"no_training"` or `"zdr"`, or set `public_only: false`. The mark covers only the `model` and `frontier_model` that the entry names. If you leave a model out, or name a retired one, Fusion Bridge skips it with a warning and never sends the request as paid.
+- After an `HTTP 429` reply, Fusion Bridge rests that model for the time the provider asks, from 15 seconds to 5 minutes. If the provider gives no time, it rests the model for 1 minute. It then tries another model of the same or lower cost in the same place (local or cloud), even when `escalate` is `false`. Setting `max_escalations` to `0` turns this switch off.
 
 ## Service bricks and optional `roles` (`schema_version: 1`)
 
-- Manage bricks via `fusion-bridge services list|enable|disable` with billing isolation (`airgapped`, `free_logged`, `commercial_zdr`).
+- Manage services with `fusion-bridge services list`, `services enable <id>`, and `services disable <id>`. Add `--dry-run` to preview. For cloud services add `--allow-cloud`, and for paid ones also add `--opt-in-spend --max-cost-usd 0.5`.
+- Service ids: `llama-server`, `ollama`, `lm-studio`, `vllm`, `magnitude`, `openrouter-free`, `groq-free`, `nvidia-nim`, `openai`, `anthropic`, `gemini`.
+- Billing labels: `airgapped` (local only), `free_logged` (free cloud, public work only), `commercial_zdr` (paid cloud), and `paid_configured` (a free service whose entry names a paid model). `commercial_zdr` is only a label. It does not switch on zero data retention with the provider.
 - Free cloud bricks (`openrouter-free`, `groq-free`, `nvidia-nim`) are locked to `public_only: true` and keep `max_cost_usd: 0.0` when no paid provider is active.
 - Enabling a free cloud brick over an existing entry whose model is not marked free is refused. Disabling a brick changes only `enabled` in its entry; the $0.00 spend lock still applies when no paid provider is left.
-- Optional `roles` (`fast`, `deep`, `critique`, `fallback`) promote eligible candidates only after Layer-1 airlock, budget, secret, and VRAM gates pass.
+- Optional `roles` (`fast`, `deep`, `critique`, `fallback`) promote eligible candidates only after Layer-1 airlock, budget, secret, and VRAM gates pass. Each role takes `backend_id`, `model`, or both. A request that names a backend or model ignores roles.
+
+```json
+{
+  "schema_version": 1,
+  "roles": {
+    "fast": { "backend_id": "llama-server", "model": "gemma4-26b" },
+    "critique": { "backend_id": "llama-server", "model": "qwen3.8-27b" },
+    "fallback": { "backend_id": "ollama" }
+  }
+}
+```
 
 ## Environment overrides
 
 | Variable | Purpose |
 | :--- | :--- |
-| `FUSION_CONFIG_DIR` | Override directory containing `config.json` and `ledger.jsonl` |
-| `FUSION_LEGACY_ENV_PATH` | Path to a legacy `.env` file for fallback discovery |
+| `FUSION_CONFIG_DIR` | Override the directory containing `config.json`, `ledger.jsonl`, and the lock files |
+| `FUSION_CONFIG_PATH` | Override the path to `config.json` only |
+| `FUSION_DISABLE_UPDATE_CHECK` | Set to `1` to turn off the daily npm version check and the dashboard's update banner. The check is already off in `local-only` mode |
+| `FUSION_ACTIVE_PRESET`, `FUSION_PRIVACY_MODE`, `FUSION_CLOUD_SPEND_OPT_IN`, `FUSION_MAX_COST_USD`, `FUSION_TIMEOUT_MS`, `FUSION_MIN_FREE_VRAM_MIB` | Override the matching `config.json` key. Most other top-level keys have a `FUSION_` variable too |
+| `FUSION_LLAMA_BASE_URL`, `FUSION_OLLAMA_BASE_URL` | Override the address of a local server |
+| `OPENAI_BASE_URL` | Overrides the OpenAI address when `FUSION_OPENAI_BASE_URL` is not set |
+| `FUSION_LEGACY_ENV_PATH` | Path to a legacy `.env` settings file (default `~/.gemini/config/fusion-bridge.env`). It is read only when `config.json` does not exist. API keys in it are ignored |
 | `FUSION_OFFLINE` | Set to `1` to disable non-loopback network calls and update checks |
 | `FUSION_DASHBOARD_HTML` | Override the HTML path served for `ui://fusion-bridge/dashboard.html` |

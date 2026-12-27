@@ -40,7 +40,7 @@
     </div>
 
     <div id="fb-panel-cursor" role="tabpanel" aria-labelledby="fb-tab-cursor" hidden>
-      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.cursor/mcp.json</code> (also reads <code>.mcp.json</code> or <code>~/.grok/config.toml</code>). Renders <code>ui://fusion-bridge/dashboard.html</code>.</p>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.cursor/mcp.json</code> (also reads <code>.mcp.json</code> or <code>~/.grok/config.toml</code>). Shows the dashboard if your version supports MCP Apps. If not, run <code>npx -y fusion-bridge@latest stats --session</code>.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-cursor" aria-label="Copy Cursor (Grok Build) MCP config">Copy</button>
@@ -58,7 +58,7 @@
     </div>
 
     <div id="fb-panel-windsurf" role="tabpanel" aria-labelledby="fb-tab-windsurf" hidden>
-      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.codeium/windsurf/mcp_config.json</code>. Renders <code>ui://fusion-bridge/dashboard.html</code>.</p>
+      <p style="font-size:0.875rem;margin:0 0 8px;">Add to <code>~/.codeium/windsurf/mcp_config.json</code>. Shows the dashboard if your version supports MCP Apps. If not, run <code>npx -y fusion-bridge@latest stats --session</code>.</p>
       <div class="fb-code-wrap">
         <span class="fb-copy-wrap">
           <button type="button" class="fb-copy-btn" data-fb-copy="fb-cfg-windsurf" aria-label="Copy Windsurf MCP config">Copy</button>
@@ -146,6 +146,7 @@ args = ["-y", "fusion-bridge@latest"]</code></pre></details>
   "max_escalations": 2
 }</code></pre>
     </div>
+    <p style="font-size:0.8125rem;margin:8px 0 0;">Save this as <code>~/.config/fusion-bridge/config.json</code>. The hybrid and cloud presets do not switch on a cloud provider by themselves. To add one, save the preset, set the provider's API key in your shell, and run <code>npx -y fusion-bridge@latest services enable openai</code>.</p>
   </div>
 </div>
 

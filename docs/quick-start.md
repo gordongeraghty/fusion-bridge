@@ -30,14 +30,14 @@ npx -y fusion-bridge@latest init --non-interactive --preset local-only
 Run the built-in self-test:
 
 ```bash
-# Full check (tests redaction, airlock, SSRF, JSON parser, and local endpoints)
+# Full check (config, redaction, airlock, SSRF, JSON parser, llama-models.ini, OpenCode config, and local endpoints)
 npx -y fusion-bridge@latest doctor
 
 # Air-gapped check (zero network calls)
 npx -y fusion-bridge@latest doctor --offline
 ```
 
-Look for `ok=true | PASS` at the top of the output.
+Look for `ok=true | PASS` at the top of the output. The full check fails if no local model server is running and no cloud provider is ready. In that case, start a server, or use the offline check to confirm the safety gates.
 
 ## Step 3: Add Fusion Bridge to your MCP host
 
@@ -114,13 +114,15 @@ npx -y fusion-bridge@latest init --host opencode --project
 }
 ```
 
+`init` writes `FUSION_LLAMA_URL`, but the server does not read it. If your `llama-server` uses another address, add `"FUSION_LLAMA_BASE_URL"` with that address to the same `environment` block, or set `base_url` in `config.json`.
+
 ## Step 4: Verify in your agent
 
 Restart your MCP host and ask your agent:
 
 > Check `fusion_status` and confirm my local GPU, active preset, and available models.
 
-You are done when `fusion_status` returns `privacy_mode: "local-only"`, `max_cost_usd: 0`, and your discovered hardware. After you run a few tasks, run `npx -y fusion-bridge@latest stats --all` to check your estimated savings.
+You are done when `fusion_status` returns `privacy_mode: "local-only"` (or the mode of the preset you chose) and your discovered hardware. The short reply leaves out `max_cost_usd` when it is `0`. Ask for `verbose: true` if you want to see it. After you run a few tasks, run `npx -y fusion-bridge@latest stats --all` to check your estimated savings.
 
 ## Step 5: Copy-paste starter prompts
 
@@ -150,7 +152,7 @@ Run fusion_critique on my staged diff across correctness and security lenses, th
 Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRouter ZDR in config.json while keeping max_cost_usd at 0.0.
 ```
 
-The telemetry dashboard (`ui://fusion-bridge/dashboard.html`) auto-refreshes every **10 seconds** (`Off`, `5s`, `10s`, `30s`) from the last hardware reading, so a refresh normally starts no GPU probe or other process while you work. Select **Refresh** to take a new reading. Buttons for presets, offloads, and critiques write a chat request that you review, and nothing is sent until you select **Send to chat**.
+Antigravity and other hosts that support MCP Apps can show the dashboard (`ui://fusion-bridge/dashboard.html`). It has four pages: **Today** (savings and latest runs), **Models & GPU**, **Runs & Critiques**, and **Safety & Policy**. It refreshes every **10 seconds** from the last hardware reading, so a refresh normally starts no GPU probe or other process while you work. To change this, open **Safety & Policy** and use **Refresh by itself** (`Off`, `Every 5s`, `Every 10s`, `Every 30s`). Select **Refresh** to take a new reading. The **Preset**, **Quick offload**, and **Critique** controls write a chat request that you review, and nothing is sent until you select **Send to chat**. See [Dashboard](dashboard.md).
 
 ## Next steps
 

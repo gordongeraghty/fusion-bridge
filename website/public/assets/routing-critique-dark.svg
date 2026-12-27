@@ -50,7 +50,7 @@
   <rect x="288" y="52" width="196" height="56" rx="6" fill="#111827"/>
   <rect x="288" y="52" width="196" height="56" rx="6" fill="#182235" stroke="#f3f4f6" stroke-width="1"/>
   <text x="386" y="76" fill="#f3f4f6" font-size="12" font-weight="700" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">Context-Floor &amp; Pack</text>
-  <text x="386" y="94" fill="#cbd5e1" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">drop lockfiles · check window</text>
+  <text x="386" y="94" fill="#cbd5e1" font-size="9" font-family="Arial, Helvetica, Verdana, sans-serif" text-anchor="middle">check window · trim if too big</text>
 
   <!-- Decision 1: Fits Fast Local? -->
   <polygon points="616,44 684,80 616,116 548,80" fill="#182235" stroke="#f3f4f6" stroke-width="1"/>

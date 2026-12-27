@@ -17,10 +17,11 @@ Fusion Bridge is an open-source, zero-dependency Model Context Protocol (MCP) ro
 
 ## 2. Data Stored Locally on Your Device
 
-Fusion Bridge writes configuration and operational state exclusively to your local filesystem under `~/.config/fusion-bridge/` across Windows, macOS, and Linux (overridable via `FUSION_CONFIG_DIR`), and optionally reads a legacy environment file at `~/.gemini/config/fusion-bridge.env` (overridable via `FUSION_LEGACY_ENV_PATH`):
+Fusion Bridge writes configuration and operational state to your local filesystem under `~/.config/fusion-bridge/` across Windows, macOS, and Linux (overridable via `FUSION_CONFIG_DIR`). `fusion-bridge init --host opencode` is different: it writes the OpenCode config at `~/.config/opencode/opencode.jsonc`, or `./opencode.jsonc` with `--project`. If only an `opencode.json` file exists there, it updates that file. It keeps a `.bak` copy of the file it replaces. Fusion Bridge also reads a legacy environment file, if you have one, at `~/.gemini/config/fusion-bridge.env` (overridable via `FUSION_LEGACY_ENV_PATH`). Files in the config folder:
 
 - `config.json`: Your configured model endpoints, routing thresholds, and budget caps. API keys should be referenced via environment variable names (such as `OPENAI_API_KEY`) rather than stored in plaintext.
-- `ledger.jsonl`: An append-only local audit log recording tool invocations, token counts, latency, model identifiers, and estimated USD cost so `fusion_status` and the local HTML dashboard can report spend and savings. Prompts and code snippets are not remotely synced.
+- `config.json.bak`: A copy of your previous `config.json`, if you had one. `fusion-bridge init` and `fusion-bridge services enable` or `disable` make it when they save a change.
+- `ledger.jsonl`: An append-only local audit log. `fusion_status`, `stats`, and the dashboard read it to report spend and savings. Each record holds details of one call, such as the time, session ID, tool, backend, model, token counts, file size, latency, estimated USD cost and savings, secret counts, error code, and a short label such as `delegate (4 file(s), text)`. It does not store prompts, code, file names, or answers. Fusion Bridge does not upload this file. `fusion_status` returns totals and recent call details from it to your MCP host.
 - `update-check.json` (optional cache): Stores the timestamp and latest version string from a periodic npm registry check (at most once every 24 hours when update checks are enabled).
 - `llama-server-<port>.lock` (temporary): Written while Fusion Bridge starts a local `llama-server`, so that two sessions do not start it twice. Holds a process ID, a random token, and an expiry time. It is removed when startup ends. A crash can leave it behind until the next start.
 - `gpu0.lease.lock` (temporary, opt-in): Written only when the opt-in `magnitude` backend is enabled (with `lease_guard` not set to `false`), to coordinate managed `llama-server` starts and Magnitude runs on GPU 0. Holds a process ID, a random token, and an expiry time. It is removed when the start or run ends. A crash can leave it behind until the next acquisition.
@@ -42,18 +43,23 @@ Outbound internet requests occur only under the following user-controlled condit
    - NVIDIA NIM (`https://integrate.api.nvidia.com`)
    - Any custom OpenAI-compatible HTTPS endpoint you explicitly configure and allowlist.
    Data sent to third-party model providers is governed by each provider's respective privacy policy and your API account data-retention settings.
-2. **npm Registry Version Check (`registry.npmjs.org`):** When running `fusion_status` or interactive CLI commands outside `local-only` or offline mode, Fusion Bridge may query `` `https://registry.npmjs.org/fusion-bridge/latest` `` at most once per 24 hours to notify you of security or protocol updates. No user data or telemetry is sent beyond a standard HTTP `GET` request. Set `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1` (or run in default `local-only` / `--offline` mode) to disable this check completely.
+2. **npm Registry Version Check (`registry.npmjs.org`):** When running `fusion_status` or `fusion-bridge status` outside `local-only` or offline mode, Fusion Bridge may query `` `https://registry.npmjs.org/fusion-bridge/latest` `` to notify you of security or protocol updates. After a successful check it does not ask again for 24 hours. If a check fails, the next status call, including a dashboard auto-refresh, tries again. No user data or telemetry is sent beyond a standard HTTP `GET` request. Set `FUSION_DISABLE_UPDATE_CHECK=1` or `FUSION_OFFLINE=1` (or run in default `local-only` / `--offline` mode) to disable this check completely.
+3. **HTTP Compute Adapters (Opt-In Only):** If you add an HTTP adapter and turn on `allow_adapters`, `fusion_dispatch` sends the job payload to the URL you set. `fusion_status` with `refresh: true`, `fusion-bridge status --refresh`, and `fusion-bridge doctor` also send that adapter a small readiness request. Requests to a remote URL stay blocked in `local-only` and offline mode.
+
+If you start Fusion Bridge with `npx -y fusion-bridge@latest`, npm itself can contact the npm registry to find the latest version. This happens before Fusion Bridge runs, so the settings above do not stop it. To avoid it, install the package once with `npm i -g fusion-bridge` and use the command `fusion-bridge` in your host config.
 
 ## 4. Built-In Security and Secret Redaction Controls
 
-Before any payload leaves Fusion Bridge toward a model endpoint or CLI adapter:
+Fusion Bridge cannot scan images for secrets. By default it does not send them to a cloud provider. It can send them if you mark the call `public`, set `allow_cloud_images: true`, or set `block_cloud_on_secret: false`.
+
+Before any text goes to a cloud provider, a compute adapter, or a model server on another machine (a model on your own loopback address, or an adapter you mark as `locality: "local"`, gets the original text unless you set `redact_always: true` in `config.json`):
 
 - **Layer-1 Secret Redaction (`src/safety/redact.mjs`):** Automatic pattern matching strips common API keys, bearer tokens, private keys, AWS credentials, and secret assignments before outbound dispatch.
-- **SSRF and Metadata Blocking (`src/safety/ssrf.mjs`):** Outbound requests validate DNS resolution and block cloud instance metadata ranges (`169.254.0.0/16` and `100.64.0.0/10`), unexpected private network hops, and unsafe cross-host redirects.
+- **SSRF and Metadata Blocking (`src/safety/ssrf.mjs`):** Outbound requests validate DNS resolution and block cloud instance metadata ranges (`169.254.0.0/16` and `100.64.0.0/10`), unexpected private network hops, and all HTTP redirects.
 
-## 5. Third-Party CLI Adapters (`fusion_dispatch`)
+## 5. Third-Party Compute Adapters (`fusion_dispatch`)
 
-`fusion_dispatch` is disabled and hidden from `tools/list` by default. It activates only if you explicitly enable an external local CLI adapter in your configuration, executing strictly within your configured local environment without shell interpolation (`shell: false`).
+`fusion_dispatch` is hidden from `tools/list` by default. It appears only after you add and enable a CLI or HTTP adapter in your configuration, and it runs only when `allow_adapters` is on. A CLI adapter is a program on your machine, started without a shell (`shell: false`). An HTTP adapter receives the job payload at the URL you set. What an adapter does with the data is up to that adapter.
 
 ## 6. Contact and Disclosures
 
