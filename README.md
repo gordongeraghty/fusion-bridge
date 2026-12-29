@@ -404,7 +404,10 @@ In `local-only` or `--offline` mode, `fusion-bridge` blocks all non-loopback net
 - [M8ven Trust Index listing](https://m8ven.ai/mcp/gordongeraghty/fusion-bridge)
 - [Grok Build Directory](https://grok-build.directory/plugins/fusion-bridge)
 - [mcpservers.org listing](https://mcpservers.org/servers/gordongeraghty/fusion-bridge)
+- [Serverdex listing](https://serverdex.io/server/io-github-gordongeraghty-fusion-bridge)
 
 [![Fusion Bridge MCP server quality and maintenance score on Glama](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge/badges/card.svg)](https://glama.ai/mcp/servers/gordongeraghty/fusion-bridge)
 
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/gordongeraghty/fusion-bridge)
+
+[![Fusion Bridge – listed on Serverdex](https://serverdex.io/brand/badge.svg)](https://serverdex.io/server/io-github-gordongeraghty-fusion-bridge?utm_source=badge)
