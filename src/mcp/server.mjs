@@ -16,6 +16,7 @@ import { createLedger } from "../observability/ledger.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { createContinuationStore } from "../router/continuation.mjs";
 import { createRequestQueue } from "../router/queue.mjs";
+import { hashToolsManifest } from "../safety/policy_lattice.mjs";
 import { runCritiqueTool } from "../tools/critique.mjs";
 import { runDelegateTool } from "../tools/delegate.mjs";
 import { runDispatchTool } from "../tools/dispatch.mjs";
@@ -498,6 +499,7 @@ export function createMcpServer(options = {}) {
       requestQueue,
       activeControllers,
       getClientInfo: () => clientInfo,
+      getToolsManifestHash: () => hashToolsManifest(getTools()),
     },
   };
 }
