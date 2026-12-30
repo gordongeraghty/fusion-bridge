@@ -2,7 +2,7 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
-## [Unreleased]
+## [2.5.1] - 2026-12-30
 
 ### Changed
 - Documentation now matches v2.5.0. A new [Dashboard guide](docs/dashboard.md) explains the four pages, the side-pane layout, the status labels, and the settings. The README pictures, the demo, and the social card show the current dashboard with example data.
