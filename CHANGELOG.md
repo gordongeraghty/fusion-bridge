@@ -14,6 +14,9 @@ All notable changes to `fusion-bridge` are documented in this file.
 - Secret redaction now removes OpenCode keys (`oc_...`) that appear on their own or in a sentence. Before, it removed them only next to a name such as `OPENCODE_API_KEY=`, in JSON, or after `Bearer`.
 - The dashboard's Cloud keys list no longer says "No key" for a provider whose `api_key_env` has a non-standard name, such as `GEMINI_FREE_API_KEY`. It also lists providers you added under your own name.
 - `fusion-bridge doctor` counts those providers as ready too.
+- Security: secret redaction now checks JSON and other escaped text more thoroughly, so it finds more keys, passwords and tokens before a request leaves your computer. Please update. Redaction matches known patterns, so no version can promise to find every secret.
+- Redacting text that contains JSON now keeps more of that JSON valid.
+- Redaction stays fast on very long repeated text.
 
 ## [2.5.0] - 2026-12-26
 

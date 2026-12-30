@@ -6,7 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { DEFAULT_CONFIG, STARTER_PRESETS } from "../src/contracts/config_schema.mjs";
+import { DEFAULT_CONFIG, STARTER_PRESETS, validateConfig } from "../src/contracts/config_schema.mjs";
+import { routeAndExecute } from "../src/router/capability_router.mjs";
 import { evaluateAirlock } from "../src/safety/airlock.mjs";
 import {
   sanitizeErrorBody,
@@ -1014,4 +1015,333 @@ test("loadGuardedFilePaths rejects TOCTOU inode swaps and ELOOP symlinks (CWE-36
     () => loadGuardedFilePaths([noteFile], { allowedRoots: [dir], baseDir: dir, fs: eloopFs }),
     (err) => err?.code === "PATH_GUARD_BLOCKED"
   );
+});
+
+test("redact.mjs: finds every key family right after an escape sequence", () => {
+  const keys = {
+    openai: tok("sk-", "proj-MockOpenAiSecretKey1234567890"),
+    anthropic: tok("sk-ant-", "api03-MockAnthropicKey1234567890"),
+    stripe: tok("sk_live_", "51MockStripeLiveKey1234567890"),
+    slack: tok("xoxb-", "1234567890-9876543210-AbCdEf123456"),
+    huggingface: tok("hf_", "AbCdEfGhIjKlMnOpQrStUvWxYz123456"),
+    github: tok("ghp_", "MockGitHubPersonalToken1234567890"),
+    githubPat: tok("github_pat_", "11AABBCC0123456789_MockFineGrainedPat"),
+    google: tok("AIza", "SyMockGoogleApiKey0123456789abcdef"),
+    googleAq: tok("AQ.", "MockGoogleKey0123456789abcdef"),
+    aws: tok("AKIA", "IOSFODNN7EXAMPLE"),
+    nvidia: tok("nvapi-", "SyntheticNvidiaNimKey0123456789abcd"),
+    groq: tok("gsk_", "SyntheticGroqApiKey0123456789abcd"),
+    opencode: tok("oc_", "sk_syntheticid1_syntheticOpenCodeKey0123456789ab"),
+    jwt: tok("eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiIxMjM0NTY3ODkwIn0.", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV"),
+    database: tok("postgres://", "svc:Pw987654@10.1.2.3:5432/app"),
+    bearer: tok("Bearer ", "opaqueBearerSessionToken9876543210"),
+  };
+  const escapes = [
+    "\\n", "\\r", "\\t", "\\b", "\\f", "\\v", "\\\\n", "\\u000a", "\\u0022", "\\x0a", "%0A",
+    "\x1b[32m", "\\u001b[0;1;31m",
+  ];
+  for (const [family, key] of Object.entries(keys)) {
+    const secret = family === "database" ? "Pw987654" : key.replace("Bearer ", "");
+    for (const escape of escapes) {
+      // A connection URI runs to the next space or quote, so give it one.
+      const tail = family === "database" ? " tail" : `${escape}tail`;
+      const res = redactSensitiveContent(`{"log":"start${escape}${key}${tail}"}`);
+      const label = `${family} after ${JSON.stringify(escape)}`;
+      assert.ok(!res.text.includes(secret), label);
+      assert.equal(res.secretDetected, true, label);
+      assert.ok(res.text.endsWith(`${tail}"}`), label);
+    }
+  }
+});
+
+test("redact.mjs: redacts assignments inside JSON-escaped text and keeps the JSON valid", () => {
+  const value = tok("hunter2", "hunter2X");
+  const cases = {
+    envLine: JSON.stringify({ f: `A=1\nDB_PASSWORD=${value}\nB=2` }),
+    envCrlf: JSON.stringify({ f: `A=1\r\nDB_PASSWORD=${value}\r\nB=2` }),
+    envSpaced: JSON.stringify({ f: `A=1\nDB_PASSWORD = ${value}\nB=2` }),
+    envBackslash: JSON.stringify({ f: `A=1\nDB_PASSWORD=ab\\n${value}\\\nB=2` }),
+    envQuote: JSON.stringify({ f: `A=1\nDB_PASSWORD=ab"${value}\nB=2` }),
+    afterTab: JSON.stringify({ f: `A=1\tDB_PASSWORD=${value}" B=2` }),
+    yaml: JSON.stringify({ f: `a: 1\n+DB_PASSWORD: ${value}\nB=2` }),
+    yamlDouble: JSON.stringify({ f: JSON.stringify({ g: `a: 1\nDB_PASSWORD: ${value}\nB=2` }) }),
+    lastLine: JSON.stringify({ f: `B=2\nDB_PASSWORD: ${value}` }),
+    nested: JSON.stringify({ f: JSON.stringify({ api_key: value, B: 2 }) }),
+    nestedPretty: JSON.stringify({ f: JSON.stringify({ api_key: value, B: 2 }, null, 2) }),
+    code: JSON.stringify({ f: `x\nmy_token = "${value}"\nB=2` }),
+    doubleNested: JSON.stringify({ f: JSON.stringify({ g: JSON.stringify({ api_key: value, B: 2 }) }) }),
+  };
+  for (const [label, input] of Object.entries(cases)) {
+    const res = redactSensitiveContent(input);
+    assert.ok(!res.text.includes(value), label);
+    assert.equal(res.secretDetected, true, label);
+    assert.doesNotThrow(() => JSON.parse(res.text), label);
+    if (label !== "lastLine") {
+      assert.ok(res.text.includes("2"), label);
+      assert.match(res.text, /B(=|\\*":\s*)2/, label);
+    }
+  }
+});
+
+test("redact.mjs: a key on a later escaped line does not hide the password before it", () => {
+  const value = tok("hunter2", "hunter2X");
+  const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
+  for (const input of [
+    `DB_PASSWORD=${value}\\n${key}`,
+    `DB_PASSWORD: ${value}\\n${key}`,
+    `{"f":"DB_PASSWORD=${value}%0A${key}"}`,
+    `{"password": "${value}\\n${key}"}`,
+  ]) {
+    const res = redactSensitiveContent(input);
+    assert.ok(!res.text.includes(value), input);
+    assert.ok(!res.text.includes(key), input);
+  }
+});
+
+test("redact.mjs: leaves ordinary text with backslashes and percent signs unchanged", () => {
+  for (const input of [
+    "C:\\\\new\\\\task_list",
+    "proc_sk_syntheticid1_x",
+    "const max_tokens = 4096;",
+    JSON.stringify({ code: "function add(a, b) {\n\tconst max_tokens = 10;\n\treturn a + b;\n}\n" }),
+    "https://example.com/a%20path/file%20name?q=%20x",
+  ]) {
+    const res = redactSensitiveContent(input);
+    assert.equal(res.text, input);
+    assert.equal(res.secretDetected, false, input);
+  }
+});
+
+test("router: a request with a JSON-escaped key never reaches a cloud backend", async () => {
+  const config = validateConfig({
+    active_preset: "budget-hybrid",
+    block_cloud_on_secret: true,
+    max_cost_usd: 0.5,
+  }).config;
+  let cloudCalls = 0;
+  const run = (content) =>
+    routeAndExecute(
+      { task: "Summarize this log", content, tier: "deep" },
+      {
+        config,
+        env: {},
+        candidates: [
+          {
+            candidate_id: "openai:deep",
+            backend_id: "openai",
+            model: "gpt-4.1-mini",
+            base_url: "https://api.openai.com/v1",
+            modalities: ["text"],
+            locality: "cloud",
+            cost_tier: "low",
+            tier: "deep",
+            context_window: 128000,
+            reachable: true,
+          },
+        ],
+        hardware: { gpuVendor: "cpu-only", gpu_count: 0, gpus: [] },
+        deps: {
+          callLlm: async (req) => {
+            cloudCalls += 1;
+            return { ok: true, model: req.model, text: "ok", usage: {} };
+          },
+        },
+      }
+    );
+
+  await run('{"log":"start\\nend"}');
+  assert.equal(cloudCalls, 1);
+
+  const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
+  await assert.rejects(
+    () => run(JSON.stringify({ log: `start\n${key}` })),
+    (err) => err?.code === "AIRLOCK_SECRET_DETECTED"
+  );
+  assert.equal(cloudCalls, 1);
+});
+
+// In these rows a written backslash-n is "\\n" and V is the secret.
+test("redact.mjs: hides quoted values, escaped lines and connection URIs, and keeps JSON valid", () => {
+  const V = tok("hunter2", "hunter2X");
+  const R = "[REDACTED_SECRET]";
+  const U = "[REDACTED_DB_URI]";
+  const uri = tok("postgres://", "svc:Pw987654@h/app");
+  const rows = [];
+  const row = (input, expected) => rows.push([input, expected]);
+  const json = (value) => JSON.stringify(value);
+
+  // Quoted values that span escaped lines, or follow an unquoted secret on the same line.
+  for (const q of ["'", "`"]) {
+    const doc = { f: `A=1\nDB_PASSWORD=${q}two words\n${V}${q}\nB=2` };
+    const out = { f: `A=1\nDB_PASSWORD=${q}${R}${q}\nB=2` };
+    row(json(doc), json(out));
+    row(json(json(doc)), json(json(out)));
+  }
+  row(`x\\nAUTH_TOKEN=abc123 api_key="${V}"\\nnext`, `x\\nAUTH_TOKEN=${R}"${R}"\\nnext`);
+  row(`start\\nTOKEN = login(password="${V}")\\nnext`, `start\\nTOKEN = ${R}"${R}")\\nnext`);
+  row(json({ f: `job1\tDB_PASSWORD=abc123\napi_key='${V}'\n` }), `{"f":"job1\\tDB_PASSWORD=${R}'${R}'\\n"}`);
+
+  // A less escaped line break ends the value.
+  row(
+    json({ content: "const s = 'Set:\\nAPI_KEY=your key';\nfunction one() {}\n", path: "a.js" }),
+    json({ content: `const s = 'Set:\\nAPI_KEY=${R}\nfunction one() {}\n`, path: "a.js" })
+  );
+
+  // Connection URIs: escaped slashes, nested JSON and a following quoted value.
+  for (const slashes of ["\\/\\/", "\\\\/\\\\/"]) {
+    row(`{"url":"${uri.replace("//", slashes)}","keep":1}`, `{"url":"${U}","keep":1}`);
+  }
+  // A URI runs to the next space or quote, so a password with a backslash in it stays hidden.
+  row(`a\\n${uri} next`, `a\\n${U} next`);
+  row(tok("redis://", ":ab\\ncd@h:6379", " next"), `${U} next`);
+  const nested = (url) => json({ f: json({ url, keep: 1 }) });
+  row(nested(uri), nested(U));
+  row(json({ g: nested(uri) }), json({ g: nested(U) }));
+  row(`start\\nredis://cache:6379,password="${V}"`, `start\\n${U}"${R}"`);
+
+  // The first line of a JSON string.
+  row(json({ log: `DB_PASSWORD: ${V}\n` }), json({ log: `DB_PASSWORD: ${R}\n` }));
+  row(json({ f: `  DB_PASSWORD = ${V}\nB=2` }), json({ f: `  DB_PASSWORD = ${R}\nB=2` }));
+  row(json({ f: json({ log: `DB_PASSWORD: ${V}\n` }) }), json({ f: json({ log: `DB_PASSWORD: ${R}\n` }) }));
+
+  // Other line breaks, indentation and names.
+  for (const br of ["\\r", "\\u000a", "\\x0a"]) {
+    row(`A=1${br}DB_PASSWORD: ${V}${br}B=2`, `A=1${br}DB_PASSWORD: ${R}${br}B=2`);
+  }
+  row(json({ f: `a:\n    DB_PASSWORD: ${V}\nb: 2` }), json({ f: `a:\n    DB_PASSWORD: ${R}\nb: 2` }));
+  for (const name of ["AUTH_TOKEN", "MY_SECRET", "API_KEY"]) {
+    row(json({ f: `A=1\n${name}=${V}\nB=2` }), json({ f: `A=1\n${name}=${R}\nB=2` }));
+  }
+
+  // Terminal codes, PowerShell escapes and nested percent codes.
+  const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
+  for (const escape of ["\x1b[0K", "`n", "`r", "`t", "%250A", "%2525250A"]) {
+    row(`a${escape}${key} b`, `a${escape}[REDACTED_TOKEN] b`);
+  }
+
+  // A name after a space keeps its older behaviour: the value runs on through written line breaks.
+  row(json({ f: `A=1\n\texport DB_PASSWORD=${V}\nB=2` }), json({ f: `A=1\n\texport DB_PASSWORD=${R}` }));
+
+  // Quote that turns out to be the outer string's own.
+  row(`{"f":"password=\\"${V}\\\\","g":2}`, `{"f":"password=\\"${R}","g":2}`);
+  row(`$password = "${V}\\"`, `$password = "${R}"`);
+  row(json(json({ f: `password="${V}\\` })), json(json({ f: `password="${R}` })));
+
+  for (const [input, expected] of rows) {
+    const res = redactSensitiveContent(input);
+    assert.equal(res.text, expected, input);
+    assert.equal(res.secretDetected, true, input);
+    if (input.startsWith("{")) {
+      assert.doesNotThrow(() => JSON.parse(res.text), input);
+    }
+  }
+});
+
+test("redact.mjs: does not report empty values or count a placeholder twice", () => {
+  for (const input of [
+    JSON.stringify({ f: "A=1\nDB_PASSWORD=\nNEXT_VALUE=1\n" }),
+    JSON.stringify({ log: "API_KEY: set this in your .env\n" }),
+    "a\\nDB_PASSWORD: [REDACTED_SECRET]\\nb",
+  ]) {
+    const res = redactSensitiveContent(input);
+    assert.equal(res.text, input);
+    assert.equal(res.redactionsApplied, 0, input);
+  }
+  const once = redactSensitiveContent(`a\\nDB_PASSWORD: ${tok("sk-", "proj-MockOpenAiSecretKey1234567890")}\\nb`);
+  assert.equal(once.redactionsApplied, 1);
+});
+
+// In these inputs JSON.stringify writes each tab and line break as two characters.
+test("redact.mjs: hides values with a written tab or line break around the sign or after Bearer", () => {
+  const V = tok("hunter2", "hunter2X");
+  const json = (value) => JSON.stringify(value);
+  const inputs = [];
+  for (const sign of ["=", ":"]) {
+    for (const gap of ["\t", " \t ", "\t\t"]) {
+      inputs.push(json({ f: `A=1\nDB_PASSWORD${gap}${sign} ${V}\nB=2` }));
+      inputs.push(json({ f: `DB_PASSWORD${gap}${sign}"${V}"` }));
+      inputs.push(json({ f: json({ g: `a\nDB_PASSWORD${gap}${sign} ${V}\nb` }) }));
+    }
+    for (const gap of ["\t", "\n", "\r\n", " \t "]) {
+      inputs.push(json({ f: `x = 1; password ${sign}${gap}"${V}"; y` }));
+      inputs.push(json({ f: `x = 1; api_key${sign}${gap}'${V}'; y` }));
+      inputs.push(json({ f: json({ g: `password${sign}${gap}"${V}"` }) }));
+    }
+  }
+  for (const gap of ["\t", " \t", "\t\t"]) {
+    inputs.push(json({ h: `Authorization: Bearer${gap}${V}abcdef` }));
+    inputs.push(json({ h: json({ a: `Bearer${gap}${V}abcdef` }) }));
+    inputs.push(`Bearer${json(gap).slice(1, -1)}${V}abcdef`);
+  }
+  for (const input of inputs) {
+    const res = redactSensitiveContent(input);
+    assert.ok(!res.text.includes(V), input);
+    assert.equal(res.secretDetected, true, input);
+    if (input.startsWith("{")) {
+      assert.doesNotThrow(() => JSON.parse(res.text), input);
+    }
+  }
+
+  // A Bearer token after a tab must not stop the earlier rules from hiding the rest of the line.
+  const line = redactSensitiveContent(`DB_PASSWORD=${V} Bearer\\t${tok("opaque", "SessionToken987654")}`);
+  assert.equal(line.text, "DB_PASSWORD=[REDACTED_SECRET]");
+});
+
+test("redact.mjs: keeps JSON valid when a quoted value ends at a quote inside the text", () => {
+  const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
+  for (const doc of [
+    { token_help: `Old key ${key} was in "settings" page`, next: 1 },
+    { f: JSON.stringify({ token_help: `Old key ${key} was in "settings" page`, next: 1 }) },
+  ]) {
+    const res = redactSensitiveContent(JSON.stringify(doc));
+    assert.ok(!res.text.includes(key), res.text);
+    assert.doesNotThrow(() => JSON.parse(res.text), res.text);
+  }
+
+  // The added backslash must not change where a later rule thinks the next value ends.
+  const next = JSON.stringify({ token_help: `Old key ${key} was in "API_KEY:abc123"hunter2hunter2X`, next: 1 });
+  assert.equal(
+    redactSensitiveContent(next).text,
+    '{"token_help":"[REDACTED_SECRET]\\"API_KEY:[REDACTED_SECRET]","next":1}'
+  );
+});
+
+test("redact.mjs: stays fast on long repeated names and still matches names of any length", () => {
+  for (const input of [
+    "tokentoken".repeat(6600),
+    `\\n${"TOKEN_TOKEN_".repeat(5500)}`,
+    `\n${"TOKEN_".repeat(11000)}`,
+    `"${"TOKEN_".repeat(11000)}`,
+  ]) {
+    const started = performance.now();
+    redactSensitiveContent(input);
+    // These take a few milliseconds. The limit leaves room for a slow or busy machine.
+    assert.ok(performance.now() - started < 1000, input.slice(0, 24));
+  }
+
+  // No length of name stops matching: a limit would leave the value of a longer name in view.
+  const V = tok("hunter2", "hunter2X");
+  const upper = `${"A_".repeat(500)}TOKEN${"_B".repeat(500)}`;
+  const lower = `${"a".repeat(2000)}password${"b".repeat(2000)}`;
+  for (const input of [`x\\n${upper}: ${V}`, `${upper}=${V}`, `${lower} = "${V}"`]) {
+    assert.ok(!redactSensitiveContent(input).text.includes(V), input.slice(-60));
+  }
+});
+
+// Every repeat leaves a closing backslash to add at the end, which once took time growing with the
+// square of the size.
+test("redact.mjs: stays fast when many quoted values need closing backslashes", () => {
+  const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
+  for (const unit of [
+    `token="${tok("hf_", "abcdefghijkl")} \\" `,
+    `${JSON.stringify({ token_a: `old ${key} in "q" ok` })},`,
+    `${JSON.stringify(JSON.stringify({ token_a: `old ${key} in "q" ok` }))},`,
+  ]) {
+    const input = unit.repeat(Math.ceil(500000 / unit.length));
+    const started = performance.now();
+    const res = redactSensitiveContent(input);
+    // These take well under 200 ms. The quadratic code took seconds.
+    assert.ok(performance.now() - started < 1000, unit);
+    assert.ok(!res.text.includes(key), unit);
+  }
 });
