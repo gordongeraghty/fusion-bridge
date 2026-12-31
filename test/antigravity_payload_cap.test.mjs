@@ -18,7 +18,7 @@ import { verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
 import { redactSensitiveContent } from "../src/safety/redact.mjs";
 
 function makeTempDir(prefix = "fusion-payload-cap-") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 function makeRng(seed) {
@@ -448,7 +448,13 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
       assert.equal(parsed.route_tier, "fast");
       assert.equal(parsed.verification_needed, true);
       assert.ok(typeof parsed.spillover_path === "string" && fs.existsSync(parsed.spillover_path));
-      assert.ok(parsed.spillover_path.startsWith(spillDir));
+      const realSpillDir = fs.realpathSync.native(spillDir);
+      const realSpillPath = fs.realpathSync.native(parsed.spillover_path);
+      const relSpill = path.relative(realSpillDir, realSpillPath);
+      assert.ok(
+        relSpill.length > 0 && !relSpill.startsWith("..") && !path.isAbsolute(relSpill),
+        `Expected spillover_path "${realSpillPath}" inside "${realSpillDir}"`
+      );
 
       const diskBody = fs.readFileSync(parsed.spillover_path, "utf8");
       assert.equal(diskBody.includes(openAiKey), false);
