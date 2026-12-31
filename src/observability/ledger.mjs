@@ -335,8 +335,40 @@ export function createLedger(options = {}) {
     return entries;
   }
 
+  function recordProofReceipt(receipt) {
+    if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) {
+      return null;
+    }
+    const entry = {
+      kind: "vericoding_proof_receipt",
+      ts: receipt.timestamp_utc || new Date().toISOString(),
+      receipt,
+    };
+    try {
+      fsImpl.mkdirSync(path.dirname(ledgerPath), { recursive: true });
+      fsImpl.appendFileSync(ledgerPath, `${JSON.stringify(entry)}\n`, "utf8");
+    } catch {
+      // Observability persistence must never crash request handling
+    }
+    return entry;
+  }
+
+  function readProofReceipts({ limit = 500 } = {}) {
+    const matches = readEntries({ limit: 0 })
+      .filter((entry) => entry && entry.kind === "vericoding_proof_receipt" && entry.receipt)
+      .map((entry) => entry.receipt);
+    return limit > 0 && matches.length > limit ? matches.slice(matches.length - limit) : matches;
+  }
+
+  function readCallEntries({ limit = 5000 } = {}) {
+    const calls = readEntries({ limit: 0 }).filter(
+      (entry) => entry?.kind !== "vericoding_proof_receipt"
+    );
+    return limit > 0 && calls.length > limit ? calls.slice(calls.length - limit) : calls;
+  }
+
   function getScorecard({ now = Date.now(), limit = 5000 } = {}) {
-    const entries = readEntries({ limit });
+    const entries = readCallEntries({ limit });
     let totalCalls = 0;
     let succeededCalls = 0;
     let localCalls = 0;
@@ -442,7 +474,7 @@ export function createLedger(options = {}) {
   }
 
   function getLatestSessionId({ limit = 5000 } = {}) {
-    const entries = readEntries({ limit });
+    const entries = readCallEntries({ limit });
     for (let i = entries.length - 1; i >= 0; i -= 1) {
       const sid = entries[i]?.session_id;
       if (typeof sid === "string" && sid.length > 0) {
@@ -466,7 +498,7 @@ export function createLedger(options = {}) {
     maxRecentTasks = 25,
     compactTasks = false,
   } = {}) {
-    const allEntries = readEntries({ limit });
+    const allEntries = readCallEntries({ limit });
 
     const maxAgeMs =
       typeof days === "number" && Number.isFinite(days) && days > 0 ? days * 86_400_000 : null;
@@ -734,7 +766,7 @@ export function createLedger(options = {}) {
     for (let i = days - 1; i >= 0; i -= 1) {
       rows.push({ start: midnight(i), end: midnight(i - 1), entries: [] });
     }
-    for (const entry of readEntries()) {
+    for (const entry of readCallEntries()) {
       const ts = Date.parse(entry.ts || "");
       rows.find((r) => ts >= r.start && ts < r.end)?.entries.push(entry);
     }
@@ -754,6 +786,8 @@ export function createLedger(options = {}) {
     ledgerPath,
     getDailyStats,
     recordEvent,
+    recordProofReceipt,
+    readProofReceipts,
     isCircuitOpen,
     isModelCooledDown,
     getModelReliability,

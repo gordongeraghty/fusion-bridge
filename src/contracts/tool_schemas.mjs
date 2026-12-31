@@ -25,6 +25,8 @@ export const CRITIQUE_VERDICTS = Object.freeze([
   "REFUTED",
 ]);
 
+export const CRITIQUE_MODES = Object.freeze(["standard", "claimcheck"]);
+
 const ROUTING_TIERS = Object.freeze(["auto", "fast", "deep", "frontier"]);
 const CRITIQUE_TARGETS = Object.freeze(["auto", "local", "cloud", "both"]);
 const DELEGATE_MODALITIES = Object.freeze(["text", "image"]);
@@ -387,6 +389,9 @@ export const TOOLS = deepFreeze([
         items: { type: "object", description: "Structured critique finding." },
       },
       truncated: { type: "boolean", description: "True if a critic model stopped at the output token limit (finish_reason=length)." },
+      mode: { type: "string", enum: [...CRITIQUE_MODES], description: "Critique mode executed (standard or claimcheck)." },
+      claimcheck: { type: "object", description: "Two-call blind ClaimCheck back-translation and semantic judge result." },
+      proof_receipt: { type: "object", description: "Tamper-evident vericoding-receipt.v1 proof receipt." },
       per_critic: {
         type: "array",
         description: "Result from each reviewer pool.",
@@ -477,6 +482,26 @@ export const TOOLS = deepFreeze([
           type: "boolean",
           description:
             "If true, a malformed or unparseable review causes a retry on a stronger tier. Default false.",
+        },
+        mode: {
+          type: "string",
+          enum: [...CRITIQUE_MODES],
+          description:
+            "Review mode. standard (default): adversarial multi-lens critique. claimcheck: two-call blind specification back-translation and semantic judge.",
+        },
+        spec_path: {
+          type: "string",
+          minLength: 1,
+          maxLength: 4096,
+          description:
+            "Optional repository-relative path to a frozen specification file verified against git HEAD before critique.",
+        },
+        requirement_text: {
+          type: "string",
+          minLength: 1,
+          maxLength: 500000,
+          description:
+            "Original human requirement text for claimcheck mode. Withheld from Call 1 informalizer and passed only to Call 2 semantic judge.",
         },
       },
     },
@@ -780,6 +805,16 @@ export function validateToolArguments(toolName, args = {}) {
     const hasFiles = Array.isArray(args.file_paths) && args.file_paths.length > 0;
     if (!hasContent && !hasFiles) {
       errors.push("$.content: either non-empty content or non-empty file_paths is required.");
+    }
+    if (typeof args.spec_path === "string" && args.spec_path.trim().length === 0) {
+      errors.push("$.spec_path: spec_path must not be whitespace-only.");
+    }
+    if (args.mode === "claimcheck") {
+      const hasReq =
+        typeof args.requirement_text === "string" && args.requirement_text.trim().length > 0;
+      if (!hasReq) {
+        errors.push("$.requirement_text: non-empty requirement_text is required when mode is claimcheck.");
+      }
     }
   }
   return {

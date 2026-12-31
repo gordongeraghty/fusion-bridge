@@ -3,8 +3,17 @@ import {
   CRITIQUE_VERDICTS,
   REFUTATION_LENSES,
 } from "../contracts/tool_schemas.mjs";
-import { routeAndExecute } from "../router/capability_router.mjs";
+import { isMuseGlimmerModel, routeAndExecute } from "../router/capability_router.mjs";
+import { createProofReceipt } from "../observability/proof_receipt.mjs";
 import { loadGuardedFilePaths } from "../safety/path_guard.mjs";
+import {
+  buildClaimCheckInformalizerMessages,
+  buildClaimCheckJudgeMessages,
+  parseClaimCheckJudgeOutput,
+  sanitizeCleanRoomText,
+  sha256Buffer,
+  verifyFrozenSpecHash,
+} from "../safety/vericoding_sanitizer.mjs";
 
 const LENS_INSTRUCTIONS = {
   correctness:
@@ -734,6 +743,280 @@ async function runSinglePoolCritique({
   };
 }
 
+async function runClaimCheckCritique({
+  content,
+  requirementText,
+  specPath = "",
+  specCheck = null,
+  lenses,
+  target,
+  tier,
+  confidentiality,
+  escalate,
+  filePathsCount = 0,
+  filePaths = [],
+  offloadedFileBytes = 0,
+  forceSecretDetected = false,
+  startedAt,
+  runtime,
+}) {
+  const cleanFormal = sanitizeCleanRoomText(specCheck ? specCheck.specText : content);
+  const trimmedReq = typeof requirementText === "string" ? requirementText.trim() : "";
+  if (!trimmedReq) {
+    return {
+      ok: false,
+      code: "MISSING_REQUIREMENT_TEXT",
+      error: "Non-empty requirement_text is required when mode is claimcheck.",
+      provenance: buildProvenanceEnvelope({
+        backend_used: "none",
+        model_used: "none",
+        locality: "local",
+        tier,
+        latency_ms: Date.now() - startedAt,
+      }),
+    };
+  }
+  const call1Messages = buildClaimCheckInformalizerMessages(cleanFormal);
+  const poolLocality = target === "both" ? "local" : target;
+
+  // Call 1: Blind Informalizer sees ONLY the sanitized formal contract/assertions (no requirement_text, no context).
+  const call1Res = await routeAndExecute(
+    {
+      toolName: "fusion_critique",
+      systemPrompt: call1Messages[0].content,
+      task: "Translate the formal contract or assertion block literally into plain English.",
+      content: call1Messages[1].content,
+      context: "",
+      modality: "text",
+      tier: "fast",
+      confidentiality,
+      escalate: Boolean(escalate),
+      targetLocality: poolLocality,
+      responseFormat: "text",
+      filePathsCount,
+      filePaths,
+      offloadedFileBytes,
+      taskLabel: "claimcheck:informalizer",
+      lenses,
+      forceSecretDetected,
+      signal: runtime.signal,
+      onProgress: runtime.onProgress,
+      shouldEscalate: (res) => {
+        if (res.finishReason === "length") {
+          return { escalate: true, reason: "ClaimCheck informalizer output was truncated." };
+        }
+        if (!String(res.text || "").trim()) {
+          return { escalate: true, reason: "ClaimCheck informalizer returned empty text." };
+        }
+        return { escalate: false };
+      },
+    },
+    runtime
+  );
+
+  // Call 2: Blind Semantic Judge sees ONLY requirement_text + Call 1 plain-English output (no raw code/syntax).
+  const call2Messages = buildClaimCheckJudgeMessages(trimmedReq, call1Res.text);
+  const preferMuseGlimmer =
+    (poolLocality === "auto" || poolLocality === "local") &&
+    (tier === "auto" || tier === "deep");
+  const glimmerCandidate =
+    preferMuseGlimmer && Array.isArray(runtime.candidates)
+      ? runtime.candidates.find(
+          (c) =>
+            c &&
+            c.locality === "local" &&
+            c.reachable !== false &&
+            isMuseGlimmerModel(c.model)
+        )
+      : null;
+
+  const call1Cost = Number(call1Res.estimated_cost_usd ?? 0);
+  const maxCostRemaining =
+    typeof runtime.config?.max_cost_usd === "number" && runtime.config.max_cost_usd > 0
+      ? Math.max(0, Number((runtime.config.max_cost_usd - call1Cost).toFixed(6)))
+      : undefined;
+
+  const call2Res = await routeAndExecute(
+    {
+      toolName: "fusion_critique",
+      systemPrompt: call2Messages[0].content,
+      task: "Compare ORIGINAL_REQUIREMENT against BLIND_BACK_TRANSLATION and return strict JSON.",
+      content: call2Messages[1].content,
+      context: "",
+      modality: "text",
+      tier: !tier || tier === "auto" ? "deep" : tier,
+      confidentiality,
+      escalate: Boolean(escalate),
+      targetLocality: poolLocality,
+      ...(maxCostRemaining !== undefined ? { maxCostUsd: maxCostRemaining } : {}),
+      ...(glimmerCandidate
+        ? { backendId: glimmerCandidate.backend_id, modelOverride: glimmerCandidate.model }
+        : {}),
+      ...(preferMuseGlimmer
+        ? { preferMuseGlimmer: true, avoidModel: call1Res.model_used || "" }
+        : {}),
+      responseFormat: "json",
+      taskLabel: "claimcheck:judge",
+      lenses,
+      forceSecretDetected: Boolean(forceSecretDetected || call1Res.secret_detected),
+      signal: runtime.signal,
+      onProgress: runtime.onProgress,
+      shouldEscalate: (res) => {
+        if (res.finishReason === "length") {
+          return { escalate: true, reason: "ClaimCheck judge output was truncated." };
+        }
+        const check = parseClaimCheckJudgeOutput(res.text);
+        if (!check.valid) {
+          return { escalate: true, reason: `Malformed ClaimCheck judge JSON: ${check.reason}` };
+        }
+        return { escalate: false };
+      },
+    },
+    runtime
+  );
+
+  const parsedJudge = parseClaimCheckJudgeOutput(call2Res.text);
+  let verdict = "VERIFIED_WITH_CAVEATS";
+  let summary = "";
+  let findings = [];
+  let claimCheckVerdict = "PARSE_ERROR";
+  let defectClass = "NONE";
+  let discrepancy = "";
+
+  if (!parsedJudge.valid) {
+    summary = `ClaimCheck judge returned non-conforming JSON (${parsedJudge.reason}); manual review required.`;
+    findings = [
+      {
+        severity: "P1",
+        lens: "correctness",
+        location: "claimcheck-judge",
+        claim: "Malformed ClaimCheck judge JSON",
+        evidence: String(call2Res.text || "").slice(0, 400),
+        patch_guidance: "Re-run ClaimCheck judge with a deeper tier.",
+      },
+    ];
+  } else {
+    claimCheckVerdict = parsedJudge.parsed.verdict;
+    defectClass = parsedJudge.parsed.defect_class;
+    discrepancy = parsedJudge.parsed.discrepancy;
+    if (claimCheckVerdict === "CONFIRMED") {
+      verdict = "VERIFIED";
+      summary = discrepancy || "Blind ClaimCheck back-translation matches the original requirement.";
+      findings = [];
+    } else {
+      verdict = "REFUTED";
+      summary = `ClaimCheck disputed specification (${defectClass}): ${discrepancy}`;
+      findings = [
+        {
+          severity: "P0",
+          lens: "correctness",
+          location: specPath || "specification",
+          claim: defectClass,
+          evidence: discrepancy || "Specification back-translation diverges from original requirement.",
+          patch_guidance:
+            "Align formal specification postconditions with ORIGINAL_REQUIREMENT before implementation.",
+        },
+      ];
+    }
+  }
+
+  const totalCost = Number(
+    ((call1Res.estimated_cost_usd ?? 0) + (call2Res.estimated_cost_usd ?? 0)).toFixed(6)
+  );
+  const totalRedactions = Math.max(
+    call1Res.redactions_applied ?? 0,
+    call2Res.redactions_applied ?? 0
+  );
+  const anySecret = Boolean(
+    forceSecretDetected || call1Res.secret_detected || call2Res.secret_detected
+  );
+  const combinedChain = [
+    ...(call1Res.escalation_chain || []),
+    ...(call2Res.escalation_chain || []),
+  ];
+  const anyTruncated = Boolean(call1Res.truncated || call2Res.truncated);
+
+  const provenance = buildProvenanceEnvelope({
+    backend_used: `${call1Res.backend_used}+${call2Res.backend_used}`,
+    model_used: `${call1Res.model_used}+${call2Res.model_used}`,
+    locality: call1Res.locality === call2Res.locality ? call1Res.locality : "hybrid",
+    tier: call2Res.tier,
+    escalated: Boolean(call1Res.escalated || call2Res.escalated),
+    escalation_chain: combinedChain,
+    redactions_applied: totalRedactions,
+    secret_detected: anySecret,
+    estimated_cost_usd: totalCost,
+    latency_ms: Date.now() - startedAt,
+    routing_reason: call2Res.routing_reason || call1Res.routing_reason,
+  });
+
+  const diffSha256 = sha256Buffer(Buffer.from(cleanFormal, "utf8"));
+  const resolvedSpecSha = specCheck ? specCheck.specSha256 : "0".repeat(64);
+  const proofReceipt = createProofReceipt({
+    gitHead: typeof runtime.gitHead === "string" && runtime.gitHead.trim() ? runtime.gitHead.trim() : "UNRESOLVED",
+    specPath: specPath || "inline-content",
+    specSha256: resolvedSpecSha,
+    diffSha256,
+    surfaceA: runtime.surfaceResults?.surfaceA ?? "NOT_RUN",
+    surfaceB: runtime.surfaceResults?.surfaceB ?? "NOT_RUN",
+    surfaceC: runtime.surfaceResults?.surfaceC ?? "PENDING",
+    claimCheckVerdict,
+    informalizerModelId: call1Res.model_used || "",
+    criticModelId: call2Res.model_used || "",
+    humanFidelitySignoff: "PENDING_HUMAN",
+    hmacSecret: typeof runtime.receiptHmacSecret === "string" ? runtime.receiptHmacSecret : "",
+  });
+  if (runtime.ledger && typeof runtime.ledger.recordProofReceipt === "function") {
+    runtime.ledger.recordProofReceipt(proofReceipt);
+  }
+
+  return {
+    ok: true,
+    mode: "claimcheck",
+    verdict,
+    agreement: "single",
+    summary,
+    lenses,
+    findings,
+    ...(anyTruncated ? { truncated: true } : {}),
+    ...(call2Res.routing_reason ? { routing_reason: call2Res.routing_reason } : {}),
+    claimcheck: {
+      verdict: claimCheckVerdict,
+      defect_class: defectClass,
+      discrepancy,
+      blind_back_translation: call1Res.text,
+      informalizer_model: call1Res.model_used,
+      judge_model: call2Res.model_used,
+      diff_sha256: diffSha256,
+      ...(specCheck ? { spec_sha256: specCheck.specSha256 } : {}),
+    },
+    proof_receipt: proofReceipt,
+    per_critic: [
+      {
+        ok: true,
+        role: "informalizer",
+        backend_used: call1Res.backend_used,
+        model_used: call1Res.model_used,
+        locality: call1Res.locality,
+        tier: call1Res.tier,
+      },
+      {
+        ok: true,
+        role: "judge",
+        backend_used: call2Res.backend_used,
+        model_used: call2Res.model_used,
+        locality: call2Res.locality,
+        tier: call2Res.tier,
+        verdict,
+        summary,
+        findings_count: findings.length,
+        parse_fallback: !parsedJudge.valid,
+      },
+    ],
+    provenance,
+  };
+}
+
 export async function runCritiqueTool(args = {}, runtime = {}) {
   const explicitConfidentiality = Object.hasOwn(args, "confidentiality") && args.confidentiality !== undefined;
   const {
@@ -746,6 +1029,9 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     tier = "deep",
     confidentiality = "internal",
     escalate = false,
+    mode = "standard",
+    spec_path = "",
+    requirement_text = "",
     geminiCacheControlMode = null,
   } = args;
 
@@ -768,6 +1054,49 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     Array.isArray(rawLenses) && rawLenses.length > 0 ? rawLenses : ["correctness", "security"];
 
   const startedAt = Date.now();
+
+  let specCheck = null;
+  if (typeof spec_path === "string" && spec_path.trim().length > 0) {
+    specCheck = verifyFrozenSpecHash(
+      runtime.repoRoot || runtime.pathGuardOptions?.baseDir || process.cwd(),
+      spec_path.trim()
+    );
+    if (!specCheck.ok) {
+      return {
+        ok: false,
+        code: specCheck.error_code,
+        error: `Frozen specification check failed (${specCheck.error_code}) for "${spec_path}".`,
+        provenance: buildProvenanceEnvelope({
+          backend_used: "none",
+          model_used: "none",
+          locality: "local",
+          tier,
+          latency_ms: Date.now() - startedAt,
+        }),
+      };
+    }
+  }
+
+  if (mode === "claimcheck") {
+    return runClaimCheckCritique({
+      content: effectiveContent,
+      requirementText: requirement_text,
+      specPath: typeof spec_path === "string" ? spec_path.trim() : "",
+      specCheck,
+      lenses,
+      target,
+      tier,
+      confidentiality: effectiveConfidentiality,
+      escalate,
+      filePathsCount: offloaded.loadedFiles.length,
+      filePaths: file_paths,
+      offloadedFileBytes: offloaded.totalBytes,
+      forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
+      startedAt,
+      runtime,
+    });
+  }
+
   const pools = target === "both" ? ["local", "cloud"] : [target];
 
   const taskLabel =

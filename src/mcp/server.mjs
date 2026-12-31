@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import readline from "node:readline";
@@ -16,6 +17,7 @@ import { createLedger } from "../observability/ledger.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { createContinuationStore } from "../router/continuation.mjs";
 import { createRequestQueue } from "../router/queue.mjs";
+import { createInFlightLedger, hashToolsManifest } from "../safety/policy_lattice.mjs";
 import { runCritiqueTool } from "../tools/critique.mjs";
 import { runDelegateTool } from "../tools/delegate.mjs";
 import { runDispatchTool } from "../tools/dispatch.mjs";
@@ -85,6 +87,26 @@ function sanitizeClientInfo(raw) {
   };
 }
 
+const GIT_HEAD_RE = /^[0-9a-f]{40}$/i;
+
+function resolveImmutableGitHead(repoRoot) {
+  if (typeof repoRoot !== "string" || !repoRoot.trim()) {
+    return "UNRESOLVED";
+  }
+  try {
+    const res = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
+      cwd: repoRoot,
+      shell: false,
+      encoding: "utf8",
+      timeout: 2000,
+    });
+    const sha = res.status === 0 ? String(res.stdout || "").trim() : "";
+    return GIT_HEAD_RE.test(sha) ? sha : "UNRESOLVED";
+  } catch {
+    return "UNRESOLVED";
+  }
+}
+
 /**
  * Creates a testable MCP JSON-RPC protocol handler with strict schema validation,
  * cancellation propagation, progress notifications, bounded concurrency, and provenance envelopes.
@@ -99,6 +121,17 @@ export function createMcpServer(options = {}) {
       : () => (staticConfig ? staticConfig : loadConfig({ env, configPath }));
 
   const ledger = options.ledger || createLedger({ env, configDir: options.configDir });
+  const inFlightLedger = options.inFlightLedger || createInFlightLedger();
+  const pathGuardOptions = options.pathGuardOptions || null;
+  const repoRoot = options.repoRoot || pathGuardOptions?.baseDir || process.cwd();
+  const gitHead =
+    typeof options.gitHead === "string" && GIT_HEAD_RE.test(options.gitHead.trim())
+      ? options.gitHead.trim()
+      : resolveImmutableGitHead(repoRoot);
+  const receiptHmacSecret =
+    (typeof options.receiptHmacSecret === "string" && options.receiptHmacSecret.trim()) ||
+    (typeof env?.FUSION_RECEIPT_HMAC_SECRET === "string" && env.FUSION_RECEIPT_HMAC_SECRET.trim()) ||
+    crypto.randomBytes(32).toString("hex");
   const localManager = options.localManager || defaultLocalManager;
   const continuationStore = options.continuationStore || createContinuationStore();
   const sessionId = options.sessionId || `sess_${crypto.randomBytes(6).toString("hex")}`;
@@ -131,6 +164,10 @@ export function createMcpServer(options = {}) {
     return {
       config,
       ledger,
+      inFlightLedger,
+      repoRoot,
+      gitHead,
+      receiptHmacSecret,
       localManager,
       continuationStore,
       sessionId,
@@ -139,6 +176,7 @@ export function createMcpServer(options = {}) {
       signal,
       onProgress,
       deps,
+      ...(pathGuardOptions ? { pathGuardOptions } : {}),
       ...(candidates ? { candidates } : {}),
       ...(hardware ? { hardware } : {}),
       ...(discoveredEndpoints ? { discoveredEndpoints } : {}),
@@ -494,10 +532,14 @@ export function createMcpServer(options = {}) {
     context: {
       sessionId,
       ledger,
+      inFlightLedger,
+      repoRoot,
+      gitHead,
       localManager,
       requestQueue,
       activeControllers,
       getClientInfo: () => clientInfo,
+      getToolsManifestHash: () => hashToolsManifest(getTools()),
     },
   };
 }
