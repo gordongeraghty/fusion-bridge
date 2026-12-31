@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { verifyFrozenSpecHash } from "../src/safety/vericoding_sanitizer.mjs";
@@ -119,7 +120,56 @@ test("on Windows, the command line never runs a program from the current folder"
       { cwd: dir, env, encoding: "utf8" }
     ).stdout.trim();
   assert.equal(run(""), "it ran", "the stand-in must work, or this test proves nothing");
-  assert.equal(run(`await import(${JSON.stringify(new URL("../bin/fusion-bridge.mjs", import.meta.url).href)});`), "ENOENT");
+  // Node 18 and 20 do not know the variable that the command line sets, so there it can stop nothing.
+  // The next test covers every version.
+  const obeyed = run('process.env.NoDefaultCurrentDirectoryInExePath = "1";') === "ENOENT";
+  if (Number(process.versions.node.split(".")[0]) >= 22) assert.ok(obeyed, "Node 22 and newer obey the variable");
+  const withCli = run(`await import(${JSON.stringify(new URL("../bin/fusion-bridge.mjs", import.meta.url).href)});`);
+  assert.equal(withCli, obeyed ? "ENOENT" : "it ran");
+});
+
+test("no command starts a program by its name or from the project", (t) => {
+  const root = tempDir(t);
+  const project = path.join(root, "project");
+  fs.mkdirSync(project);
+  const log = path.join(root, "started.txt");
+  const note = path.join(root, "note.cjs");
+  // Loaded into the real command line first. It writes down what each start call is given.
+  fs.writeFileSync(note, `
+    const childProcess = require("node:child_process");
+    const { appendFileSync } = require("node:fs");
+    const { promisify } = require("node:util");
+    // With a shell, the text could name any program.
+    const usesShell = (rest) => rest.some((part) => part && !Array.isArray(part) && part.shell);
+    const seen = (name, file, rest) => appendFileSync(${JSON.stringify(log)}, (/^exec(Sync)?$/.test(name) || usesShell(rest) ? "a shell: " : "") + file + "\\n");
+    for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]) {
+      const real = childProcess[name];
+      const wrapped = (file, ...rest) => (seen(name, file, rest), real(file, ...rest));
+      if (real[promisify.custom]) wrapped[promisify.custom] = (file, ...rest) => (seen(name, file, rest), real[promisify.custom](file, ...rest));
+      childProcess[name] = wrapped;
+    }
+    require("node:module").syncBuiltinESMExports();
+  `);
+  const cli = fileURLToPath(new URL("../bin/fusion-bridge.mjs", import.meta.url));
+  // None of the settings of the person who runs the tests: they could name an adapter or a remote model.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^FUSION_/i.test(name)));
+  Object.assign(env, {
+    FUSION_CONFIG_DIR: path.join(root, "config"),
+    FUSION_LEGACY_ENV_PATH: path.join(root, "none.env"),
+    FUSION_DISABLE_UPDATE_CHECK: "1",
+  });
+  const init = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "fusion_status", arguments: { refresh: true } } });
+  for (const args of [["status", "--json", "--refresh"], ["doctor"], ["init", "--dry-run", "--non-interactive"], ["serve"]]) {
+    fs.writeFileSync(log, "");
+    const child = spawnSync(process.execPath, ["--require", note, cli, ...args], { cwd: project, env, encoding: "utf8", input: `${init}\n`, timeout: 90000 });
+    assert.equal(child.error, undefined, args[0]);
+    const seen = fs.readFileSync(log, "utf8").split("\n").filter(Boolean);
+    if (isWin) assert.ok(seen.length > 0, `${args[0]} started nothing, so this proves nothing`);
+    for (const file of seen) {
+      assert.ok(path.isAbsolute(file), `${args[0]} started by name: ${file}`);
+      assert.ok(path.relative(project, file).startsWith("..") || path.isAbsolute(path.relative(project, file)), `${args[0]} started from the project: ${file}`);
+    }
+  }
 });
 
 // Puts a harmless program under a given name. On Windows it is a copy of a real one.

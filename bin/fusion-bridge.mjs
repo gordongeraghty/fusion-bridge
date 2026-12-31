@@ -16,7 +16,8 @@ import { isOfflineMode } from "../src/safety/offline.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
 
 // The current folder is the user's project. Without this, Windows looks there before PATH for every program
-// that is started by name, such as nvidia-smi and powershell.
+// that is started by name. Node 22 and newer obey it, 18 and 20 do not. So it is only a second guard:
+// src/safety/find_program.mjs looks up every program named without a folder, and starts it by its full path.
 if (process.platform === "win32") {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
 }
