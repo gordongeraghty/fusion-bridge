@@ -679,3 +679,168 @@ test("createMcpServer without runtime.candidates selects Muse Glimmer judge even
   assert.equal(isMuseGlimmerModel(payload.claimcheck.judge_model), true);
   assert.equal(payload.proof_receipt.models.judge, "muse-glimmer-30b-iq2_s");
 });
+
+test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outside no-Qwen repos, blocks Qwen for research_projects, and keeps gemma4 for images", async () => {
+  const cfg = validateConfig({
+    active_preset: "local-only",
+    local_backends: [
+      {
+        id: "llama-server",
+        backend: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        enabled: true,
+        auto_manage: false,
+        num_ctx: 65536,
+        fast_model: "gemma4-26b",
+        deep_model: "muse-glimmer-30b-iq2_s",
+        deep_vram_mib: 8694,
+      },
+    ],
+  }).config;
+
+  const discoveredEndpoints = [
+    {
+      id: "llama-server",
+      base_url: "http://127.0.0.1:8080/v1",
+      reachable: true,
+      models: [
+        // Alphabetically gemma4-26b is first
+        { id: "gemma4-26b", context_window: 65536, modalities: ["text", "image"] },
+        { id: "muse-glimmer-30b-iq2_s", context_window: 65536, vram_mib: 8694 },
+        { id: "qwen4-35b-a3b", context_window: 65536 },
+      ],
+    },
+  ];
+  const hardware = {
+    gpuVendor: "nvidia",
+    gpu_count: 1,
+    total_vram_mib: 12231,
+    free_vram_mib: 11500,
+    gpu_utilization_pct: 5,
+    free_ram_mib: 16000,
+    gpus: [{ index: 0, total_vram_mib: 12231, free_vram_mib: 11500 }],
+  };
+
+  // (a) Non-no-Qwen repo: Call 1 -> qwen4-35b-a3b, Call 2 -> muse-glimmer-30b-iq2_s
+  const normalCalls = [];
+  const normalRes = await runCritiqueTool(
+    {
+      mode: "claimcheck",
+      content: "post: status == 200 iff amount <= cap",
+      requirement_text: "Return 200 iff amount <= cap.",
+      target: "local",
+      tier: "deep",
+      confidentiality: "local_only",
+    },
+    {
+      config: cfg,
+      repoRoot: "C:/GitHub/fusion-bridge",
+      discoveredEndpoints,
+      hardware,
+      deps: {
+        callLlm: async (req) => {
+          normalCalls.push(req.model);
+          return {
+            ok: true,
+            model: req.model,
+            text:
+              normalCalls.length === 1
+                ? "Returns 200 if and only if amount <= cap."
+                : '{"verdict":"CONFIRMED","defect_class":"NONE","discrepancy":""}',
+          };
+        },
+      },
+    }
+  );
+  assert.equal(normalRes.ok, true);
+  assert.equal(normalRes.verdict, "VERIFIED");
+  assert.deepEqual(normalCalls, ["qwen4-35b-a3b", "muse-glimmer-30b-iq2_s"]);
+  assert.equal(normalRes.claimcheck.informalizer_model, "qwen4-35b-a3b");
+  assert.equal(normalRes.claimcheck.judge_model, "muse-glimmer-30b-iq2_s");
+
+  // (b) research_projects repo: Qwen blocked via lattice/policy -> gemma4-26b then muse-glimmer-30b-iq2_s
+  const researchCalls = [];
+  const researchRes = await runCritiqueTool(
+    {
+      mode: "claimcheck",
+      content: "post: status == 200 iff amount <= cap",
+      requirement_text: "Return 200 iff amount <= cap.",
+      target: "local",
+      tier: "deep",
+      confidentiality: "local_only",
+    },
+    {
+      config: cfg,
+      repoRoot: "C:/GitHub/research_projects",
+      discoveredEndpoints,
+      hardware,
+      deps: {
+        callLlm: async (req) => {
+          researchCalls.push(req.model);
+          return {
+            ok: true,
+            model: req.model,
+            text:
+              researchCalls.length === 1
+                ? "Returns 200 if and only if amount <= cap."
+                : '{"verdict":"CONFIRMED","defect_class":"NONE","discrepancy":""}',
+          };
+        },
+      },
+    }
+  );
+  assert.equal(researchRes.ok, true);
+  assert.equal(researchRes.verdict, "VERIFIED");
+  assert.deepEqual(researchCalls, ["gemma4-26b", "muse-glimmer-30b-iq2_s"]);
+  assert.equal(researchRes.claimcheck.informalizer_model, "gemma4-26b");
+  assert.equal(researchRes.claimcheck.judge_model, "muse-glimmer-30b-iq2_s");
+
+  // (c) Image modality still selects gemma4-26b ahead of qwen4-35b-a3b
+  const { buildEscalationPlan, buildCandidateDescriptors } = await import(
+    "../src/router/capability_router.mjs"
+  );
+  const descriptors = buildCandidateDescriptors({ config: cfg, discoveredEndpoints });
+  const imgPlan = buildEscalationPlan(
+    descriptors.filter((d) => d.modalities.includes("image")),
+    "fast",
+    { hasImages: true, noQwen: false }
+  );
+  assert.equal(imgPlan[0].model, "gemma4-26b");
+
+  // Also confirm non-image fast-tier plan ranks qwen4-35b-a3b ahead of gemma4-26b
+  const textPlan = buildEscalationPlan(descriptors, "fast", {
+    hasImages: false,
+    noQwen: false,
+    toolName: "fusion_critique",
+  });
+  assert.equal(textPlan[0].model, "qwen4-35b-a3b");
+
+  // Confirm cold preset fallback (no discovered models) registers qwen4-35b-a3b from preset INI
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fb-cold-preset-"));
+  try {
+    const presetPath = path.join(tmpDir, "llama-models.ini");
+    fs.writeFileSync(
+      presetPath,
+      "[gemma4-26b]\nmodel = g.gguf\n\n[qwen4-35b-a3b]\nmodel = q.gguf\n\n[muse-glimmer-30b-iq2_s]\nmodel = m.gguf\n",
+      "utf8"
+    );
+    const coldDescriptors = buildCandidateDescriptors({
+      config: {
+        local_backends: [
+          {
+            id: "llama-server",
+            backend: "llama-server",
+            base_url: "http://127.0.0.1:8080/v1",
+            llama_models_preset: presetPath,
+            fast_model: "gemma4-26b",
+            deep_model: "muse-glimmer-30b-iq2_s",
+          },
+        ],
+      },
+      discoveredEndpoints: [],
+    });
+    assert.ok(coldDescriptors.some((d) => d.model === "qwen4-35b-a3b" && d.tier === "fast"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

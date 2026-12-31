@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../contracts/config_schema.mjs";
+import { getConfigDir, loadConfig } from "../contracts/config_schema.mjs";
 import {
   buildProvenanceEnvelope,
   DASHBOARD_RESOURCE_URI,
@@ -17,12 +18,18 @@ import { createLedger } from "../observability/ledger.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { createContinuationStore } from "../router/continuation.mjs";
 import { createRequestQueue } from "../router/queue.mjs";
+import {
+  CLIENT_REQUEST_ID_RE,
+  createRequestIdempotencyStore,
+} from "../router/request_idempotency.mjs";
 import { createInFlightLedger, hashToolsManifest } from "../safety/policy_lattice.mjs";
+import { redactSensitiveContent } from "../safety/redact.mjs";
 import { runCritiqueTool } from "../tools/critique.mjs";
 import { runDelegateTool } from "../tools/delegate.mjs";
 import { runDispatchTool } from "../tools/dispatch.mjs";
 import { runFanoutTool } from "../tools/fanout.mjs";
 import { runStatusTool } from "../tools/status.mjs";
+import { enforceInlinePayloadBudget, MAX_INLINE_MCP_BYTES } from "./payload_budget.mjs";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
   "2025-11-25",
@@ -87,6 +94,36 @@ function sanitizeClientInfo(raw) {
   };
 }
 
+function redactObjectStrings(value, redactFn, seen = new WeakSet()) {
+  if (typeof value === "string") {
+    return String(redactFn(value));
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null;
+    seen.add(value);
+    try {
+      return value.map((item) => redactObjectStrings(item, redactFn, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value !== null && typeof value === "object") {
+    if (seen.has(value)) return null;
+    seen.add(value);
+    try {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        out[k] = redactObjectStrings(v, redactFn, seen);
+      }
+      return out;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value;
+}
+
 const GIT_HEAD_RE = /^[0-9a-f]{40}$/i;
 
 function resolveImmutableGitHead(repoRoot) {
@@ -145,6 +182,18 @@ export function createMcpServer(options = {}) {
     maxConcurrency: options.maxConcurrency ?? 4,
     maxQueueSize: options.maxQueueSize ?? 32,
   });
+  const idempotencyStore =
+    options.idempotencyStore ||
+    createRequestIdempotencyStore({
+      maxEntries: options.maxIdempotencyEntries,
+      ttlMs: options.idempotencyTtlMs,
+    });
+  const idempotentTools = new Set([
+    "fusion_delegate",
+    "fusion_critique",
+    "fusion_fanout",
+    "fusion_dispatch",
+  ]);
 
   const activeControllers = new Map();
   let clientInfo = null;
@@ -231,7 +280,7 @@ export function createMcpServer(options = {}) {
     };
   }
 
-  function formatToolResponse(payload, isError = false) {
+  function formatToolResponse(payload, isError = false, toolName = "tool") {
     const withProvenance =
       payload && typeof payload === "object" && payload.provenance
         ? payload
@@ -241,12 +290,71 @@ export function createMcpServer(options = {}) {
           };
 
     const errorFlag = Boolean(isError);
+    const redactText = (s) => redactSensitiveContent(s).text;
+    const budgeted = enforceInlinePayloadBudget(withProvenance, {
+      maxBytes: options.maxInlineBytes ?? MAX_INLINE_MCP_BYTES,
+      spillDir: options.spillDir || path.join(getConfigDir(env), "spillover"),
+      toolName,
+      redactFn: redactText,
+      ...(options.writeSpillFileFn ? { writeSpillFileFn: options.writeSpillFileFn } : {}),
+    });
+
+    const originalProofReceipt =
+      withProvenance?.proof_receipt &&
+      typeof withProvenance.proof_receipt === "object" &&
+      !Array.isArray(withProvenance.proof_receipt)
+        ? withProvenance.proof_receipt
+        : null;
+
+    let inlineText = budgeted.text;
+    let parsedInline = null;
+    try {
+      parsedInline = JSON.parse(budgeted.text);
+    } catch {
+      parsedInline = null;
+    }
+
+    // Ensure proof_receipt is never altered by redaction on the fast path either.
+    if (
+      originalProofReceipt &&
+      parsedInline &&
+      typeof parsedInline === "object" &&
+      "proof_receipt" in parsedInline &&
+      JSON.stringify(parsedInline.proof_receipt) !== JSON.stringify(originalProofReceipt)
+    ) {
+      const clonedReceipt = JSON.parse(JSON.stringify(originalProofReceipt));
+      const repaired = JSON.stringify({ ...parsedInline, proof_receipt: clonedReceipt });
+      if (Buffer.byteLength(repaired, "utf8") <= (options.maxInlineBytes ?? MAX_INLINE_MCP_BYTES)) {
+        parsedInline.proof_receipt = clonedReceipt;
+        inlineText = repaired;
+      }
+    }
+
     const response = {
       isError: errorFlag,
-      content: [{ type: "text", text: JSON.stringify(withProvenance) }],
+      content: [{ type: "text", text: inlineText }],
     };
     if (!errorFlag) {
-      response.structuredContent = withProvenance;
+      if (!budgeted.truncated) {
+        response.structuredContent =
+          parsedInline && typeof parsedInline === "object"
+            ? parsedInline
+            : redactObjectStrings(withProvenance, redactText);
+      } else if (toolName === "fusion_status") {
+        response.structuredContent = redactObjectStrings(withProvenance, redactText);
+      } else {
+        const compact =
+          parsedInline && typeof parsedInline === "object"
+            ? { ...parsedInline }
+            : JSON.parse(inlineText);
+        if (compact.spillover_path === null) {
+          delete compact.spillover_path;
+        }
+        if (compact.spillover_file_path === null) {
+          delete compact.spillover_file_path;
+        }
+        response.structuredContent = compact;
+      }
     }
     return response;
   }
@@ -287,24 +395,72 @@ export function createMcpServer(options = {}) {
     const startedAt = Date.now();
 
     try {
-      const toolOutput = await requestQueue.enqueue(
-        () =>
-          entry.handler(
-            toolArgs,
-            buildToolRuntime({
-              signal: callCtx.signal,
-              onProgress,
-              clientInfo: callClientInfo,
-            })
-          ),
-        { signal: callCtx.signal }
-      );
+      let toolOutput;
+      const clientRequestId = toolArgs.client_request_id;
+      if (idempotentTools.has(toolName) && clientRequestId !== undefined) {
+        if (typeof clientRequestId !== "string" || !CLIENT_REQUEST_ID_RE.test(clientRequestId)) {
+          return {
+            error: {
+              code: -32602,
+              message: `Invalid client_request_id for ${toolName}: expected ^[A-Za-z0-9._:-]{1,128}$.`,
+            },
+          };
+        }
+        const idemOutcome = await idempotencyStore.run({
+          clientRequestId,
+          toolName,
+          args: toolArgs,
+          callerSignal: callCtx.signal,
+          executeFn: (signal) =>
+            requestQueue.enqueue(
+              () =>
+                entry.handler(
+                  toolArgs,
+                  buildToolRuntime({
+                    signal,
+                    onProgress,
+                    clientInfo: callClientInfo,
+                  })
+                ),
+              { signal }
+            ),
+        });
+        if (idemOutcome.status === "mismatch") {
+          return {
+            result: formatToolResponse(
+              {
+                ok: false,
+                error: "Idempotency key reused with a different request payload.",
+                error_code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+                code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH",
+                provenance: buildProvenanceEnvelope({}),
+              },
+              true,
+              toolName
+            ),
+          };
+        }
+        toolOutput = idemOutcome.result;
+      } else {
+        toolOutput = await requestQueue.enqueue(
+          () =>
+            entry.handler(
+              toolArgs,
+              buildToolRuntime({
+                signal: callCtx.signal,
+                onProgress,
+                clientInfo: callClientInfo,
+              })
+            ),
+          { signal: callCtx.signal }
+        );
+      }
       if (callCtx.signal.aborted) {
         return { aborted: true };
       }
-      return { result: formatToolResponse(toolOutput, toolOutput?.ok === false) };
+      return { result: formatToolResponse(toolOutput, toolOutput?.ok === false, toolName) };
     } catch (err) {
-      if (callCtx.signal.aborted) {
+      if (callCtx.signal.aborted || err?.clientRequestCancelled === true) {
         return { aborted: true };
       }
       if (typeof err?.jsonRpcCode === "number") {
@@ -327,7 +483,7 @@ export function createMcpServer(options = {}) {
           latency_ms: Date.now() - startedAt,
         }),
       };
-      return { result: formatToolResponse(errorPayload, true) };
+      return { result: formatToolResponse(errorPayload, true, toolName) };
     }
   });
 
@@ -346,6 +502,10 @@ export function createMcpServer(options = {}) {
     };
 
     if (req.method === "notifications/cancelled") {
+      const clientReqId = req.params?.clientRequestId ?? req.params?.client_request_id;
+      if (typeof clientReqId === "string" && clientReqId.length > 0) {
+        idempotencyStore.cancelRequest(clientReqId, req.params?.reason);
+      }
       const reqId = req.params?.requestId;
       if (reqId !== undefined && reqId !== null) {
         const controller = activeControllers.get(reqId);
@@ -516,6 +676,7 @@ export function createMcpServer(options = {}) {
   }
 
   function shutdown() {
+    idempotencyStore.cancelAll("Server shutting down");
     for (const controller of activeControllers.values()) {
       controller.abort(new Error("Server shutting down"));
     }
@@ -537,6 +698,7 @@ export function createMcpServer(options = {}) {
       gitHead,
       localManager,
       requestQueue,
+      idempotencyStore,
       activeControllers,
       getClientInfo: () => clientInfo,
       getToolsManifestHash: () => hashToolsManifest(getTools()),

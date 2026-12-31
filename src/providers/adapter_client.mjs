@@ -420,6 +420,54 @@ export function sanitizeAdapterValue(value, sanitizeOutputImpl = sanitizeModelOu
   return value;
 }
 
+function clampNonNegInt(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
+}
+
+/**
+ * Normalizes reported token usage across delta and cumulative accounting modes.
+ * Guarantees non-negative integers and total_tokens === prompt_tokens + completion_tokens.
+ * @param {{ prompt_tokens?: number, completion_tokens?: number, input_tokens?: number, output_tokens?: number } | null | undefined} previousRawTotals
+ * @param {{ prompt_tokens?: number, completion_tokens?: number, input_tokens?: number, output_tokens?: number } | null | undefined} reportedUsage
+ * @param {"delta" | "cumulative"} [accountingMode]
+ */
+export function normalizeTurnUsage(previousRawTotals, reportedUsage, accountingMode = "delta") {
+  const prompt = clampNonNegInt(reportedUsage?.prompt_tokens ?? reportedUsage?.input_tokens ?? 0);
+  const completion = clampNonNegInt(
+    reportedUsage?.completion_tokens ?? reportedUsage?.output_tokens ?? 0
+  );
+
+  let deltaPrompt = prompt;
+  let deltaCompletion = completion;
+
+  if (accountingMode === "cumulative" && previousRawTotals && typeof previousRawTotals === "object") {
+    const prevPrompt = clampNonNegInt(
+      previousRawTotals.prompt_tokens ?? previousRawTotals.input_tokens ?? 0
+    );
+    const prevCompletion = clampNonNegInt(
+      previousRawTotals.completion_tokens ?? previousRawTotals.output_tokens ?? 0
+    );
+    if (prompt < prevPrompt) {
+      deltaPrompt = prompt;
+      deltaCompletion = completion;
+    } else {
+      deltaPrompt = prompt - prevPrompt;
+      deltaCompletion = Math.max(0, completion - prevCompletion);
+    }
+  }
+
+  return {
+    prompt_tokens: deltaPrompt,
+    completion_tokens: deltaCompletion,
+    total_tokens: deltaPrompt + deltaCompletion,
+    baseline: {
+      prompt_tokens: prompt,
+      completion_tokens: completion,
+    },
+  };
+}
+
 /**
  * Executes a configured CLI or HTTP compute adapter under Layer-1 airlock and contract validation.
  */
@@ -434,6 +482,7 @@ export async function executeAdapter(
     config = {},
     env = process.env,
     signal = null,
+    previousUsageTotals = null,
   },
   deps = {}
 ) {
@@ -538,6 +587,38 @@ export async function executeAdapter(
   normalized.metadata = sanitizeAdapterValue(normalized.metadata, sanitizeOutputImpl);
   normalized.status = sanitizeAdapterValue(normalized.status, sanitizeOutputImpl);
 
+  let usageBaseline = null;
+  if (isPlainObject(normalized.result?.usage)) {
+    const rawAccountingMode =
+      normalizedAdapter.capabilities?.usage_accounting_mode ??
+      adapter?.capabilities?.usage_accounting_mode;
+    const accountingMode = rawAccountingMode === "cumulative" ? "cumulative" : "delta";
+    const normalizedUsage = normalizeTurnUsage(
+      previousUsageTotals,
+      normalized.result.usage,
+      accountingMode
+    );
+    const nextUsage = {
+      ...normalized.result.usage,
+      prompt_tokens: normalizedUsage.prompt_tokens,
+      completion_tokens: normalizedUsage.completion_tokens,
+      total_tokens: normalizedUsage.total_tokens,
+    };
+    if (accountingMode === "cumulative") {
+      if ("input_tokens" in normalized.result.usage) {
+        nextUsage.input_tokens = normalizedUsage.prompt_tokens;
+      }
+      if ("output_tokens" in normalized.result.usage) {
+        nextUsage.output_tokens = normalizedUsage.completion_tokens;
+      }
+    }
+    normalized.result = {
+      ...normalized.result,
+      usage: nextUsage,
+    };
+    usageBaseline = normalizedUsage.baseline;
+  }
+
   return {
     adapterId: normalizedAdapter.id,
     adapterType: normalizedAdapter.type,
@@ -549,6 +630,7 @@ export async function executeAdapter(
     redactionsApplied: scanResult.redactionsApplied || 0,
     secretDetected: Boolean(scanResult.secretDetected),
     latencyMs: Date.now() - startedAt,
+    ...(usageBaseline ? { usageBaseline } : {}),
     ...normalized,
   };
 }

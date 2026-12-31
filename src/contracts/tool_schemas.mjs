@@ -82,6 +82,43 @@ function toolOutputSchema(properties) {
       ok: { type: "boolean", description: "False if the call failed. Then error and code give the cause." },
       error: { type: "string", description: "Error message when ok is false." },
       code: { type: "string", description: "Machine-readable error code when ok is false." },
+      error_code: { type: "string", description: "Machine-readable error code when an error occurs." },
+      idempotent_replay: {
+        type: "string",
+        description: "Present when served via request idempotency (cached_settled or coalesced_in_flight).",
+      },
+      truncated_for_inline_cap: {
+        type: "boolean",
+        description: "True when the inline tool output exceeded max_inline_utf8_bytes and spilled to disk.",
+      },
+      max_inline_utf8_bytes: {
+        type: "integer",
+        description: "Maximum UTF-8 byte budget allowed for inline MCP content text.",
+      },
+      original_utf8_bytes: {
+        type: "integer",
+        description: "Full UTF-8 byte size of the redacted serialized output before inline truncation.",
+      },
+      full_output_sha256: {
+        type: "string",
+        description: "SHA-256 hex digest of the full redacted serialized output.",
+      },
+      spillover_file_path: {
+        type: "string",
+        description: "Local filesystem path to the redacted full output file when written.",
+      },
+      spillover_path: {
+        type: "string",
+        description: "Alias of spillover_file_path pointing to the redacted full output file when written.",
+      },
+      spillover_write_error: {
+        type: "string",
+        description: "Error message if writing the redacted spillover file failed.",
+      },
+      preview_text: {
+        type: "string",
+        description: "UTF-8 safe prefix preview of the full redacted serialized output.",
+      },
       ...properties,
       provenance: PROVENANCE_OUTPUT_SCHEMA,
     },
@@ -364,6 +401,13 @@ export const TOOLS = deepFreeze([
           description:
             "If true, route away from ngram-mod-only presets (llama.cpp#33299) and honor single-tool-per-turn hints.",
         },
+        client_request_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description:
+            "Optional idempotency key matching ^[A-Za-z0-9._:-]{1,128}$ for retry deduplication and fast cancellation.",
+        },
       },
     },
   },
@@ -503,6 +547,13 @@ export const TOOLS = deepFreeze([
           description:
             "Original human requirement text for claimcheck mode. Withheld from Call 1 informalizer and passed only to Call 2 semantic judge.",
         },
+        client_request_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description:
+            "Optional idempotency key matching ^[A-Za-z0-9._:-]{1,128}$ for retry deduplication and fast cancellation.",
+        },
       },
     },
   },
@@ -605,6 +656,13 @@ export const TOOLS = deepFreeze([
           description:
             "Maximum items that run at the same time. Default 4. fusion-bridge lowers it to protect hardware: 8 for cloud, 1 for local on hosts with one GPU or no GPU, and the GPU count on multi-GPU hosts. Calls with images use the local limit.",
         },
+        client_request_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description:
+            "Optional idempotency key matching ^[A-Za-z0-9._:-]{1,128}$ for retry deduplication and fast cancellation.",
+        },
       },
     },
   },
@@ -660,6 +718,13 @@ export const TOOLS = deepFreeze([
           minimum: 1,
           maximum: 86400000,
           description: "Timeout in milliseconds. Default: the adapter timeout_ms, or 30000.",
+        },
+        client_request_id: {
+          type: "string",
+          minLength: 1,
+          maxLength: 128,
+          description:
+            "Optional idempotency key matching ^[A-Za-z0-9._:-]{1,128}$ for retry deduplication and fast cancellation.",
         },
       },
     },

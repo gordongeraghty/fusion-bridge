@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { getConfigDir } from "../contracts/config_schema.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
+import { createDaemonLedger, isLoopbackHost } from "./daemon_ledger.mjs";
 import { acquireStartLock } from "./start_lock.mjs";
 
 const ALLOWED_ACTIVE_SPEC_TYPES = new Set([
@@ -358,6 +359,13 @@ export function createLocalManager(deps = {}) {
   const vramDrainPollMs = deps.vramDrainPollMs ?? 400;
   const vramDrainTimeoutMs = positiveMs(deps.vramDrainTimeoutMs, 15000);
   const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
+  const ledgerPath = deps.ledgerPath || path.join(getConfigDir(env), "daemon-ledger.json");
+  const daemonLedger = createDaemonLedger({
+    ledgerPath,
+    fsImpl,
+    fetchFn: safeFetchImpl,
+    ...(typeof deps.pidAliveFn === "function" ? { pidAliveFn: deps.pidAliveFn } : {}),
+  });
 
   function computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs) {
     return (
@@ -392,6 +400,9 @@ export function createLocalManager(deps = {}) {
         activeCalls: 0,
         lastStderr: "",
         isLlamaRouter: false,
+        port: null,
+        host: "127.0.0.1",
+        ledgerRecorded: false,
       };
       managed.set(key, entry);
     }
@@ -483,12 +494,26 @@ export function createLocalManager(deps = {}) {
     }
   }
 
+  function safeRemoveLedgerPort(entry) {
+    if (!entry?.port || !entry.ledgerRecorded) return;
+    entry.ledgerRecorded = false;
+    try {
+      daemonLedger.remove(entry.port);
+    } catch {
+      // Best-effort cleanup so mocked fs or read-only dirs never mask shutdown.
+    }
+  }
+
   function stopEntrySync(entry) {
     if (!entry) return;
     clearIdleTimer(entry);
     const proc = entry.proc;
-    if (!proc) return;
+    if (!proc) {
+      safeRemoveLedgerPort(entry);
+      return;
+    }
     entry.proc = null;
+    safeRemoveLedgerPort(entry);
     const pid = proc.pid;
     // Only our own tree: any other llama-server.exe can belong to Ollama or to another session.
     const ownPids = new Set([pid]);
@@ -518,8 +543,12 @@ export function createLocalManager(deps = {}) {
     if (!entry) return;
     clearIdleTimer(entry);
     const proc = entry.proc;
-    if (!proc) return;
+    if (!proc) {
+      safeRemoveLedgerPort(entry);
+      return;
+    }
     entry.proc = null;
+    safeRemoveLedgerPort(entry);
     const pid = proc.pid;
     const ownPids = new Set([pid]);
     if (platform === "win32" && pid) {
@@ -833,6 +862,22 @@ export function createLocalManager(deps = {}) {
         }
         const parsedUrl = new URL(baseUrl);
         const port = parsedUrl.port || "8080";
+        const ledgerHost = isLoopbackHost(parsedUrl.hostname)
+          ? parsedUrl.hostname === "[::1]"
+            ? "::1"
+            : parsedUrl.hostname
+          : "127.0.0.1";
+        entry.port = port;
+        entry.host = ledgerHost;
+        try {
+          const reconciled = await daemonLedger.reconcile(port, 1500);
+          if (reconciled?.alive) {
+            negativeCache.delete(baseUrl);
+            return false;
+          }
+        } catch {
+          // Ignore ledger errors so mocked fs or read-only dirs never block startup.
+        }
         const idleMs = Number(backendCfg.idle_stop_ms) || 900000;
         const sleepSec = Math.max(60, Math.ceil(idleMs / 1000));
         exe = backendCfg.llama_server_exe || "llama-server";
@@ -872,6 +917,17 @@ export function createLocalManager(deps = {}) {
           negativeCache.delete(baseUrl);
           return false;
         }
+        if (startLock.status !== "unavailable") {
+          try {
+            const recheck = await daemonLedger.reconcile(port, 1500);
+            if (recheck?.alive) {
+              negativeCache.delete(baseUrl);
+              return false;
+            }
+          } catch {
+            // Ignore ledger errors so mocked fs or read-only dirs never block startup.
+          }
+        }
         if (startLock.status === "timeout") {
           throw new Error(
             `Timed out waiting for another session to start the local server at ${baseUrl} (lock file: ${lockPath})`
@@ -899,7 +955,10 @@ export function createLocalManager(deps = {}) {
           if (entry.proc === proc) entry.proc = null;
         });
         proc.once("exit", () => {
-          if (entry.proc === proc) entry.proc = null;
+          if (entry.proc === proc) {
+            entry.proc = null;
+            safeRemoveLedgerPort(entry);
+          }
         });
       }
       if (proc.stderr && typeof proc.stderr.on === "function") {
@@ -923,6 +982,21 @@ export function createLocalManager(deps = {}) {
         }
         if (await isHttpOk(`${baseUrl}/models`, 700, signal)) {
           negativeCache.delete(baseUrl);
+          if (useLlama && Number.isInteger(proc?.pid) && proc.pid > 0) {
+            try {
+              daemonLedger.record({
+                pid: proc.pid,
+                host: entry.host || "127.0.0.1",
+                port: Number(entry.port || 8080),
+                started_at_ms: Date.now(),
+                model_alias:
+                  backendCfg.fast_model || backendCfg.deep_model || backendCfg.id || "llama-server",
+              });
+              entry.ledgerRecorded = true;
+            } catch {
+              // Ignore ledger persistence errors for mocked fs or read-only dirs.
+            }
+          }
           return true;
         }
         await new Promise((r) => setTimeout(r, pollIntervalMs));

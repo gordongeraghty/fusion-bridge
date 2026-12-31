@@ -826,7 +826,8 @@ async function runClaimCheckCritique({
             c &&
             c.locality === "local" &&
             c.reachable !== false &&
-            isMuseGlimmerModel(c.model)
+            isMuseGlimmerModel(c.model) &&
+            c.model !== call1Res.model_used
         )
       : null;
 
