@@ -11,6 +11,8 @@ import {
   validateToolArguments,
   validateToolOutput,
 } from "../src/contracts/tool_schemas.mjs";
+import { createMcpServer } from "../src/mcp/server.mjs";
+import { verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
 import {
   buildClaimCheckInformalizerMessages,
   buildClaimCheckJudgeMessages,
@@ -457,4 +459,115 @@ test("runCritiqueTool mode=claimcheck enforces two-call blind isolation, verdict
   assert.equal(missingReqRes.ok, false);
   assert.equal(missingReqRes.code, "MISSING_REQUIREMENT_TEXT");
   assert.equal(directCalls, 0);
+});
+
+test("createMcpServer forwards repoRoot, 40-hex gitHead, and HMAC secret into claimcheck receipts", async (t) => {
+  const specText = "pre: amount >= 0\npost: status == 200 iff amount <= cap\n";
+  const { repoRoot } = initTempGitRepo(t, "spec_lock.txt", specText);
+  const hmacSecret = "server-test-hmac-secret-0123456789";
+  const cfg = validateConfig({ active_preset: "local-only" }).config;
+  let callNum = 0;
+  const server = createMcpServer({
+    config: cfg,
+    env: { FUSION_RECEIPT_HMAC_SECRET: hmacSecret },
+    repoRoot,
+    candidates: makeCandidates(),
+    hardware: { gpuVendor: "nvidia", gpuCount: 1, gpus: [{ index: 0 }] },
+    send: () => {},
+    deps: {
+      callLlm: async (req) => {
+        callNum += 1;
+        if (callNum === 1) {
+          return {
+            ok: true,
+            model: req.model,
+            text: "Returns 200 if and only if amount <= cap.",
+          };
+        }
+        return {
+          ok: true,
+          model: req.model,
+          text: '{"verdict":"CONFIRMED","defect_class":"NONE","discrepancy":""}',
+        };
+      },
+    },
+  });
+
+  const resp = await server.handleMessage(
+    {
+      jsonrpc: "2.0",
+      id: 42,
+      method: "tools/call",
+      params: {
+        name: "fusion_critique",
+        arguments: {
+          mode: "claimcheck",
+          content: specText,
+          spec_path: "spec_lock.txt",
+          requirement_text: "Return 200 iff amount <= cap.",
+          target: "local",
+        },
+      },
+    },
+    { emit: false }
+  );
+
+  assert.equal(resp.result.isError, false);
+  const payload = resp.result.structuredContent;
+  assert.equal(payload.ok, true);
+  assert.equal(payload.proof_receipt.integrity_mode, "hmac-sha256");
+  assert.match(payload.proof_receipt.git_head, /^[0-9a-f]{40}$/);
+  assert.equal(verifyProofReceipt(payload.proof_receipt, { hmacSecret }).ok, true);
+  assert.equal(verifyProofReceipt(payload.proof_receipt, { hmacSecret: "wrong" }).ok, false);
+  assert.deepEqual(server.context.inFlightLedger.snapshot(), {
+    inFlightTotal: 0,
+    inFlightLocal: 0,
+    reservedUsd: 0,
+  });
+
+  // Ephemeral per-server secret fallback still emits valid hmac-sha256 digest
+  let ephCall = 0;
+  const ephServer = createMcpServer({
+    config: cfg,
+    env: {},
+    repoRoot,
+    candidates: makeCandidates(),
+    hardware: { gpuVendor: "nvidia", gpuCount: 1, gpus: [{ index: 0 }] },
+    send: () => {},
+    deps: {
+      callLlm: async (req) => {
+        ephCall += 1;
+        return {
+          ok: true,
+          model: req.model,
+          text:
+            ephCall === 1
+              ? "Returns 200 if and only if amount <= cap."
+              : '{"verdict":"CONFIRMED","defect_class":"NONE","discrepancy":""}',
+        };
+      },
+    },
+  });
+  const ephResp = await ephServer.handleMessage(
+    {
+      jsonrpc: "2.0",
+      id: 43,
+      method: "tools/call",
+      params: {
+        name: "fusion_critique",
+        arguments: {
+          mode: "claimcheck",
+          content: specText,
+          spec_path: "spec_lock.txt",
+          requirement_text: "Return 200 iff amount <= cap.",
+          target: "local",
+        },
+      },
+    },
+    { emit: false }
+  );
+  const ephReceipt = ephResp.result.structuredContent.proof_receipt;
+  assert.equal(ephReceipt.integrity_mode, "hmac-sha256");
+  assert.match(ephReceipt.integrity_digest, /^[0-9a-f]{64}$/);
+  assert.match(ephReceipt.git_head, /^[0-9a-f]{40}$/);
 });

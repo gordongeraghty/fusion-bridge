@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { DEFAULT_CONFIG, getConfigSkippedFreeSlots } from "../contracts/config_schema.mjs";
 import {
   detectCloudEnvKeys,
@@ -12,8 +13,13 @@ import {
   isMagnitudeBackend,
   isOllamaBackend,
 } from "../providers/local_manager.mjs";
-import { evaluateAirlock } from "../safety/airlock.mjs";
+import {
+  deriveDispatchLatticeInput,
+  evaluateAirlock,
+  isRestrictedPolicyRepo,
+} from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
+import { evaluateDispatchLattice } from "../safety/policy_lattice.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
 import { gradeRequestDifficulty } from "./difficulty.mjs";
@@ -33,6 +39,82 @@ import {
 
 const TIER_ORDER = { fast: 0, deep: 1, frontier: 2 };
 const COST_ORDER = { free: 0, low: 1, frontier: 2 };
+const localGpuQueues = new WeakMap();
+
+function resolveGpuCount(hardware) {
+  const raw = hardware?.gpu_count ?? hardware?.gpuCount;
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
+    return raw;
+  }
+  return Array.isArray(hardware?.gpus) ? hardware.gpus.length : 1;
+}
+
+function resolveEffectiveRepoName({ reqRepoName, runtimeRepoName, configRepoName, serverRoot }) {
+  const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
+  const anchors = [clean(serverRoot), clean(runtimeRepoName), clean(configRepoName)].filter(Boolean);
+  const restrictedAnchor = anchors.find((a) => isRestrictedPolicyRepo(a));
+  if (restrictedAnchor) {
+    return restrictedAnchor;
+  }
+  const caller = clean(reqRepoName);
+  return caller || anchors[0] || "";
+}
+
+async function acquireSingleGpuTurn(inFlightLedger, signal) {
+  const prev = localGpuQueues.get(inFlightLedger) || Promise.resolve();
+  let releaseTurn;
+  const current = new Promise((resolve) => {
+    releaseTurn = resolve;
+  });
+  const chained = prev.then(() => current);
+  localGpuQueues.set(inFlightLedger, chained);
+  chained.then(() => {
+    if (localGpuQueues.get(inFlightLedger) === chained) {
+      localGpuQueues.delete(inFlightLedger);
+    }
+  });
+
+  let aborted = false;
+  let onAbort = null;
+  try {
+    if (signal?.aborted) {
+      aborted = true;
+      const e = new Error("Request cancelled");
+      e.name = "AbortError";
+      e.aborted = true;
+      throw e;
+    }
+    if (signal) {
+      await Promise.race([
+        prev,
+        new Promise((_, reject) => {
+          onAbort = () => {
+            aborted = true;
+            const e = new Error("Request cancelled");
+            e.name = "AbortError";
+            e.aborted = true;
+            reject(e);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        }),
+      ]);
+    } else {
+      await prev;
+    }
+    return () => {
+      releaseTurn();
+    };
+  } catch (err) {
+    if (aborted) {
+      releaseTurn();
+    }
+    throw err;
+  } finally {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
 const MUSE_GLIMMER_RE = /muse[-_ ]?glimmer(?:[-_ ]?1\.5)?[-_ ]?30b/i;
 const MUSE_GLIMMER_3BIT_RE = /iq2_s|iq3_xxs/i;
 const MUSE_GLIMMER_IQ2_S_RE = /iq2_s/i;
@@ -390,6 +472,7 @@ export function buildCandidateDescriptors({
         provider: providerName,
         base_url: baseUrl,
         api_key: apiKey,
+        api_key_env: apiKeyEnv,
         model: redirectedDeep,
         fallback_model: canFallbackToFrontier ? redirectedFrontier : "",
         fallback_cost_tier: canFallbackToFrontier ? effectiveFrontierCostTier : "",
@@ -420,6 +503,7 @@ export function buildCandidateDescriptors({
         provider: providerName,
         base_url: baseUrl,
         api_key: apiKey,
+        api_key_env: apiKeyEnv,
         model: redirectedFrontier,
         fallback_model: canFallbackToDeep ? redirectedDeep : "",
         fallback_cost_tier: canFallbackToDeep ? effectiveDeepCostTier : "",
@@ -458,7 +542,12 @@ export function filterEligibleCandidates({
   disallowModelFamilies,
   hardware = null,
   ledger = null,
+  inFlightLedger = null,
   localManager = null,
+  repoName,
+  dataClass,
+  integrity,
+  routeTier,
   env = process.env,
   deps = {},
 } = {}) {
@@ -556,6 +645,15 @@ export function filterEligibleCandidates({
       maxTokens,
     });
 
+    const inflightSnap =
+      inFlightLedger && typeof inFlightLedger.snapshot === "function"
+        ? inFlightLedger.snapshot()
+        : null;
+    const gpuCount = resolveGpuCount(hardware);
+    const globalMaxBudgetUsd =
+      typeof config.max_cost_usd === "number" && Number.isFinite(config.max_cost_usd)
+        ? config.max_cost_usd
+        : 0;
     const airlock = airlockImpl({
       targetUrl: candidate.base_url,
       locality: candidate.locality,
@@ -569,6 +667,16 @@ export function filterEligibleCandidates({
       hasImages: Boolean(hasImages || requiredModality === "image"),
       config: effectiveConfig,
       env,
+      repoName,
+      modelId: candidate.model,
+      apiKeyEnv: candidate.api_key_env || "",
+      dataClass,
+      integrity,
+      routeTier,
+      gpuCount,
+      inFlightRequests: inflightSnap?.inFlightLocal ?? 0,
+      reservedInFlightUsd: inflightSnap?.reservedUsd ?? 0,
+      maxBudgetUsd: globalMaxBudgetUsd,
     });
 
     if (!airlock?.allowed) {
@@ -931,6 +1039,10 @@ export async function routeAndExecute(request, runtime = {}) {
     untrustedPromptCues = 0,
     noQwen: reqNoQwen,
     disallowModelFamilies: reqDisallowFamilies,
+    repoName: reqRepoName,
+    dataClass: reqDataClass,
+    integrity: reqIntegrity,
+    routeTier: reqRouteTier,
     isCodeOrToolWorkload: reqIsCodeOrToolWorkload,
     accept = "",
     constraints = [],
@@ -949,6 +1061,7 @@ export async function routeAndExecute(request, runtime = {}) {
   const {
     config = {},
     ledger = null,
+    inFlightLedger = null,
     localManager = defaultLocalManager,
     hardware: providedHardware = null,
     discoveredEndpoints: providedEndpoints = null,
@@ -956,6 +1069,13 @@ export async function routeAndExecute(request, runtime = {}) {
     env = process.env,
     deps = {},
   } = runtime;
+
+  const effectiveRepoName = resolveEffectiveRepoName({
+    reqRepoName,
+    runtimeRepoName: runtime.repoName,
+    configRepoName: config.repo_name,
+    serverRoot: runtime.repoRoot ?? runtime.pathGuardOptions?.baseDir ?? "",
+  });
 
   const effectiveNoQwen =
     reqNoQwen !== undefined ? Boolean(reqNoQwen) : Boolean(config.no_qwen);
@@ -1041,8 +1161,13 @@ export async function routeAndExecute(request, runtime = {}) {
     config,
     noQwen: reqNoQwen,
     disallowModelFamilies: reqDisallowFamilies,
+    repoName: effectiveRepoName,
+    dataClass: reqDataClass,
+    integrity: reqIntegrity,
+    routeTier: reqRouteTier,
     hardware,
     ledger,
+    inFlightLedger,
     localManager,
     env,
     deps,
@@ -1058,6 +1183,19 @@ export async function routeAndExecute(request, runtime = {}) {
   ];
 
   if (eligible.length === 0) {
+    const latticeDenied = combinedRejected.find(
+      (r) => typeof r?.code === "string" && r.code.startsWith("DENY_")
+    );
+    const nonFilterRejects = combinedRejected.filter(
+      (r) => r?.code !== "BACKEND_FILTER" && r?.code !== "LOCALITY_FILTER"
+    );
+    const errorCode = secretBlocked
+      ? "AIRLOCK_SECRET_DETECTED"
+      : latticeDenied &&
+          nonFilterRejects.length > 0 &&
+          nonFilterRejects.every((r) => typeof r?.code === "string" && r.code.startsWith("DENY_"))
+        ? latticeDenied.code
+        : "NO_ELIGIBLE_CANDIDATE";
     if (ledger) {
       ledger.recordEvent({
         tool: toolName,
@@ -1069,7 +1207,7 @@ export async function routeAndExecute(request, runtime = {}) {
         offloaded_file_bytes: offloadedFileBytes,
         task_label: taskLabel,
         ok: false,
-        error_code: secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE",
+        error_code: errorCode,
         secret_detected: secretDetected,
         secret_blocked: secretBlocked,
       });
@@ -1078,7 +1216,7 @@ export async function routeAndExecute(request, runtime = {}) {
     const err = new Error(
       `No eligible backend passed Layer-1 gates${reasons ? ` (${reasons})` : "."}`
     );
-    err.code = secretBlocked ? "AIRLOCK_SECRET_DETECTED" : "NO_ELIGIBLE_CANDIDATE";
+    err.code = errorCode;
     err.rejected = combinedRejected;
     err.secretDetected = secretDetected;
     err.secretBlocked = secretBlocked;
@@ -1420,7 +1558,108 @@ export async function routeAndExecute(request, runtime = {}) {
         : (candidate.backendConfig?.idle_stop_ms ?? 900000);
 
     const attemptStart = Date.now();
+    const resolvedGpuCount = resolveGpuCount(hardware);
+    const globalMaxBudgetUsd =
+      typeof config.max_cost_usd === "number" && Number.isFinite(config.max_cost_usd)
+        ? config.max_cost_usd
+        : 0;
+    const latticeInput = deriveDispatchLatticeInput({
+      config: { ...config, max_cost_usd: effectiveMaxCost },
+      locality: candidate.locality,
+      targetUrl: candidate.base_url,
+      costTier: candidate.cost_tier,
+      estimatedCostUsd: isPaidCandidate ? nextWorstCaseCost : 0,
+      confidentialityTier: confidentiality,
+      publicOnly: Boolean(candidate.public_only),
+      dataRetention: candidate.data_retention ?? null,
+      apiKeyEnv: candidate.api_key_env || "",
+      repoName: effectiveRepoName,
+      modelId: activeModel,
+      dataClass: reqDataClass,
+      integrity: reqIntegrity,
+      routeTier: reqRouteTier,
+      gpuCount: resolvedGpuCount,
+      requestedConcurrency: 1,
+      maxBudgetUsd: globalMaxBudgetUsd,
+    });
+    const reservationId =
+      inFlightLedger && typeof inFlightLedger.reserve === "function"
+        ? `${activeSessionId || "req"}:${crypto.randomUUID()}:a${attemptIdx}`
+        : null;
+    const rawFallbackModel =
+      activeModel === candidate.model &&
+      candidate.fallback_model &&
+      !isModelDisallowedByRepoPolicy(candidate.fallback_model, modelPolicy).disallowed
+        ? candidate.fallback_model
+        : "";
+    const fallbackCostTier = candidate.fallback_cost_tier || candidate.cost_tier;
+    const fallbackLatticeOk = rawFallbackModel
+      ? evaluateDispatchLattice(
+          deriveDispatchLatticeInput({
+            config: { ...config, max_cost_usd: effectiveMaxCost },
+            locality: candidate.locality,
+            targetUrl: candidate.base_url,
+            costTier: fallbackCostTier,
+            estimatedCostUsd:
+              candidate.locality !== "local" && fallbackCostTier !== "free"
+                ? nextWorstCaseCost
+                : 0,
+            confidentialityTier: confidentiality,
+            publicOnly: Boolean(candidate.public_only),
+            dataRetention: candidate.data_retention ?? null,
+            apiKeyEnv: candidate.api_key_env || "",
+            repoName: effectiveRepoName,
+            modelId: rawFallbackModel,
+            dataClass: reqDataClass,
+            integrity: reqIntegrity,
+            routeTier: reqRouteTier,
+            gpuCount: resolvedGpuCount,
+            requestedConcurrency: 1,
+            maxBudgetUsd: globalMaxBudgetUsd,
+          })
+        ).allowed
+      : false;
+    const safeFallbackModel = fallbackLatticeOk ? rawFallbackModel : "";
+    const latticeDecision = reservationId
+      ? inFlightLedger.reserve(reservationId, latticeInput)
+      : evaluateDispatchLattice(latticeInput);
+    if (!latticeDecision.allowed) {
+      if (ledger) {
+        ledger.recordEvent({
+          tool: toolName,
+          session_id: activeSessionId,
+          backend_id: candidate.backend_id,
+          model: activeModel,
+          locality: candidate.locality,
+          tier: candidate.tier,
+          routing_reason: routingReasonWithRole,
+          offloaded_file_bytes: offloadedFileBytes,
+          task_label: taskLabel,
+          ok: false,
+          error_code: latticeDecision.reason,
+          escalated: attemptIdx > 0,
+          escalation_hops: attemptIdx,
+          redactions_applied: redactionsApplied,
+          secret_detected: secretDetected,
+          estimated_cost_usd: cumulativeEstimatedCostUsd,
+        });
+      }
+      const denyErr = new Error(
+        `Dispatch denied by policy lattice before attempt ${attemptIdx + 1} (${candidate.candidate_id}): ${latticeDecision.reason}.`
+      );
+      denyErr.code = latticeDecision.reason;
+      denyErr.escalation_chain = escalationChain;
+      throw denyErr;
+    }
+    const needsSingleGpuTurn =
+      Boolean(inFlightLedger) &&
+      latticeInput.routeTier === "LOCAL_AIRGAP" &&
+      resolvedGpuCount <= 1;
+    let releaseGpuTurn = null;
     try {
+      if (needsSingleGpuTurn) {
+        releaseGpuTurn = await acquireSingleGpuTurn(inFlightLedger, signal);
+      }
       const invoke = () =>
         callLlmImpl(
           {
@@ -1429,13 +1668,9 @@ export async function routeAndExecute(request, runtime = {}) {
             baseUrl: candidate.base_url,
             apiKey: candidate.api_key,
             model: activeModel,
-            // A caller-supplied model override never silently falls back to a different model.
-            fallbackModel:
-              activeModel === candidate.model &&
-              !isModelDisallowedByRepoPolicy(candidate.fallback_model, modelPolicy).disallowed
-                ? candidate.fallback_model
-                : "",
-            fallbackCostTier: candidate.fallback_cost_tier ?? null,
+            // A caller-supplied model override or policy-denied fallback never silently dispatches.
+            fallbackModel: safeFallbackModel,
+            fallbackCostTier: safeFallbackModel ? (candidate.fallback_cost_tier ?? null) : null,
             systemPrompt: finalSystemPrompt,
             userPrompt: finalUserPrompt,
             images,
@@ -1682,7 +1917,7 @@ export async function routeAndExecute(request, runtime = {}) {
         });
       }
 
-      if (aborted || err?.code === "BUDGET_CAP_EXCEEDED") {
+      if (aborted || err?.code === "BUDGET_CAP_EXCEEDED" || String(err?.code || "").startsWith("DENY_")) {
         if (err?.code === "BUDGET_CAP_EXCEEDED" && !err.escalation_chain) {
           err.escalation_chain = escalationChain;
         }
@@ -1692,6 +1927,13 @@ export async function routeAndExecute(request, runtime = {}) {
       if (!allowEscalation && !transportFailoverExpanded && isTransientTransportError(err) && transportFailoverPeers.length > 0) {
         transportFailoverExpanded = true;
         plan.push(...transportFailoverPeers);
+      }
+    } finally {
+      if (typeof releaseGpuTurn === "function") {
+        releaseGpuTurn();
+      }
+      if (reservationId && inFlightLedger && typeof inFlightLedger.release === "function") {
+        inFlightLedger.release(reservationId);
       }
     }
   }
