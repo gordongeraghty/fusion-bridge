@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { assertCostNear, assertEvenGrowth, codeText } from "./helpers/steady_time.mjs";
 
 import { DEFAULT_CONFIG, STARTER_PRESETS, validateConfig } from "../src/contracts/config_schema.mjs";
 import { routeAndExecute } from "../src/router/capability_router.mjs";
@@ -1306,17 +1307,12 @@ test("redact.mjs: keeps JSON valid when a quoted value ends at a quote inside th
   );
 });
 
-test("redact.mjs: stays fast on long repeated names and still matches names of any length", () => {
-  for (const input of [
-    "tokentoken".repeat(6600),
-    `\\n${"TOKEN_TOKEN_".repeat(5500)}`,
-    `\n${"TOKEN_".repeat(11000)}`,
-    `"${"TOKEN_".repeat(11000)}`,
-  ]) {
-    const started = performance.now();
-    redactSensitiveContent(input);
-    // These take a few milliseconds. The limit leaves room for a slow or busy machine.
-    assert.ok(performance.now() - started < 1000, input.slice(0, 24));
+test("redact.mjs: stays fast on long repeated names and still matches names of any length", async () => {
+  for (const [start, unit] of [["", "tokentoken"], ["\\n", "TOKEN_TOKEN_"], ["\n", "TOKEN_"], ['"', "TOKEN_"]]) {
+    const build = (size) => start + unit.repeat(size / unit.length);
+    await assertEvenGrowth(redactSensitiveContent, build, 264_000, start + unit);
+    const [hard, usual] = [build(264_000), codeText(264_000)];
+    await assertCostNear(() => redactSensitiveContent(hard), () => redactSensitiveContent(usual), 20, start + unit);
   }
 
   // No length of name stops matching: a limit would leave the value of a longer name in view.
@@ -1330,18 +1326,17 @@ test("redact.mjs: stays fast on long repeated names and still matches names of a
 
 // Every repeat leaves a closing backslash to add at the end, which once took time growing with the
 // square of the size.
-test("redact.mjs: stays fast when many quoted values need closing backslashes", () => {
+test("redact.mjs: stays fast when many quoted values need closing backslashes", async () => {
   const key = tok("sk-", "proj-MockOpenAiSecretKey1234567890");
   for (const unit of [
     `token="${tok("hf_", "abcdefghijkl")} \\" `,
     `${JSON.stringify({ token_a: `old ${key} in "q" ok` })},`,
     `${JSON.stringify(JSON.stringify({ token_a: `old ${key} in "q" ok` }))},`,
   ]) {
-    const input = unit.repeat(Math.ceil(500000 / unit.length));
-    const started = performance.now();
-    const res = redactSensitiveContent(input);
-    // These take well under 200 ms. The quadratic code took seconds.
-    assert.ok(performance.now() - started < 1000, unit);
-    assert.ok(!res.text.includes(key), unit);
+    const run = (input) => assert.ok(!redactSensitiveContent(input).text.includes(key), unit);
+    const build = (size) => unit.repeat(Math.ceil(size / unit.length));
+    await assertEvenGrowth(run, build, 500_000, unit);
+    const [hard, usual] = [build(500_000), codeText(500_000)];
+    await assertCostNear(() => run(hard), () => run(usual), 20, unit);
   }
 });

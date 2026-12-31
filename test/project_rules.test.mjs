@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +10,7 @@ import { loadConfig, validateConfig } from "../src/contracts/config_schema.mjs";
 import { routeAndExecute } from "../src/router/capability_router.mjs";
 import * as airlock from "../src/safety/airlock.mjs";
 import { createInFlightLedger, evaluateDispatchLattice } from "../src/safety/policy_lattice.mjs";
+import { assertCostNear, assertEvenGrowth } from "./helpers/steady_time.mjs";
 
 const { deriveDispatchLatticeInput, evaluateAirlock, isRestrictedPolicyRepo, selectStrictestPolicyRepo } = airlock;
 
@@ -167,13 +169,27 @@ test("a plain word matches any folder that contains it; * matches one whole fold
   assert.equal(isRestrictedPolicyRepo("/work/cme-view", { local_only: ["cme-*"] }), true);
 });
 
-test("matching stays fast on hostile names and patterns", () => {
+test("matching stays fast on hostile names and patterns", async () => {
   const rules = { local_only: ["*a".repeat(99) + "*b", "(a+)+$", "a*".repeat(99) + "c"] };
-  const hostile = `/work/${"a".repeat(200000)}!/${"a|".repeat(20000)}`;
-  const started = performance.now();
-  assert.equal(isRestrictedPolicyRepo(hostile, rules), false);
+  const hostile = (size) => `/work/${"a".repeat(size)}!/${"a|".repeat(size / 10)}`;
+  // A pattern that tries every split would not end at all. In a program of its own it can be stopped.
+  const child = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", `import { isRestrictedPolicyRepo } from ${JSON.stringify(new URL("../src/safety/airlock.mjs", import.meta.url).href)};
+      console.log(isRestrictedPolicyRepo(${JSON.stringify(hostile(1000))}, ${JSON.stringify(rules)}));`],
+    { encoding: "utf8", timeout: 60_000 }
+  );
+  assert.equal(child.stdout.trim(), "false", "a short hostile name took more than a minute");
+  await assertEvenGrowth((name) => assert.equal(isRestrictedPolicyRepo(name, rules), false), hostile, 200_000, "a hostile name");
+  // Against only folding and splitting the same text: about 20 times as long now.
+  const long = hostile(200_000);
+  await assertCostNear(
+    () => assert.equal(isRestrictedPolicyRepo(long, rules), false),
+    () => long.normalize("NFC").toLowerCase().split(/[\\/|]+/).filter(Boolean),
+    100,
+    "a hostile name"
+  );
   assert.equal(isRestrictedPolicyRepo(`/w/${"a".repeat(120)}b`, rules), true);
-  assert.ok(performance.now() - started < 1000);
 });
 
 test("the strictest folder wins and no_qwen from another folder still applies", () => {

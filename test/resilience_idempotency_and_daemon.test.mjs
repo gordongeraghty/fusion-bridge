@@ -29,6 +29,7 @@ import {
   createRequestIdempotencyStore,
 } from "../src/router/request_idempotency.mjs";
 import { redactSensitiveContent } from "../src/safety/redact.mjs";
+import { fastestOfFive } from "./helpers/steady_time.mjs";
 
 function makeTempDir(t, prefix = "fusion-resilience-") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -235,12 +236,23 @@ describe("request_idempotency ring buffer and cancel lane", () => {
 
     // Allow microtask launch so executeFn attaches its abort listener.
     await Promise.resolve();
-    const t0 = performance.now();
+    // No await in between: the abort was seen before the call returned, so it is synchronous.
     const cancelled = store.cancelRequest("cancel-me", "user aborted");
-    const elapsedMs = performance.now() - t0;
     assert.equal(cancelled, true);
     assert.equal(seenAborted, true);
-    assert.ok(elapsedMs < 50, `expected synchronous cancel, took ${elapsedMs}ms`);
+    const others = Array.from({ length: 5 }, (_, i) =>
+      store.run({
+        clientRequestId: `other-${i}`,
+        toolName: "fusion_delegate",
+        args: { task: "slow" },
+        executeFn: (signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true })),
+      }).catch(() => {})
+    );
+    await Promise.resolve();
+    let next = 0;
+    const elapsedMs = fastestOfFive(() => assert.equal(store.cancelRequest(`other-${next++}`, "user aborted"), true));
+    assert.ok(elapsedMs < 50, `expected a quick cancel, took ${elapsedMs}ms`);
+    await Promise.all(others);
     await assert.rejects(running, (err) => err?.aborted === true && err?.clientRequestCancelled === true);
     assert.equal(store.size(), 0);
 

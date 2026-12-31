@@ -2,6 +2,7 @@
 // All values are made up and built from pieces so that no scanner sees a whole token.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { fastestOfFive } from "./helpers/steady_time.mjs";
 
 const { redactSensitiveContent: redact } = await import(
   process.env.REDACT_MODULE || "../src/safety/redact.mjs"
@@ -726,9 +727,8 @@ test("a name and a value that hold quotes or key marks end quickly", () => {
     { name: "token='", value: "1'2" },
     { name: `${"-----BEGIN "}PRIVATE KEY-----`, value: `${"-----END "}PRIVATE KEY-----` },
   ]) {
-    const start = performance.now();
-    assert.doesNotThrow(() => redact(JSON.stringify([row])));
-    assert.ok(performance.now() - start < 1000);
+    // Well under a millisecond each. The old loop took more than 100, and then ran out of stack.
+    assert.ok(fastestOfFive(() => assert.doesNotThrow(() => redact(JSON.stringify([row])))) < 50);
   }
 });
 

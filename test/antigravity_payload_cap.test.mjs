@@ -19,6 +19,7 @@ import {
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
 import { redactSensitiveContent } from "../src/safety/redact.mjs";
+import { assertCostNear, assertEvenGrowth, assertUnder, codeText } from "./helpers/steady_time.mjs";
 
 function makeTempDir(prefix = "fusion-payload-cap-") {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -873,22 +874,33 @@ describe("long answers", () => {
   }));
 
   it("long runs of blank lines, spaces and open blocks take no noticeable time", withDir(async (dir) => {
-    const size = 200_000;
-    const fillers = [`x${"\n".repeat(size)}`, `import ${" ".repeat(size)}`, `all${"\n".repeat(size)}`, `\`\`\`${"\n".repeat(size)}`, "at\n".repeat(size / 3)];
+    const fillers = [
+      (size) => `x${"\n".repeat(size)}`,
+      (size) => `import ${" ".repeat(size)}`,
+      (size) => `all${"\n".repeat(size)}`,
+      (size) => `\`\`\`${"\n".repeat(size)}`,
+      (size) => "at\n".repeat(size / 3),
+    ];
     let answer = "ok";
     const server = makeServer(dir, { text: () => answer });
-    for (const text of fillers) {
+    for (const build of fillers) {
       for (const [name, args] of [
-        ["fusion_delegate", { task: "x", content: text, tier: "auto" }],
-        ["fusion_critique", { content: text }],
-        ["fusion_critique", { mode: "claimcheck", content: text, requirement_text: "Must hold." }],
+        ["fusion_delegate", { task: "x", tier: "auto" }],
+        ["fusion_critique", {}],
+        ["fusion_critique", { mode: "claimcheck", requirement_text: "Must hold." }],
       ]) {
-        const start = performance.now();
-        assert.equal((await call(server, args, null, name)).reply.result.isError, false);
-        answer = text;
-        await call(server, name === "fusion_delegate" ? {} : { ...args, content: "a" }, null, name);
-        answer = "ok";
-        assert.ok(performance.now() - start < 4000, `${name} with ${JSON.stringify(text.slice(0, 8))}`);
+        const run = async (text) => {
+          assert.equal((await call(server, { ...args, content: text }, null, name)).reply.result.isError, false);
+          answer = text;
+          await call(server, name === "fusion_delegate" ? {} : { ...args, content: "a" }, null, name);
+          answer = "ok";
+        };
+        const label = `${args.mode ?? name} with ${JSON.stringify(build(8))}`;
+        await assertEvenGrowth(run, build, 200_000, label);
+        const [hard, usual] = [build(200_000), codeText(200_000)];
+        await assertCostNear(() => run(hard), () => run(usual), 20, label);
+        // A tool that is slow on every long text. This takes about 40 ms on a fast laptop.
+        if (build === fillers[0]) await assertUnder(4000, () => run(usual), args.mode ?? name);
       }
     }
   }));

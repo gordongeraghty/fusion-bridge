@@ -1,8 +1,8 @@
-// Hostile text must not take much longer than its size suggests. Each case doubles an input and
-// compares the times, so a slow or busy machine changes both sides alike.
+// Hostile text must not take much longer than its size suggests. See helpers/steady_time.mjs for how a slow
+// or busy machine is kept out of the result.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { performance } from "node:perf_hooks";
+import { assertCostNear, assertEvenGrowth, assertUnder, codeText } from "./helpers/steady_time.mjs";
 
 const { redactSensitiveContent: redact } = await import(
   process.env.REDACT_MODULE || "../src/safety/redact.mjs"
@@ -11,8 +11,9 @@ const { redactSensitiveContent: redact } = await import(
 const repeat = (unit) => (size) => unit.repeat(Math.ceil(size / unit.length));
 const BEGIN = ["-----BEGIN ", "PRIVATE KEY-----"].join("");
 
+const SIZE = 128_000;
 // Cases that were slow only on larger text.
-const SIZES = { "key headers before one far END line": 256000, "unclosed key headers": 256000, "unclosed key headers with a version": 128000 };
+const SIZES = { "key headers before one far END line": 1_024_000, "unclosed key headers": 1_024_000, "unclosed key headers with a version": 512_000 };
 
 const CASES = {
   "blank lines": repeat("\n"),
@@ -31,6 +32,7 @@ const CASES = {
   "one long name of keywords": repeat("TOKEN_"),
   "names joined by signs": repeat("password="),
   "names joined by colons": repeat("password: "),
+  "list starts": repeat("passwords: ["),
   "a name and many spaces": (n) => `token${" ".repeat(n)}`,
   "a value with many commas": (n) => `token=a${",a".repeat(n / 2)}`,
   "an argument and many spaces": (n) => ` --user${" ".repeat(n)}`,
@@ -63,44 +65,38 @@ const CASES = {
   "quotes in a diff header": (n) => `diff --git a/x${'"'.repeat(n)}x b/y`,
 };
 
-function best(text, rounds) {
-  let time = Infinity;
-  // One round is enough once it is clearly slow.
-  for (let i = 0; i < rounds && !(time < Infinity && time > 200); i += 1) {
-    const started = performance.now();
-    redact(text);
-    time = Math.min(time, performance.now() - started);
-  }
-  return time;
-}
-
 for (const [name, build] of Object.entries(CASES)) {
-  test(`redaction time grows with the size of the text: ${name}`, () => {
-    const size = SIZES[name] ?? 32000;
-    let ratio = 0;
-    // Quadratic code gives about 4 every time. Take the best of a few tries, as other work on the
-    // machine can slow one of the two runs.
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const small = best(build(size), 3);
-      const large = best(build(2 * size), 3);
-      // Under 20 ms the clock and the garbage collector decide the ratio, and nothing is slow.
-      if (large < 20) return;
-      ratio = large / small;
-      if (ratio < 3) return;
-      if (small > 200) break;
-    }
-    assert.fail(`doubling the text took ${ratio.toFixed(1)} times as long`);
+  test(`redaction time grows with the size of the text: ${name}`, () =>
+    assertEvenGrowth(redact, build, SIZES[name] ?? SIZE, name));
+}
+
+// Growth alone does not show a rule that is slow from the start. Each text is compared with one of the same
+// shape that the slow rule does not start on, or with ordinary code. For the first six the numbers stand between
+// what the text takes now and what it took with the slow rules: about 2 and 45 times as long for "az -p a ".
+// "password=" was above its limit in one old version only, and "passwords: [" never was. Theirs are about 3 and
+// 6 times what they take now.
+for (const [unit, plain, limit] of [
+  ["az -p a ", "az xp a ", 12],
+  ["az -pa ", "az xpa ", 12],
+  ["-p ", "xp ", 12],
+  ["-a a ", "xa a ", 12],
+  ["docker login -p a ", "docker login xp a ", 5],
+  ["curl -u a:b ", "curl xu a:b ", 12],
+  ["password=", null, 20],
+  ["passwords: [", null, 8],
+]) {
+  test(`950,000 characters of ${JSON.stringify(unit)} cost about as much as similar text`, () => {
+    const hard = repeat(unit)(950_000);
+    const usual = plain ? repeat(plain)(950_000) : codeText(950_000);
+    return assertCostNear(() => redact(hard), () => redact(usual), limit, unit);
   });
 }
 
-// Growth alone does not show a rule that is slow from the start. These took 1 to 8 seconds, and content
-// may hold 2 million characters. The limit leaves room for a slow or busy machine.
-for (const unit of ["az -p a ", "az -pa ", "-p ", "-a a ", "docker login -p a ", "curl -u a:b ", "password=", "passwords: ["]) {
-  test(`950,000 characters of ${JSON.stringify(unit)} take less than two seconds`, () => {
-    const text = unit.repeat(Math.ceil(950_000 / unit.length));
-    assert.ok(best(text, 2) < 2000);
-  });
-}
+// The comparisons above cannot see a fault that slows every text alike. This takes about 30 ms on a fast laptop.
+test("950,000 characters of ordinary code take less than five seconds", () => {
+  const text = codeText(950_000);
+  return assertUnder(5000, () => redact(text), "ordinary code");
+});
 
 test("the rules that were made faster still find secrets", () => {
   const value = ["hunter2", "hunter2X"].join("");

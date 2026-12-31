@@ -18,6 +18,7 @@ import {
   evaluateDispatchLattice,
   hashToolsManifest,
 } from "../src/safety/policy_lattice.mjs";
+import { fastestOfFive } from "./helpers/steady_time.mjs";
 
 // Made-up project names, set the way a user would set them in their own config.
 const RULES = {
@@ -27,54 +28,56 @@ const RULES = {
 };
 
 test("exhaustive finite-domain FIDES x billing-tier x GPU lattice (108 combinations)", () => {
-  const started = performance.now();
   let count = 0;
+  const sweep = () => {
+    count = 0;
+    for (const dataClass of DATA_CLASSES) {
+      for (const confidentiality of CONFIDENTIALITY) {
+        for (const integrity of INTEGRITY) {
+          for (const routeTier of ROUTE_TIERS) {
+            for (const gpuCount of [0, 1, 2]) {
+              count += 1;
+              const res = evaluateDispatchLattice({
+                dataClass,
+                confidentiality,
+                integrity,
+                routeTier,
+                gpuCount,
+                requestedConcurrency: 4,
+                inFlightRequests: 0,
+                maxBudgetUsd: 10,
+                reservedInFlightUsd: 0,
+                estimatedCallUsd: 0.25,
+              });
 
-  for (const dataClass of DATA_CLASSES) {
-    for (const confidentiality of CONFIDENTIALITY) {
-      for (const integrity of INTEGRITY) {
-        for (const routeTier of ROUTE_TIERS) {
-          for (const gpuCount of [0, 1, 2]) {
-            count += 1;
-            const res = evaluateDispatchLattice({
-              dataClass,
-              confidentiality,
-              integrity,
-              routeTier,
-              gpuCount,
-              requestedConcurrency: 4,
-              inFlightRequests: 0,
-              maxBudgetUsd: 10,
-              reservedInFlightUsd: 0,
-              estimatedCallUsd: 0.25,
-            });
-
-            if (dataClass === "COMMERCIAL" && routeTier === "FREE_TRAINING_LOGGED") {
-              assert.equal(res.allowed, false);
-              assert.equal(res.reason, "DENY_BILLING_TIER_CONTAMINATION");
-            } else if (
-              confidentiality === "PRIVATE" &&
-              integrity === "UNTRUSTED" &&
-              routeTier !== "LOCAL_AIRGAP"
-            ) {
-              assert.equal(res.allowed, false);
-              assert.equal(res.reason, "DENY_LETHAL_TRIFECTA_EGRESS");
-            } else {
-              assert.equal(res.allowed, true);
-              assert.equal(res.queued, false);
-              assert.equal(res.reason, "ALLOW");
-              assert.equal(
-                res.effectiveConcurrency,
-                routeTier === "LOCAL_AIRGAP" && gpuCount <= 1 ? 1 : 4
-              );
+              if (dataClass === "COMMERCIAL" && routeTier === "FREE_TRAINING_LOGGED") {
+                assert.equal(res.allowed, false);
+                assert.equal(res.reason, "DENY_BILLING_TIER_CONTAMINATION");
+              } else if (
+                confidentiality === "PRIVATE" &&
+                integrity === "UNTRUSTED" &&
+                routeTier !== "LOCAL_AIRGAP"
+              ) {
+                assert.equal(res.allowed, false);
+                assert.equal(res.reason, "DENY_LETHAL_TRIFECTA_EGRESS");
+              } else {
+                assert.equal(res.allowed, true);
+                assert.equal(res.queued, false);
+                assert.equal(res.reason, "ALLOW");
+                assert.equal(
+                  res.effectiveConcurrency,
+                  routeTier === "LOCAL_AIRGAP" && gpuCount <= 1 ? 1 : 4
+                );
+              }
             }
           }
         }
       }
     }
-  }
 
-  const elapsedMs = performance.now() - started;
+  };
+  // A few milliseconds. Only a pause of the machine takes longer, and not five times in a row.
+  const elapsedMs = fastestOfFive(sweep);
   assert.equal(count, 108);
   assert.ok(elapsedMs < 200, `Lattice sweep took ${elapsedMs.toFixed(2)}ms (expected < 200ms)`);
 });
