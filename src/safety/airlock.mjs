@@ -1,15 +1,15 @@
 import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
 import { isOfflineMode } from "./offline.mjs";
-import { evaluateDispatchLattice } from "./policy_lattice.mjs";
+import { evaluateDispatchLattice, ROUTE_TIERS } from "./policy_lattice.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "./ssrf.mjs";
 
 // Only these privacy modes permit non-loopback egress; anything else (including typos) fails closed.
 const EGRESS_PRIVACY_MODES = new Set(["hybrid", "cloud"]);
 // Only these confidentiality tiers permit non-loopback egress; anything else fails closed.
 const EGRESS_CONFIDENTIALITY_TIERS = new Set(["public", "internal"]);
-const BULKWRIGHT_REPO_RE = /(?:^|[\\/])bulkwright(?:$|[\\/])/i;
+const BULKWRIGHT_REPO_RE = /(?:^|[\\/|])bulkwright(?:$|[\\/|])/i;
 const COMMERCIAL_REPO_RE =
-  /(?:^|[\\/])(?:bulkwright|empire-amplify|private-repo-mg|book-store|ea-[a-z0-9-]+|meta-ads[a-z0-9-]*|google-ads[a-z0-9-]*)(?:$|[\\/])/i;
+  /(?:^|[\\/|])(?:bulkwright|empire-amplify|private-repo-mg|book-store|ea-[a-z0-9-]+|meta-ads[a-z0-9-]*|google-ads[a-z0-9-]*)(?:$|[\\/|])/i;
 const RESEARCH_NO_QWEN_REPO_RE = /research_projects/i;
 const LATTICE_PRECHECK_DENIES = new Set([
   "DENY_MALFORMED_POLICY_LABEL",
@@ -18,9 +18,38 @@ const LATTICE_PRECHECK_DENIES = new Set([
   "DENY_LETHAL_TRIFECTA_EGRESS",
 ]);
 
-export function isRestrictedPolicyRepo(repoName) {
+function policyRepoStrictness(repoName) {
   const s = String(repoName || "");
-  return BULKWRIGHT_REPO_RE.test(s) || COMMERCIAL_REPO_RE.test(s) || RESEARCH_NO_QWEN_REPO_RE.test(s);
+  if (BULKWRIGHT_REPO_RE.test(s)) return 3;
+  if (COMMERCIAL_REPO_RE.test(s)) return 2;
+  if (RESEARCH_NO_QWEN_REPO_RE.test(s)) return 1;
+  return 0;
+}
+
+export function selectStrictestPolicyRepo(anchors = []) {
+  const nonEmpty = anchors
+    .map((v) => (typeof v === "string" ? v.trim() : ""))
+    .filter(Boolean);
+  let best = "";
+  let bestRank = 0;
+  let hasResearch = false;
+  for (const anchor of nonEmpty) {
+    if (RESEARCH_NO_QWEN_REPO_RE.test(anchor)) hasResearch = true;
+    const rank = policyRepoStrictness(anchor);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = anchor;
+    }
+  }
+  if (!best) return "";
+  if (hasResearch && !RESEARCH_NO_QWEN_REPO_RE.test(best)) {
+    return `${best}|research_projects`;
+  }
+  return best;
+}
+
+export function isRestrictedPolicyRepo(repoName) {
+  return policyRepoStrictness(repoName) > 0;
 }
 
 function normalizeLatticeConfidentiality(value) {
@@ -92,7 +121,7 @@ export function deriveDispatchLatticeInput({
   let derivedRouteTier;
   if (!isExternalEgress) {
     derivedRouteTier =
-      routeTier !== undefined && routeTier !== "LOCAL_AIRGAP" ? routeTier : "LOCAL_AIRGAP";
+      routeTier !== undefined && !ROUTE_TIERS.includes(routeTier) ? routeTier : "LOCAL_AIRGAP";
   } else if (isFreeOrLoggedBackend) {
     derivedRouteTier =
       routeTier !== undefined &&
@@ -123,13 +152,11 @@ export function deriveDispatchLatticeInput({
         : dataClass;
 
   const cfgLatticeConf = normalizeLatticeConfidentiality(config?.confidentiality);
-  const baselineConfidentiality = isBulkwright
+  const baselineConfidentiality = isBulkwright || confTier !== "public"
     ? "PRIVATE"
     : cfgLatticeConf !== undefined
       ? cfgLatticeConf
-      : confTier === "public"
-        ? "PUBLIC"
-        : "PRIVATE";
+      : "PUBLIC";
   const normalizedCallerConf = normalizeLatticeConfidentiality(latticeConfidentiality);
   const derivedConfidentiality =
     normalizedCallerConf === undefined
@@ -296,6 +323,15 @@ export function evaluateAirlock({
     maxBudgetUsd: latticeMaxBudgetUsd,
   });
 
+  const latticeDecision = evaluateDispatchLattice(latticeInput);
+  if (!latticeDecision.allowed && latticeDecision.reason === "DENY_MALFORMED_POLICY_LABEL") {
+    return {
+      allowed: false,
+      reason: `Blocked by policy lattice (${latticeDecision.reason}).`,
+      code: latticeDecision.reason,
+    };
+  }
+
   // Bulkwright repos are strictly 127.0.0.1 LOCAL_AIRGAP with zero cloud egress.
   if (isBulkwrightRepo(latticeInput.repoName) && isExternalEgress) {
     const code =
@@ -312,7 +348,6 @@ export function evaluateAirlock({
     };
   }
 
-  const latticeDecision = evaluateDispatchLattice(latticeInput);
   if (!latticeDecision.allowed && LATTICE_PRECHECK_DENIES.has(latticeDecision.reason)) {
     return {
       allowed: false,

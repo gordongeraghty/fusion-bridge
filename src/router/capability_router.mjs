@@ -16,7 +16,7 @@ import {
 import {
   deriveDispatchLatticeInput,
   evaluateAirlock,
-  isRestrictedPolicyRepo,
+  selectStrictestPolicyRepo,
 } from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
 import { evaluateDispatchLattice } from "../safety/policy_lattice.mjs";
@@ -51,13 +51,15 @@ function resolveGpuCount(hardware) {
 
 function resolveEffectiveRepoName({ reqRepoName, runtimeRepoName, configRepoName, serverRoot }) {
   const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
-  const anchors = [clean(serverRoot), clean(runtimeRepoName), clean(configRepoName)].filter(Boolean);
-  const restrictedAnchor = anchors.find((a) => isRestrictedPolicyRepo(a));
-  if (restrictedAnchor) {
-    return restrictedAnchor;
-  }
+  const strictestAnchor = selectStrictestPolicyRepo([serverRoot, runtimeRepoName, configRepoName]);
   const caller = clean(reqRepoName);
-  return caller || anchors[0] || "";
+  if (strictestAnchor) {
+    if (caller) {
+      return selectStrictestPolicyRepo([strictestAnchor, caller]) || strictestAnchor;
+    }
+    return strictestAnchor;
+  }
+  return caller || clean(serverRoot) || clean(runtimeRepoName) || clean(configRepoName);
 }
 
 async function acquireSingleGpuTurn(inFlightLedger, signal) {
@@ -736,6 +738,10 @@ export function filterEligibleCandidates({
         cpuOffload: Boolean(candidate.cpu_offload),
         serverAlreadyHot: Boolean(candidate.reachable || isManagedRunning),
         managedServerActive: isManagedRunning,
+        singleModelSwap:
+          isManagedRunning &&
+          isLlamaServerBackend(candidate.backendConfig || candidate) &&
+          Number(candidate.backendConfig?.llama_models_max ?? 1) === 1,
       });
       if (headroom && headroom.ok === false) {
         rejected.push({
@@ -896,6 +902,8 @@ export function buildEscalationPlan(
     noQwen = false,
     toolName = "fusion_delegate",
     isCodeOrToolWorkload = false,
+    preferMuseGlimmer = false,
+    avoidModel = "",
   } = {}
 ) {
   const minRank = TIER_ORDER[effectiveTier] ?? 0;
@@ -904,6 +912,13 @@ export function buildEscalationPlan(
   let pool = eligibleCandidates.filter((c) => (TIER_ORDER[c.tier] ?? 0) >= minRank);
   if (pool.length === 0) {
     pool = [...eligibleCandidates];
+  }
+  if (preferMuseGlimmer) {
+    for (const c of eligibleCandidates) {
+      if (c?.locality === "local" && isMuseGlimmerModel(c.model) && !pool.includes(c)) {
+        pool.push(c);
+      }
+    }
   }
 
   const toolSpecRank = (c) => {
@@ -953,7 +968,13 @@ export function buildEscalationPlan(
     return 0;
   };
 
+  const trimmedAvoidModel = typeof avoidModel === "string" ? avoidModel.trim() : "";
   pool.sort((a, b) => {
+    if (preferMuseGlimmer) {
+      const aGlim = a?.locality === "local" && isMuseGlimmerModel(a.model) ? 0 : 1;
+      const bGlim = b?.locality === "local" && isMuseGlimmerModel(b.model) ? 0 : 1;
+      if (aGlim !== bGlim) return aGlim - bGlim;
+    }
     const aRole = matchesRoleBinding(a, roleBinding) ? 0 : 1;
     const bRole = matchesRoleBinding(b, roleBinding) ? 0 : 1;
     if (aRole !== bRole) return aRole - bRole;
@@ -971,6 +992,11 @@ export function buildEscalationPlan(
     if (a.locality !== b.locality) return a.locality === "local" ? -1 : 1;
     // Prefer reachable over unprobed
     if (Boolean(a.reachable) !== Boolean(b.reachable)) return a.reachable ? -1 : 1;
+    if (trimmedAvoidModel) {
+      const aSame = a.model === trimmedAvoidModel ? 1 : 0;
+      const bSame = b.model === trimmedAvoidModel ? 1 : 0;
+      if (aSame !== bSame) return aSame - bSame;
+    }
     if (hasJsonTools) {
       const specDiff = toolSpecRank(a) - toolSpecRank(b);
       if (specDiff !== 0) return specDiff;
@@ -1044,6 +1070,8 @@ export async function routeAndExecute(request, runtime = {}) {
     integrity: reqIntegrity,
     routeTier: reqRouteTier,
     isCodeOrToolWorkload: reqIsCodeOrToolWorkload,
+    preferMuseGlimmer = false,
+    avoidModel = "",
     accept = "",
     constraints = [],
     lenses = [],
@@ -1289,6 +1317,8 @@ export async function routeAndExecute(request, runtime = {}) {
     noQwen: effectiveNoQwen,
     toolName,
     isCodeOrToolWorkload,
+    preferMuseGlimmer,
+    avoidModel,
   });
 
   // When modelOverride names an eligible candidate, promote it to the front so its configured tier label is preserved
@@ -1653,7 +1683,7 @@ export async function routeAndExecute(request, runtime = {}) {
     }
     const needsSingleGpuTurn =
       Boolean(inFlightLedger) &&
-      latticeInput.routeTier === "LOCAL_AIRGAP" &&
+      (candidate.locality === "local" || latticeInput.routeTier === "LOCAL_AIRGAP") &&
       resolvedGpuCount <= 1;
     let releaseGpuTurn = null;
     try {

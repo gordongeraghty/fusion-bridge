@@ -816,10 +816,11 @@ async function runClaimCheckCritique({
 
   // Call 2: Blind Semantic Judge sees ONLY requirement_text + Call 1 plain-English output (no raw code/syntax).
   const call2Messages = buildClaimCheckJudgeMessages(trimmedReq, call1Res.text);
-  const glimmerCandidate =
+  const preferMuseGlimmer =
     (poolLocality === "auto" || poolLocality === "local") &&
-    (tier === "auto" || tier === "deep") &&
-    Array.isArray(runtime.candidates)
+    (tier === "auto" || tier === "deep");
+  const glimmerCandidate =
+    preferMuseGlimmer && Array.isArray(runtime.candidates)
       ? runtime.candidates.find(
           (c) =>
             c &&
@@ -843,13 +844,16 @@ async function runClaimCheckCritique({
       content: call2Messages[1].content,
       context: "",
       modality: "text",
-      tier: tier || "deep",
+      tier: !tier || tier === "auto" ? "deep" : tier,
       confidentiality,
       escalate: Boolean(escalate),
       targetLocality: poolLocality,
       ...(maxCostRemaining !== undefined ? { maxCostUsd: maxCostRemaining } : {}),
       ...(glimmerCandidate
         ? { backendId: glimmerCandidate.backend_id, modelOverride: glimmerCandidate.model }
+        : {}),
+      ...(preferMuseGlimmer
+        ? { preferMuseGlimmer: true, avoidModel: call1Res.model_used || "" }
         : {}),
       responseFormat: "json",
       taskLabel: "claimcheck:judge",

@@ -634,6 +634,7 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
   const serverAlreadyHot = Boolean(options.serverAlreadyHot || managedServerActive);
   const modelResident = Boolean(options.modelResident);
   const cpuOffload = Boolean(options.cpuOffload);
+  const singleModelSwap = Boolean(options.singleModelSwap);
 
   if (!hardware || typeof hardware !== "object") {
     if (options.requireGpu) {
@@ -739,9 +740,9 @@ export function checkHardwareHeadroom(hardware, config = {}, options = {}) {
     };
   }
 
-  // Live VRAM headroom: if explicit model VRAM is provided, check whenever target model is not already resident
+  // Live VRAM headroom: allow swap when a managed single-model llama-server evicts the prior model.
   const skipVramFreeCheck = hasExplicitRequiredVram
-    ? modelResident || (cpuOffload && serverAlreadyHot)
+    ? modelResident || (cpuOffload && serverAlreadyHot) || (singleModelSwap && managedServerActive)
     : serverAlreadyHot;
   if (!skipVramFreeCheck && minFreeMib > 0 && Number.isFinite(freeVramMib) && freeVramMib < minFreeMib) {
     return {

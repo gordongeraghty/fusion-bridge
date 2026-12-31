@@ -13,6 +13,7 @@ import {
 } from "../src/contracts/tool_schemas.mjs";
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
+import { isMuseGlimmerModel } from "../src/router/capability_router.mjs";
 import {
   buildClaimCheckInformalizerMessages,
   buildClaimCheckJudgeMessages,
@@ -570,4 +571,111 @@ test("createMcpServer forwards repoRoot, 40-hex gitHead, and HMAC secret into cl
   assert.equal(ephReceipt.integrity_mode, "hmac-sha256");
   assert.match(ephReceipt.integrity_digest, /^[0-9a-f]{64}$/);
   assert.match(ephReceipt.git_head, /^[0-9a-f]{40}$/);
+});
+
+test("createMcpServer without runtime.candidates selects Muse Glimmer judge even when prior call leaves low free VRAM on single-model llama-server", async () => {
+  const cfg = validateConfig({
+    active_preset: "local-only",
+    local_backends: [
+      {
+        id: "llama-server",
+        backend: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        enabled: true,
+        auto_manage: true,
+        num_ctx: 65536,
+        llama_models_max: 1,
+        fast_model: "gemma4-26b",
+        deep_model: "muse-glimmer-30b-iq2_s",
+        deep_vram_mib: 8694,
+      },
+    ],
+  }).config;
+
+  const seenModels = [];
+  const fakeLocalManager = {
+    getManagedState: () => ({
+      "llama-server": {
+        backendId: "llama-server",
+        baseUrl: "http://127.0.0.1:8080/v1",
+        running: true,
+        activeCalls: 0,
+      },
+    }),
+    withManagedBackend: async (_cfg, fn) => fn(),
+    stopAllSync: () => {},
+  };
+
+  const server = createMcpServer({
+    config: cfg,
+    env: {},
+    localManager: fakeLocalManager,
+    discoveredEndpoints: [
+      {
+        id: "llama-server",
+        base_url: "http://127.0.0.1:8080/v1",
+        reachable: true,
+        models: [
+          { id: "gemma4-26b", context_window: 65536 },
+          { id: "muse-glimmer-30b-iq2_s", context_window: 65536, vram_mib: 8694 },
+        ],
+      },
+    ],
+    // Simulate gemma4-26b still occupying VRAM post-Call-1 on a 12 GB GPU.
+    hardware: {
+      gpuVendor: "nvidia",
+      gpu_count: 1,
+      total_vram_mib: 12231,
+      free_vram_mib: 1800,
+      gpu_utilization_pct: 5,
+      free_ram_mib: 16000,
+      gpus: [{ index: 0, total_vram_mib: 12231, free_vram_mib: 1800 }],
+    },
+    send: () => {},
+    deps: {
+      callLlm: async (req) => {
+        seenModels.push(req.model);
+        if (seenModels.length === 1) {
+          return {
+            ok: true,
+            model: req.model,
+            text: "Accepts requests when amount <= cap and rejects otherwise.",
+          };
+        }
+        return {
+          ok: true,
+          model: req.model,
+          text: '{"verdict":"CONFIRMED","defect_class":"NONE","discrepancy":""}',
+        };
+      },
+    },
+  });
+
+  const resp = await server.handleMessage(
+    {
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: {
+        name: "fusion_critique",
+        arguments: {
+          mode: "claimcheck",
+          content: "post: status == 200 iff amount <= cap",
+          requirement_text: "Return 200 iff amount <= cap.",
+          target: "local",
+          tier: "deep",
+          confidentiality: "local_only",
+        },
+      },
+    },
+    { emit: false }
+  );
+
+  assert.equal(resp.result.isError, false);
+  const payload = resp.result.structuredContent;
+  assert.equal(payload.ok, true);
+  assert.equal(payload.verdict, "VERIFIED");
+  assert.notEqual(payload.claimcheck.informalizer_model, payload.claimcheck.judge_model);
+  assert.equal(isMuseGlimmerModel(payload.claimcheck.judge_model), true);
+  assert.equal(payload.proof_receipt.models.judge, "muse-glimmer-30b-iq2_s");
 });

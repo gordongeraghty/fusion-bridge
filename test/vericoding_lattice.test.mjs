@@ -8,6 +8,7 @@ import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { createLedger } from "../src/observability/ledger.mjs";
 import { createProofReceipt, verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
 import { routeAndExecute } from "../src/router/capability_router.mjs";
+import { deriveDispatchLatticeInput, evaluateAirlock } from "../src/safety/airlock.mjs";
 import {
   CONFIDENTIALITY,
   DATA_CLASSES,
@@ -969,4 +970,143 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
       ),
     (err) => err.code === "DENY_LETHAL_TRIFECTA_EGRESS"
   );
+});
+
+test("Round-3 Nit guards: malformed label precedence, strictest repo anchor with no-Qwen, config confidentiality clamp, and local GPU turn fallback", async () => {
+  const hw = { gpuVendor: "nvidia", gpu_count: 1 };
+  const cfg = validateConfig({
+    privacy_mode: "hybrid",
+    cloud_spend_opt_in: true,
+    max_cost_usd: 1.0,
+    local_backends: [],
+  }).config;
+
+  // 1. Malformed policy label fails with DENY_MALFORMED_POLICY_LABEL even on Bulkwright external egress
+  const badLabel = evaluateAirlock({
+    targetUrl: "https://api.openai.com/v1",
+    locality: "cloud",
+    costTier: "low",
+    estimatedCostUsd: 0.01,
+    repoName: "C:\\GitHub\\Bulkwright\\app",
+    routeTier: "BOGUS",
+    config: cfg,
+  });
+  assert.equal(badLabel.allowed, false);
+  assert.equal(badLabel.code, "DENY_MALFORMED_POLICY_LABEL");
+
+  // 2. config.confidentiality="PUBLIC" cannot downgrade internal to PUBLIC
+  const derived = deriveDispatchLatticeInput({
+    config: { ...cfg, confidentiality: "PUBLIC" },
+    confidentialityTier: "internal",
+    locality: "cloud",
+    targetUrl: "https://api.openai.com/v1",
+    costTier: "low",
+  });
+  assert.equal(derived.confidentiality, "PRIVATE");
+
+  // 3. Bulkwright + research_projects preserves BOTH Bulkwright LOCAL_AIRGAP and research_projects no-Qwen
+  await assert.rejects(
+    () =>
+      routeAndExecute(
+        { task: "both-cloud", targetLocality: "cloud", confidentiality: "public" },
+        {
+          config: { ...cfg, repo_name: "C:\\GitHub\\Bulkwright\\app" },
+          repoRoot: "C:\\GitHub\\research_projects\\study-1",
+          candidates: [
+            {
+              candidate_id: "paid:cloud",
+              backend_id: "openai",
+              backend: "openai",
+              provider: "openai",
+              base_url: "https://api.openai.com/v1",
+              api_key: "sk-test",
+              api_key_env: "OPENAI_API_KEY",
+              model: "gpt-6-luna",
+              modalities: ["text"],
+              locality: "cloud",
+              cost_tier: "low",
+              tier: "deep",
+              context_window: 128000,
+              reachable: true,
+            },
+          ],
+          hardware: hw,
+          inFlightLedger: createInFlightLedger(),
+          deps: { callLlm: async () => ({ ok: true, model: "gpt-6-luna", text: "bad" }) },
+        }
+      ),
+    (err) => err.code === "DENY_LETHAL_TRIFECTA_EGRESS"
+  );
+
+  await assert.rejects(
+    () =>
+      routeAndExecute(
+        { task: "both-qwen", targetLocality: "local" },
+        {
+          config: { ...cfg, repo_name: "C:\\GitHub\\Bulkwright\\app" },
+          repoRoot: "C:\\GitHub\\research_projects\\study-1",
+          candidates: [
+            {
+              candidate_id: "local:qwen",
+              backend_id: "llama-server",
+              backend: "llama-server",
+              provider: "llama-server",
+              base_url: "http://127.0.0.1:8080/v1",
+              model: "Qwen4-35B-A3B",
+              modalities: ["text"],
+              locality: "local",
+              cost_tier: "free",
+              tier: "fast",
+              context_window: 65536,
+              reachable: true,
+            },
+          ],
+          hardware: hw,
+          inFlightLedger: createInFlightLedger(),
+          deps: { callLlm: async () => ({ ok: true, model: "Qwen4-35B-A3B", text: "bad" }) },
+        }
+      ),
+    (err) => err.code === "DENY_REPO_MODEL_POLICY_LOCK"
+  );
+
+  // 4. Loopback local with explicit PAID_ZERO_RETENTION still clamps to LOCAL_AIRGAP and serializes single GPU
+  const gpuInflight = createInFlightLedger();
+  let active = 0;
+  let maxActive = 0;
+  const localCand = {
+    candidate_id: "local:gemma",
+    backend_id: "llama-server",
+    backend: "llama-server",
+    provider: "llama-server",
+    base_url: "http://127.0.0.1:8080/v1",
+    model: "gemma4-26b",
+    modalities: ["text"],
+    locality: "local",
+    cost_tier: "free",
+    tier: "fast",
+    context_window: 65536,
+    reachable: true,
+  };
+  const runLocal = (label) =>
+    routeAndExecute(
+      { task: label, targetLocality: "local", routeTier: "PAID_ZERO_RETENTION" },
+      {
+        config: { ...cfg, privacy_mode: "local-only" },
+        candidates: [localCand],
+        hardware: hw,
+        inFlightLedger: gpuInflight,
+        deps: {
+          callLlm: async (req) => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await new Promise((r) => setTimeout(r, 25));
+            active -= 1;
+            return { ok: true, model: req.model, text: label, usage: { promptTokens: 5, completionTokens: 2 } };
+          },
+        },
+      }
+    );
+  await Promise.all([runLocal("x"), runLocal("y")]);
+  assert.equal(maxActive, 1);
+  assert.deepEqual(gpuInflight.snapshot(), { inFlightTotal: 0, inFlightLocal: 0, reservedUsd: 0 });
 });
