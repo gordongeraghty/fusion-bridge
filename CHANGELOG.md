@@ -2,6 +2,30 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.6.0] - 2026-12-31
+
+**This is a security update. Please update from 2.5.1 and older.**
+
+### Security
+- Secrets are found in many more forms before text goes to a cloud model or an adapter: names in any case, short values, headers, cookies, connection strings, command lines, private keys that were cut off, and signs written as escapes such as `\u0022`. Text that was JSON stays valid JSON.
+- Programs such as `git`, `nvidia-smi` and `llama-server` are started by their full path, and never from the project folder.
+- `spec_path` follows the same rules as `file_paths`.
+- Known kinds of secret are also hidden in every reply, in saved answers, and in the names that the local ledger keeps.
+- Long runs of blank lines or spaces no longer block the server.
+
+### Added
+- **Setup for more apps:** `fusion-bridge init --host <app>` for Claude Code, Codex, Antigravity, Gemini CLI, Cursor and OpenCode ([quick start](docs/quick-start.md)).
+- Clean-room vericoding sanitizer (`src/safety/vericoding_sanitizer.mjs`), Two-Call Blind `ClaimCheck` mode on `fusion_critique` (`mode: "claimcheck"`, `spec_path`, `requirement_text`), tamper-evident HMAC-SHA256 `vericoding-receipt.v1` proof receipts (`src/observability/proof_receipt.mjs`), and the bundled `skills/clean-room-vericoding/` skill and Surface A/B checker.
+- FIDES pre-dispatch policy lattice (`src/safety/policy_lattice.mjs`) with synchronous request-time budget and concurrency reservations (`createInFlightLedger`), strictest repository anchor resolution (`selectStrictestPolicyRepo`), `project_rules` in your own config for projects that stay local, take no free cloud, or take no Qwen model ([configuration](docs/configuration.md)), single-GPU FIFO turn serialization (`acquireSingleGpuTurn`), and order-invariant tools manifest hashing (`hashToolsManifest`).
+- Reply limit for Antigravity: an answer over 8,000 bytes is saved to a file in the `spillover` folder beside `config.json`, and the app gets a preview, the path and the `continuation_id`. Other apps get the whole answer. `max_inline_reply_bytes` sets a limit for every app, or turns it off ([configuration](docs/configuration.md)). [PRIVACY.md](PRIVACY.md) describes the saved files. They are deleted after 7 days.
+- `client_request_id` on `fusion_delegate`, `fusion_critique`, `fusion_fanout` and `fusion_dispatch`: a repeated call with the same id within 15 minutes gets the first answer, two at the same time share one run, and `notifications/cancelled` with the id stops it. Failed, empty and unreadable answers are not kept, and a changed file makes the call run again.
+- Managed loopback daemon PID/port ledger (`src/providers/daemon_ledger.mjs`, schema `daemon-ledger.v1`) wired into `local_manager.mjs` with dead-PID pruning, `/health` verification, and PID-reuse termination guards.
+- Cumulative-vs-delta adapter token usage normalization (`normalizeTurnUsage` in `src/providers/adapter_client.mjs`) preventing double-counting from persistent session adapters with `usage_accounting_mode: "cumulative"`.
+
+### Fixed
+- Fast-tier text-only routing (including `claimcheck:informalizer` Call 1) now ranks local Qwen4 / Qwen3 MoE models (`qwen4-35b-a3b`, `thinkingcap-qwen4`, `qwen3-30b`/`35b`/`a3b`) ahead of `gemma4-26b` on non-`no-Qwen` repositories, avoiding alphabetical selection timeouts while keeping `gemma4-26b` primary for image/vision requests and for projects under the `no_qwen` rule, and keeping `muse-glimmer-30b-iq2_s` primary for Call 2 (`claimcheck:judge`). Cold `llama-server` preset INI sections are also inspected when discovery returns no live models.
+- `fusion_critique` Call 2 local Muse Glimmer candidate shortcut now excludes `call1Res.model_used` so Call 1 and Call 2 remain distinct models.
+
 ## [2.5.1] - 2026-12-30
 
 ### Changed

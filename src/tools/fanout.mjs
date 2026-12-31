@@ -1,3 +1,4 @@
+import { imageFilePaths } from "../safety/project_scope.mjs";
 import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { normalizeImageAttachments } from "../providers/llm_client.mjs";
@@ -49,8 +50,14 @@ export async function runFanoutTool(args = {}, runtime = {}) {
     hardware,
   });
 
+  // One request: a file named by any item counts for all of them, as they share the context.
+  const projectFiles = imageFilePaths(
+    items.flatMap((item) => item?.images ?? []),
+    runtime.pathGuardOptions
+  );
   const itemRuntime = {
     ...runtime,
+    projectFiles,
     continuationStore: null,
     hardware,
     onProgress: null,

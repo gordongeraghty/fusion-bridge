@@ -1,4 +1,3 @@
-import { execFileSync, spawn } from "node:child_process";
 import {
   buildAdapterRequest,
   validateAdapterDefinition,
@@ -6,8 +5,9 @@ import {
   validateAdapterResponse,
 } from "../contracts/adapter_contract.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
+import { safeExecFileSync, safeSpawn } from "../safety/find_program.mjs";
 import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
-import { redactSensitiveContent } from "../safety/redact.mjs";
+import { UNSAFE_OBJECT_KEYS, scanJsonValue, redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
 const MAX_ADAPTER_OUTPUT_BYTES = 10 * 1024 * 1024;
@@ -42,8 +42,8 @@ function killChildTree(proc, platform, execFileSyncImpl) {
 }
 
 async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) {
-  const spawnImpl = deps.spawn || spawn;
-  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  const spawnImpl = deps.spawn || safeSpawn;
+  const execFileSyncImpl = deps.execFileSync || safeExecFileSync;
   const platform = deps.platform || process.platform;
   const sanitizeErrFn = deps.sanitizeErrorBody || sanitizeErrorBody;
 
@@ -240,7 +240,6 @@ async function runHttpAdapter(adapter, requestEnvelope, timeoutMs, signal, deps)
   }
 }
 
-const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const COST_PAYLOAD_KEYS = ["max_cost_usd", "estimated_cost_usd", "budget_usd"];
 
 function isPlainObject(value) {
@@ -320,58 +319,7 @@ export function scanAndRedactAdapterPayload(payload, redactImpl = redactSensitiv
   const jsonText = JSON.stringify(payload ?? {});
   const originalPayload = jsonText === undefined ? {} : JSON.parse(jsonText);
 
-  let redactionsApplied = 0;
-  let secretDetected = false;
-
-  const walk = (node) => {
-    if (typeof node === "string") {
-      const scan = redactImpl(node) || { text: node, redactionsApplied: 0, secretDetected: false };
-      if (scan.redactionsApplied) {
-        redactionsApplied += scan.redactionsApplied;
-      }
-      if (scan.secretDetected) {
-        secretDetected = true;
-      }
-      return typeof scan.text === "string" ? scan.text : node;
-    }
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item));
-    }
-    if (node && typeof node === "object") {
-      const out = {};
-      for (const [key, val] of Object.entries(node)) {
-        if (UNSAFE_OBJECT_KEYS.has(key)) continue;
-        const keyScan = redactImpl(key) || { text: key, redactionsApplied: 0, secretDetected: false };
-        if (keyScan.redactionsApplied) {
-          redactionsApplied += keyScan.redactionsApplied;
-        }
-        if (keyScan.secretDetected) {
-          secretDetected = true;
-        }
-        const safeKey = typeof keyScan.text === "string" && keyScan.text.length > 0 ? keyScan.text : key;
-        if (UNSAFE_OBJECT_KEYS.has(safeKey)) continue;
-
-        let redactedVal = walk(val);
-        if (typeof val === "string") {
-          const kvScan =
-            redactImpl(`${JSON.stringify(key)}:${JSON.stringify(redactedVal)}`) || {
-              redactionsApplied: 0,
-              secretDetected: false,
-            };
-          if (kvScan.secretDetected || (kvScan.redactionsApplied || 0) > 0) {
-            secretDetected = true;
-            redactionsApplied += kvScan.redactionsApplied || 1;
-            redactedVal = "[REDACTED_SECRET]";
-          }
-        }
-        out[safeKey] = redactedVal;
-      }
-      return out;
-    }
-    return node;
-  };
-
-  const redactedPayload = walk(originalPayload);
+  const { value: redactedPayload, redactionsApplied, secretDetected } = scanJsonValue(originalPayload, redactImpl);
   return { originalPayload, redactedPayload, redactionsApplied, secretDetected };
 }
 
@@ -420,6 +368,54 @@ export function sanitizeAdapterValue(value, sanitizeOutputImpl = sanitizeModelOu
   return value;
 }
 
+function clampNonNegInt(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? Math.max(0, Math.floor(num)) : 0;
+}
+
+/**
+ * Normalizes reported token usage across delta and cumulative accounting modes.
+ * Guarantees non-negative integers and total_tokens === prompt_tokens + completion_tokens.
+ * @param {{ prompt_tokens?: number, completion_tokens?: number, input_tokens?: number, output_tokens?: number } | null | undefined} previousRawTotals
+ * @param {{ prompt_tokens?: number, completion_tokens?: number, input_tokens?: number, output_tokens?: number } | null | undefined} reportedUsage
+ * @param {"delta" | "cumulative"} [accountingMode]
+ */
+export function normalizeTurnUsage(previousRawTotals, reportedUsage, accountingMode = "delta") {
+  const prompt = clampNonNegInt(reportedUsage?.prompt_tokens ?? reportedUsage?.input_tokens ?? 0);
+  const completion = clampNonNegInt(
+    reportedUsage?.completion_tokens ?? reportedUsage?.output_tokens ?? 0
+  );
+
+  let deltaPrompt = prompt;
+  let deltaCompletion = completion;
+
+  if (accountingMode === "cumulative" && previousRawTotals && typeof previousRawTotals === "object") {
+    const prevPrompt = clampNonNegInt(
+      previousRawTotals.prompt_tokens ?? previousRawTotals.input_tokens ?? 0
+    );
+    const prevCompletion = clampNonNegInt(
+      previousRawTotals.completion_tokens ?? previousRawTotals.output_tokens ?? 0
+    );
+    if (prompt < prevPrompt) {
+      deltaPrompt = prompt;
+      deltaCompletion = completion;
+    } else {
+      deltaPrompt = prompt - prevPrompt;
+      deltaCompletion = Math.max(0, completion - prevCompletion);
+    }
+  }
+
+  return {
+    prompt_tokens: deltaPrompt,
+    completion_tokens: deltaCompletion,
+    total_tokens: deltaPrompt + deltaCompletion,
+    baseline: {
+      prompt_tokens: prompt,
+      completion_tokens: completion,
+    },
+  };
+}
+
 /**
  * Executes a configured CLI or HTTP compute adapter under Layer-1 airlock and contract validation.
  */
@@ -431,9 +427,11 @@ export async function executeAdapter(
     confidentialityTier = "internal",
     timeoutMs,
     requestId,
+    repoName,
     config = {},
     env = process.env,
     signal = null,
+    previousUsageTotals = null,
   },
   deps = {}
 ) {
@@ -467,6 +465,8 @@ export async function executeAdapter(
     secretDetected: Boolean(scanResult.secretDetected),
     config,
     env,
+    repoName,
+    adapter: true,
   });
 
   if (!airlock?.allowed) {
@@ -538,6 +538,38 @@ export async function executeAdapter(
   normalized.metadata = sanitizeAdapterValue(normalized.metadata, sanitizeOutputImpl);
   normalized.status = sanitizeAdapterValue(normalized.status, sanitizeOutputImpl);
 
+  let usageBaseline = null;
+  if (isPlainObject(normalized.result?.usage)) {
+    const rawAccountingMode =
+      normalizedAdapter.capabilities?.usage_accounting_mode ??
+      adapter?.capabilities?.usage_accounting_mode;
+    const accountingMode = rawAccountingMode === "cumulative" ? "cumulative" : "delta";
+    const normalizedUsage = normalizeTurnUsage(
+      previousUsageTotals,
+      normalized.result.usage,
+      accountingMode
+    );
+    const nextUsage = {
+      ...normalized.result.usage,
+      prompt_tokens: normalizedUsage.prompt_tokens,
+      completion_tokens: normalizedUsage.completion_tokens,
+      total_tokens: normalizedUsage.total_tokens,
+    };
+    if (accountingMode === "cumulative") {
+      if ("input_tokens" in normalized.result.usage) {
+        nextUsage.input_tokens = normalizedUsage.prompt_tokens;
+      }
+      if ("output_tokens" in normalized.result.usage) {
+        nextUsage.output_tokens = normalizedUsage.completion_tokens;
+      }
+    }
+    normalized.result = {
+      ...normalized.result,
+      usage: nextUsage,
+    };
+    usageBaseline = normalizedUsage.baseline;
+  }
+
   return {
     adapterId: normalizedAdapter.id,
     adapterType: normalizedAdapter.type,
@@ -549,6 +581,7 @@ export async function executeAdapter(
     redactionsApplied: scanResult.redactionsApplied || 0,
     secretDetected: Boolean(scanResult.secretDetected),
     latencyMs: Date.now() - startedAt,
+    ...(usageBaseline ? { usageBaseline } : {}),
     ...normalized,
   };
 }

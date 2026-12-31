@@ -1,13 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { runGit } from "./find_program.mjs";
+import { loadGuardedFilePaths } from "./path_guard.mjs";
+import { loadedFilePaths } from "./project_scope.mjs";
 
 const THINK_RE = /<(?:think|thinking|reasoning|scratchpad)>[\s\S]*?(?:<\/(?:think|thinking|reasoning|scratchpad)>|$)/gi;
 const PLAN_BLOCK_RE = /<plan>[\s\S]*?(?:<\/plan>|$)/gi;
-const AUTHOR_LINE_RE = /^\s*(?:author[_\s]+plan|rationale|author[_\s]+notes?)\s*:.*$/gim;
+const AUTHOR_LINE_RE = /^[ \t]*(?:author[_ \t]+plan|rationale|author[_ \t]+notes?)[ \t]*:.*$/gim;
 const PASS_BANNER_RE =
-  /\b(all\s+\d*\s*tests?\s+passed|automated\s+test\s+suite\s*:\s*pass\w*|build\s+succeeded|0\s+errors?,\s*0\s+warnings?|exit\s+code\s*:\s*0)\b/gi;
+  /\b(all\s+(?:\d+\s*)?tests?\s+passed|automated\s+test\s+suite\s*:\s*pass\w*|build\s+succeeded|0\s+errors?,\s*0\s+warnings?|exit\s+code\s*:\s*0)\b/gi;
 const IDENTITY_HEADER_RE =
   /\b(generated\s+by|authored\s+by|model\s*:)\s*(claude[-\w.]*|gpt[-\w.]*|gemini[-\w.]*|qwen[-\w.]*|gemma[-\w.]*|muse[-\w.]*|llama[-\w.]*|deepseek[-\w.]*|mistral[-\w.]*|o[134][-\w.]*)/gi;
 
@@ -79,49 +81,51 @@ export function sanitizeCritiquePayload(payload) {
   return out;
 }
 
-export function verifyFrozenSpecHash(repoRoot, relativeSpecPath) {
+/**
+ * Reads a committed, unchanged spec file from the server's folder. The file follows the same rules
+ * as file_paths, with the same pathGuardOptions.
+ */
+export function verifyFrozenSpecHash(repoRoot, relativeSpecPath, pathGuardOptions = null) {
   if (
     typeof repoRoot !== "string" ||
     repoRoot.trim().length === 0 ||
     typeof relativeSpecPath !== "string" ||
-    relativeSpecPath.trim().length === 0
+    relativeSpecPath.trim().length === 0 ||
+    path.isAbsolute(relativeSpecPath)
   ) {
-    return { ok: false, error_code: "SPEC_PATH_INVALID" };
-  }
-  if (path.isAbsolute(relativeSpecPath)) {
     return { ok: false, error_code: "SPEC_PATH_INVALID" };
   }
   const cleanRoot = path.resolve(repoRoot);
-  const absSpec = path.resolve(cleanRoot, relativeSpecPath);
-  const relCheck = path.relative(cleanRoot, absSpec);
-  if (
-    !relCheck ||
-    relCheck === ".." ||
-    relCheck.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relCheck) ||
-    !fs.existsSync(absSpec)
-  ) {
-    return { ok: false, error_code: "SPEC_PATH_INVALID" };
+  const baseDir = path.resolve(pathGuardOptions?.baseDir || cleanRoot);
+  let realRoot;
+  let file;
+  try {
+    realRoot = fs.realpathSync.native(cleanRoot);
+    if (fs.lstatSync(path.resolve(baseDir, relativeSpecPath.trim())).isSymbolicLink()) {
+      return { ok: false, error_code: "SPEC_PATH_INVALID" };
+    }
+    [file] = loadGuardedFilePaths([relativeSpecPath], { ...pathGuardOptions, baseDir }).loadedFiles;
+  } catch (err) {
+    const error_code =
+      err?.code === "FILE_OFFLOAD_LIMIT_EXCEEDED"
+        ? "SPEC_FILE_TOO_LARGE"
+        : err?.code === "BINARY_FILE_REJECTED"
+          ? err.code
+          : "SPEC_PATH_INVALID";
+    return { ok: false, error_code };
   }
-  const lstat = fs.lstatSync(absSpec);
-  if (lstat.isSymbolicLink() || !lstat.isFile()) {
-    return { ok: false, error_code: "SPEC_PATH_INVALID" };
-  }
-  const realRoot = fs.realpathSync.native(cleanRoot);
-  const realSpec = fs.realpathSync.native(absSpec);
-  const realRel = path.relative(realRoot, realSpec);
+  const realRel = path.relative(realRoot, file.resolvedPath);
   if (!realRel || realRel === ".." || realRel.startsWith(`..${path.sep}`) || path.isAbsolute(realRel)) {
     return { ok: false, error_code: "SPEC_PATH_INVALID" };
   }
-  const diskBuf = fs.readFileSync(realSpec);
-  const diskLf = normalizeLfBuffer(diskBuf);
+  const diskLf = normalizeLfBuffer(Buffer.from(file.text, "utf8"));
   const diskSha256 = sha256Buffer(diskLf);
-  const gitRel = realRel.replace(/\\/g, "/");
-  const gitRes = spawnSync("git", ["show", `HEAD:${gitRel}`], {
+  // "./" makes git read the path from the server's folder, not from the top of the repo.
+  const gitRes = runGit(["show", `HEAD:./${realRel.replace(/\\/g, "/")}`], {
     cwd: realRoot,
-    shell: false,
     encoding: "buffer",
     timeout: 3000,
+    maxBuffer: 8 * 1024 * 1024,
   });
   if (gitRes.status !== 0 || !gitRes.stdout) {
     return { ok: false, error_code: "SPEC_NOT_COMMITTED_AT_HEAD", diskSha256 };
@@ -139,6 +143,7 @@ export function verifyFrozenSpecHash(repoRoot, relativeSpecPath) {
     ok: true,
     specSha256: diskSha256,
     specText: diskLf.toString("utf8"),
+    projectFiles: loadedFilePaths([file], { ...pathGuardOptions, baseDir }),
   };
 }
 
@@ -176,12 +181,19 @@ export function buildClaimCheckJudgeMessages(humanRequirement, blindInformalizat
   ];
 }
 
+/** The text inside the first ``` block, or "". No regex: one takes minutes on an open block of blank lines. */
+export function firstFencedBlock(text) {
+  const start = text.indexOf("```");
+  const end = start === -1 ? -1 : text.indexOf("```", start + 3);
+  return end === -1 ? "" : text.slice(start + 3, end).replace(/^json/i, "").trim();
+}
+
 function extractClaimCheckJson(rawText) {
   const trimmed = String(rawText || "").trim();
   if (!trimmed) return null;
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
+  const fenced = firstFencedBlock(trimmed);
+  if (fenced) {
+    return fenced;
   }
   const firstBrace = trimmed.indexOf("{");
   const lastBrace = trimmed.lastIndexOf("}");

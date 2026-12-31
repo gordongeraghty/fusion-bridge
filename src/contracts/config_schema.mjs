@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isLlamaServerBackend } from "../providers/local_manager.mjs";
+import { validateProjectRules } from "../safety/project_rules.mjs";
 import { validateAdapterDefinition } from "./adapter_contract.mjs";
 
 export const CONFIG_SCHEMA_VERSION = 1;
@@ -132,6 +133,7 @@ export const DEFAULT_CONFIG = deepFreeze({
   max_cost_usd: 0.0,
   block_cloud_on_secret: true,
   redact_always: false,
+  max_inline_reply_bytes: null,
   allow_cloud_images: false,
   on_battery_policy: "allow",
   max_gpu_temp_c: 85,
@@ -879,6 +881,7 @@ export function validateConfig(raw = {}) {
   const blockCloudOnSecret = raw.block_cloud_on_secret ?? DEFAULT_CONFIG.block_cloud_on_secret;
   const redactAlways = raw.redact_always ?? DEFAULT_CONFIG.redact_always;
   const allowCloudImages = raw.allow_cloud_images ?? DEFAULT_CONFIG.allow_cloud_images;
+  const maxInlineReplyBytes = raw.max_inline_reply_bytes ?? DEFAULT_CONFIG.max_inline_reply_bytes;
   const onBatteryPolicy = raw.on_battery_policy ?? DEFAULT_CONFIG.on_battery_policy;
   const maxGpuTempC = raw.max_gpu_temp_c ?? DEFAULT_CONFIG.max_gpu_temp_c;
   const batteryIdleStopMs = raw.battery_idle_stop_ms ?? DEFAULT_CONFIG.battery_idle_stop_ms;
@@ -915,6 +918,13 @@ export function validateConfig(raw = {}) {
   }
   if (typeof allowCloudImages !== "boolean") {
     errors.push('"allow_cloud_images" must be a boolean.');
+  }
+  if (
+    maxInlineReplyBytes !== null &&
+    maxInlineReplyBytes !== 0 &&
+    !(Number.isInteger(maxInlineReplyBytes) && maxInlineReplyBytes >= 1024 && maxInlineReplyBytes <= 9500)
+  ) {
+    errors.push('"max_inline_reply_bytes" must be 0 (no limit) or a whole number from 1024 to 9500.');
   }
   if (typeof onBatteryPolicy !== "string" || !ON_BATTERY_POLICIES.includes(onBatteryPolicy)) {
     errors.push(`"on_battery_policy" must be one of: ${ON_BATTERY_POLICIES.join(", ")}.`);
@@ -977,6 +987,7 @@ export function validateConfig(raw = {}) {
     getConfigSkippedFreeSlots(raw)
   );
   const roles = validateRoles(raw.roles, errors);
+  const projectRules = validateProjectRules(raw.project_rules, errors);
 
   const normalizedAdapters = [];
   if (raw.adapters !== undefined) {
@@ -1012,6 +1023,7 @@ export function validateConfig(raw = {}) {
     block_cloud_on_secret: blockCloudOnSecret,
     redact_always: redactAlways,
     allow_cloud_images: allowCloudImages,
+    max_inline_reply_bytes: maxInlineReplyBytes,
     on_battery_policy: onBatteryPolicy,
     max_gpu_temp_c: maxGpuTempC,
     battery_idle_stop_ms: batteryIdleStopMs,
@@ -1025,6 +1037,7 @@ export function validateConfig(raw = {}) {
     custom_presets: normalizedCustomPresets,
     adapters: normalizedAdapters,
     ...(roles !== undefined ? { roles } : {}),
+    ...(projectRules !== undefined ? { project_rules: projectRules } : {}),
     ...(typeof raw.no_qwen === "boolean" ? { no_qwen: raw.no_qwen } : {}),
   };
 

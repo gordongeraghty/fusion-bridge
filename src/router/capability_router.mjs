@@ -1,3 +1,4 @@
+import { matchesProjectRule } from "../safety/project_rules.mjs";
 import crypto from "node:crypto";
 import { DEFAULT_CONFIG, getConfigSkippedFreeSlots } from "../contracts/config_schema.mjs";
 import {
@@ -16,10 +17,10 @@ import {
 import {
   deriveDispatchLatticeInput,
   evaluateAirlock,
-  selectStrictestPolicyRepo,
 } from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
 import { evaluateDispatchLattice } from "../safety/policy_lattice.mjs";
+import { imageFilePaths, resolveProjectName } from "../safety/project_scope.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
 import { gradeRequestDifficulty } from "./difficulty.mjs";
@@ -47,19 +48,6 @@ function resolveGpuCount(hardware) {
     return raw;
   }
   return Array.isArray(hardware?.gpus) ? hardware.gpus.length : 1;
-}
-
-function resolveEffectiveRepoName({ reqRepoName, runtimeRepoName, configRepoName, serverRoot }) {
-  const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
-  const strictestAnchor = selectStrictestPolicyRepo([serverRoot, runtimeRepoName, configRepoName]);
-  const caller = clean(reqRepoName);
-  if (strictestAnchor) {
-    if (caller) {
-      return selectStrictestPolicyRepo([strictestAnchor, caller]) || strictestAnchor;
-    }
-    return strictestAnchor;
-  }
-  return caller || clean(serverRoot) || clean(runtimeRepoName) || clean(configRepoName);
 }
 
 async function acquireSingleGpuTurn(inFlightLedger, signal) {
@@ -125,6 +113,7 @@ const MUSE_GLIMMER_IQ2_S_VRAM_MIB = 8694;
 const MUSE_GLIMMER_4BIT_VRAM_MIB = 14950;
 const MUSE_GLIMMER_IQ3_XXS_VRAM_MIB = 10763;
 const QWEN4_CODING_RE = /qwen4[-_ ]?35b|thinkingcap[-_ ]?qwen4/i;
+const QWEN_FAST_MOE_RE = /qwen4[-_ ]?35b|thinkingcap[-_ ]?qwen4|qwen3[-_ .]?(?:30b|35b|a3b)/i;
 const GEMMA_MODEL_RE = /gemma[-_ ]?4/i;
 const QWEN38_MODEL_RE = /qwen3\.8/i;
 
@@ -134,6 +123,10 @@ export function isMuseGlimmerModel(modelName) {
 
 export function isQwen4CodingModel(modelName) {
   return QWEN4_CODING_RE.test(String(modelName || ""));
+}
+
+export function isQwenFastMoeModel(modelName) {
+  return isQwen4CodingModel(modelName) || QWEN_FAST_MOE_RE.test(String(modelName || ""));
 }
 
 export function isGemmaModel(modelName) {
@@ -386,9 +379,12 @@ export function buildCandidateDescriptors({
       addLocalCandidate("deep", fastModel);
     }
 
+    const extraSourceIds =
+      modelIds.length > 0 ? modelIds : Object.keys(preset?.sections || {});
+
     if (provider === "llama-server") {
       const extraDeepIds = new Set(
-        modelIds.filter((id) => isMuseGlimmerModel(id) && id !== deepModel && id !== fastModel)
+        extraSourceIds.filter((id) => isMuseGlimmerModel(id) && id !== deepModel && id !== fastModel)
       );
       for (const glimmerId of extraDeepIds) {
         addLocalCandidate("deep", glimmerId, `${backend.id}:deep:${glimmerId}`);
@@ -397,7 +393,7 @@ export function buildCandidateDescriptors({
 
     if (provider === "llama-server" || provider === "strata") {
       const extraQwen4Ids = new Set(
-        modelIds.filter((id) => isQwen4CodingModel(id) && id !== deepModel && id !== fastModel)
+        extraSourceIds.filter((id) => isQwenFastMoeModel(id) && id !== deepModel && id !== fastModel)
       );
       for (const qwen4Id of extraQwen4Ids) {
         addLocalCandidate("fast", qwen4Id, `${backend.id}:fast:${qwen4Id}`);
@@ -929,7 +925,8 @@ export function buildEscalationPlan(
   };
 
   const isCritiqueOrDeepText =
-    toolName === "fusion_critique" || (effectiveTier === "deep" && !hasImages && !hasJsonTools);
+    (toolName === "fusion_critique" && effectiveTier !== "fast") ||
+    (effectiveTier === "deep" && !hasImages && !hasJsonTools);
 
   const localWorkloadRank = (c) => {
     const model = String(c?.model || "");
@@ -949,17 +946,25 @@ export function buildEscalationPlan(
       if (hasVision) return 1;
       return 2;
     }
+    // Fast-tier text-only requests (including ClaimCheck Call 1) prefer Qwen4 / Qwen3 MoE ahead of Gemma 4
+    if (effectiveTier === "fast" && !hasImages) {
+      if (isQwenFastMoeModel(model)) return 0;
+      if (isQwen38Model(model)) return 1;
+      if (isMuseGlimmerModel(model)) return 2;
+      if (isGemmaModel(model)) return 4;
+      return 3;
+    }
     // Z: critique or deep non-vision non-tool runs prefer 3-bit Muse Glimmer; Qwen3.8 and non-3-bit Glimmer tie to preserve natural order
     if (isCritiqueOrDeepText) {
       if (isMuseGlimmerModel(model) && MUSE_GLIMMER_3BIT_RE.test(model)) return 0;
       if (isQwen38Model(model) || isMuseGlimmerModel(model)) return 1;
-      if (isQwen4CodingModel(model)) return 3;
+      if (isQwenFastMoeModel(model)) return 3;
       if (isGemmaModel(model)) return 5;
       return 4;
     }
-    // Y: coding or JSON-tool workloads prefer Qwen4 / ThinkingCap-Qwen4
+    // Y: coding or JSON-tool workloads prefer Qwen4 / Qwen3 MoE
     if (isCodeOrToolWorkload || hasJsonTools) {
-      if (isQwen4CodingModel(model)) return 0;
+      if (isQwenFastMoeModel(model)) return 0;
       if (isQwen38Model(model)) return 1;
       if (isMuseGlimmerModel(model)) return 2;
       if (isGemmaModel(model)) return 4;
@@ -1066,6 +1071,7 @@ export async function routeAndExecute(request, runtime = {}) {
     noQwen: reqNoQwen,
     disallowModelFamilies: reqDisallowFamilies,
     repoName: reqRepoName,
+    projectFiles = [],
     dataClass: reqDataClass,
     integrity: reqIntegrity,
     routeTier: reqRouteTier,
@@ -1098,15 +1104,17 @@ export async function routeAndExecute(request, runtime = {}) {
     deps = {},
   } = runtime;
 
-  const effectiveRepoName = resolveEffectiveRepoName({
-    reqRepoName,
-    runtimeRepoName: runtime.repoName,
-    configRepoName: config.repo_name,
-    serverRoot: runtime.repoRoot ?? runtime.pathGuardOptions?.baseDir ?? "",
+  const effectiveRepoName = resolveProjectName({
+    config,
+    runtime,
+    requestName: reqRepoName,
+    filePaths: [...projectFiles, ...imageFilePaths(images, deps.pathGuardOptions ?? runtime.pathGuardOptions)],
   });
 
   const effectiveNoQwen =
     reqNoQwen !== undefined ? Boolean(reqNoQwen) : Boolean(config.no_qwen);
+  const rankNoQwen =
+    effectiveNoQwen || matchesProjectRule(effectiveRepoName, config.project_rules?.no_qwen);
 
   const activeSessionId = sessionId ?? runtime.sessionId ?? null;
   const redactImpl = deps.redactSensitiveContent || redactSensitiveContent;
@@ -1314,7 +1322,7 @@ export async function routeAndExecute(request, runtime = {}) {
     fallbackBinding,
     hasJsonTools,
     hasImages,
-    noQwen: effectiveNoQwen,
+    noQwen: rankNoQwen,
     toolName,
     isCodeOrToolWorkload,
     preferMuseGlimmer,
@@ -1356,7 +1364,7 @@ export async function routeAndExecute(request, runtime = {}) {
           fallbackBinding,
           hasJsonTools,
           hasImages,
-          noQwen: effectiveNoQwen,
+          noQwen: rankNoQwen,
           toolName,
           isCodeOrToolWorkload,
         })

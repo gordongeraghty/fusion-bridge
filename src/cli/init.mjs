@@ -729,6 +729,13 @@ export async function runInit(options = {}) {
     ...extraFields,
   };
 
+  // --overwrite resets every custom field. Losing a project rule lifts a block, so say so.
+  if (!preserveExisting && existingRaw?.project_rules !== undefined) {
+    stderr.write(
+      `Warning: project_rules is removed with the other custom fields.${dryRun ? "" : ` The old file is kept at ${configPath}.bak.`}\n`
+    );
+  }
+
   if (!dryRun) {
     writeFileAtomicWithBackup(configPath, `${JSON.stringify(finalConfig, null, 2)}\n`);
   }

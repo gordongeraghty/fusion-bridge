@@ -22,6 +22,8 @@ Every adapter implements:
 
 ## Security rules
 
+- A project listed under `project_rules.local_only` runs no adapter, including probes: an adapter can send data anywhere. See the [configuration reference](/fusion-bridge/reference/configuration/#project-rules).
+- A `command` without a folder is looked up on `PATH`, skipping the project folder. A full path is used as it is.
 - Non-loopback HTTP adapters must use `https://` (`redirect: "error"` is enforced by Layer 1).
 - CLI adapters must emit pure JSON on `stdout` and send diagnostics to `stderr`.
 - Never echo API keys or tokens in adapter responses.

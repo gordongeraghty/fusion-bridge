@@ -6,9 +6,11 @@ import {
 import { isMuseGlimmerModel, routeAndExecute } from "../router/capability_router.mjs";
 import { createProofReceipt } from "../observability/proof_receipt.mjs";
 import { loadGuardedFilePaths } from "../safety/path_guard.mjs";
+import { loadedFilePaths } from "../safety/project_scope.mjs";
 import {
   buildClaimCheckInformalizerMessages,
   buildClaimCheckJudgeMessages,
+  firstFencedBlock,
   parseClaimCheckJudgeOutput,
   sanitizeCleanRoomText,
   sha256Buffer,
@@ -35,7 +37,7 @@ const HUNK_HEADER_RE =
 const PLUS_FILE_HEADER_RE =
   /^\+\+\+ b\//m;
 const STRONG_CODE_SYNTAX_RE =
-  /\b(?:export\s+(?:async\s+)?(?:function|const|class|default)|import\s+.+\s+from\s+|function\s+\w+\s*\(|class\s+\w+\s*\{|def\s+\w+\s*\()/m;
+  /\b(?:export\s+(?:async\s+)?(?:function|const|class|default)|import\s+\S.{0,300}?\sfrom\s|function\s+\w+\s*\(|class\s+\w+\s*\{|def\s+\w+\s*\()/m;
 
 function isCodeOrDiffArtifact(content) {
   const text = String(content || "");
@@ -102,9 +104,9 @@ function extractJsonCandidate(rawText) {
   if (!trimmed) return null;
 
   // Prefer fenced ```json ... ``` block if present
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fenceMatch && fenceMatch[1]) {
-    return fenceMatch[1].trim();
+  const fenced = firstFencedBlock(trimmed);
+  if (fenced) {
+    return fenced;
   }
 
   // Otherwise locate outermost JSON object braces
@@ -477,8 +479,8 @@ const TEST_FILE_RE =
   /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]*\.py$|_test\.(?:py|go)$|(?:^|\/)conftest\.py$/i;
 const TEST_SKIP_OR_FOCUS_RE =
   /\b(?:it|test|describe|context)\.(?:only|skip)\s*\(|\b(?:fit|fdescribe|xit|xdescribe|xtest)\s*\(|\bpytest\.skip\s*\(|@pytest\.mark\.skip(?:if)?\b|@unittest\.skip\w*\b|\bt\.Skip(?:Now)?\s*\(/;
-const EMPTY_CATCH_SAME_LINE_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*\}|\bexcept\b[^:\n]*:\s*pass\b/;
-const CATCH_OPEN_RE = /\bcatch\s*(?:\(\s*\w*\s*\))?\s*\{\s*$/;
+const EMPTY_CATCH_SAME_LINE_RE = /\bcatch\s*(?:\(\s*(?:\w+\s*)?\)\s*)?\{\s*\}|\bexcept\b[^:\n]*:\s*pass\b/;
+const CATCH_OPEN_RE = /\bcatch\s*(?:\(\s*(?:\w+\s*)?\)\s*)?\{\s*$/;
 const EXCEPT_OPEN_RE = /^\s*except\b[^:\n]*:\s*$/;
 
 /**
@@ -826,7 +828,8 @@ async function runClaimCheckCritique({
             c &&
             c.locality === "local" &&
             c.reachable !== false &&
-            isMuseGlimmerModel(c.model)
+            isMuseGlimmerModel(c.model) &&
+            c.model !== call1Res.model_used
         )
       : null;
 
@@ -972,6 +975,7 @@ async function runClaimCheckCritique({
 
   return {
     ok: true,
+    ...(parsedJudge.valid && String(call1Res.text ?? "").trim() ? {} : { parse_failed: true }),
     mode: "claimcheck",
     verdict,
     agreement: "single",
@@ -1059,7 +1063,8 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
   if (typeof spec_path === "string" && spec_path.trim().length > 0) {
     specCheck = verifyFrozenSpecHash(
       runtime.repoRoot || runtime.pathGuardOptions?.baseDir || process.cwd(),
-      spec_path.trim()
+      spec_path.trim(),
+      runtime.pathGuardOptions
     );
     if (!specCheck.ok) {
       return {
@@ -1077,6 +1082,14 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
     }
   }
 
+  const projectFiles = [
+    ...(contTurn?.inheritedProjectFiles ?? []),
+    ...loadedFilePaths(offloaded.loadedFiles, runtime.pathGuardOptions),
+    ...(specCheck?.projectFiles ?? []),
+  ];
+  // Both calls of a claimcheck read this, so they follow the rules of every file in the request.
+  const scopedRuntime = { ...runtime, projectFiles: [...(runtime.projectFiles ?? []), ...projectFiles] };
+
   if (mode === "claimcheck") {
     return runClaimCheckCritique({
       content: effectiveContent,
@@ -1093,7 +1106,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
       offloadedFileBytes: offloaded.totalBytes,
       forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
       startedAt,
-      runtime,
+      runtime: scopedRuntime,
     });
   }
 
@@ -1120,7 +1133,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
         taskLabel,
         forceSecretDetected: Boolean(contTurn?.inheritedSecretDetected),
         geminiCacheControlMode: geminiCacheControlMode ?? runtime.geminiCacheControlMode ?? null,
-        runtime,
+        runtime: scopedRuntime,
       }).catch((err) => ({
         ok: false,
         pool: poolLocality,
@@ -1161,6 +1174,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
         responseText: `${arbitrated.verdict}: ${arbitrated.summary}`,
         effectiveConfidentiality,
         secretDetected: anySecret,
+        projectFiles,
       })
     : undefined;
 
@@ -1188,6 +1202,7 @@ export async function runCritiqueTool(args = {}, runtime = {}) {
 
   return {
     ok: true,
+    ...(succeeded.some((s) => s.parse_fallback) ? { parse_failed: true } : {}),
     verdict: arbitrated.verdict,
     agreement: arbitrated.agreement,
     summary: arbitrated.summary,

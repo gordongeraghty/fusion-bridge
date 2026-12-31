@@ -17,7 +17,7 @@ parallel = 1
 jinja = on
 
 [gemma4-26b]
-; Tier 0 (X): Fast Vision, Screenshot/Chart OCR (47/47 = 100%) & research_projects (no-Qwen workhorse)
+; Tier 0 (X): Fast Vision, Screenshot/Chart OCR (47/47 = 100%) & projects set to no_qwen (non-Qwen workhorse)
 ; HARD RULE: Never add spec-type = draft-mtp while mmproj is set (llama.cpp#30698 startup GGML_ASSERT abort).
 ; Bounded SWA keeps 64K symmetric q8_0 KV at ~839 MiB (never set swa-full = true).
 model = /path/to/models/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-QAT-Q4_0.gguf
@@ -35,7 +35,7 @@ cpu-moe = true
 ;   1. cache-ram = 0 is MANDATORY on 32 GB RAM (disables default 8192 MiB RAM prompt cache so OS page cache
 ;      keeps the 11.52 GB lazy-mmap Layer-2 PLE shard hot in RAM, #34315 / Strata#8421). Never use 24.7 GB UD-Q4_K_XL.
 ;   2. Keep parallel = 1 (#34920 multi-slot "////" collapse), fit = off (#33908), and omit mmproj (#31302).
-;   3. Disqualified inside research_projects (standing no-Qwen policy).
+;   3. Skipped for projects listed under project_rules.no_qwen.
 model = /path/to/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
 ctx-size = 65536
 parallel = 1
@@ -87,7 +87,7 @@ top-p = 0.95
 top-k = 64
 
 [qwen3.8-27b]
-; Tier 1B (Z - Option B, Installed Dense Fallback): Adversarial Code Critic (disqualified in research_projects)
+; Tier 1B (Z - Option B, Installed Dense Fallback): Adversarial Code Critic (skipped for projects listed under project_rules.no_qwen)
 model = /path/to/models/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-IQ4_XS.gguf
 ctx-size = 65536
 parallel = 1

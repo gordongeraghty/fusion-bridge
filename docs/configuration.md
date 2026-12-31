@@ -81,6 +81,39 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
 | `cost_tier`, `frontier_cost_tier` | `low`, `frontier` | `free`, `low`, or `frontier`. If `cost_tier` is `free`, `frontier_cost_tier` is `free` too unless you set it. |
 | `context_window`, `frontier_context_window` | `128000`, `200000` | Context size used for routing. If you set only `context_window`, it applies to both. |
 
+## Project rules
+
+`project_rules` is an optional setting in your own `config.json`. It holds back chosen projects from cloud models. It is not set by default, so no project is treated differently until you add it.
+
+```json
+{
+  "schema_version": 1,
+  "project_rules": {
+    "local_only": ["acme-secret"],
+    "no_free_cloud": ["acme-*"],
+    "no_qwen": ["lab-notes"]
+  }
+}
+```
+
+| List | Effect on a matching project |
+| :--- | :--- |
+| `local_only` | Nothing leaves your computer. The project also counts as commercial, private and untrusted. |
+| `no_free_cloud` | The project counts as commercial, so free cloud models that keep or train on your data are refused. |
+| `no_qwen` | No model with `qwen` in its name is used. The separate top-level `no_qwen: true` does this for every project. |
+
+The rules are checked against the folder the server runs in and against the folder of every file that a request loads (`file_paths`, images given as a path, and `spec_path`), both as written and after links are followed. The strictest match applies to the whole request, and to later turns that continue it. A request cannot weaken a rule. Text that your app pastes into a request has no file path, so no rule can apply to it.
+
+A compute adapter is another program that can send data anywhere, so a `local_only` project runs no adapter, whether it is a command or a URL and whatever `locality` it states. Probes are included. In a `no_free_cloud` project, an adapter with `cost_tier: "free"` that is not marked `locality: "local"` counts as free cloud and is refused.
+
+- A plain word matches every folder name that contains it, ignoring case. `acme` matches `acme-public` and `_acme_private_x`. Short words match many folders, including folders higher up the path.
+- An entry with `*` must match a whole folder name. `acme-*` matches `acme-shop`, but not `my-acme-shop`.
+- Every other character means only itself.
+
+Each list takes at most 100 entries of at most 200 characters. An entry cannot contain `/`, `\`, `|` or a line break. A wrong shape is an error, and Fusion Bridge will not run until you fix it. Check the spelling of `project_rules` itself: a misspelled setting name is ignored.
+
+`fusion-bridge init` and `services` keep your rules. `init --overwrite` removes them with your other custom settings, warns you, and keeps the old file as `config.json.bak`.
+
 ## Safety and transport controls
 
 - `allow_cloud_images` (`false` by default): blocks sending images to non-public cloud backends unless you enable it or set `confidentiality: "public"`.
@@ -94,7 +127,14 @@ OpenAI charges more for prompts over 272,000 tokens. `claude-haiku-5-5` costs mo
   - `no_qwen`: optional top-level boolean supported and validated in `config.json` to exclude Qwen models.
 - Secret redaction removes private keys, database URIs, JWTs, Bearer tokens, values assigned to names such as `API_KEY` or `PASSWORD`, and keys for OpenAI, Anthropic, GitHub, AWS, Google, Stripe, Slack, Hugging Face, NVIDIA, Groq, and OpenCode.
 - `redact_always` (`false` by default): secrets are always removed from requests that leave your computer. Set this to `true` to remove them from local model calls too.
+- `max_inline_reply_bytes` (not set by default): the longest reply that an app gets in one piece. When it is not set, Antigravity gets at most 8,000 bytes, because it moves longer replies to a file, and every other app gets the whole answer. `0` means no limit for any app. A number from `1024` to `9500` sets a limit for every app. An answer over the limit is saved in the `spillover` folder beside `config.json`, with known kinds of secret hidden, and the app gets a preview, the path (`spillover_path`) and the `continuation_id`. If the file cannot be written, or the limit is too small for the path, the app gets the whole answer. Files older than 7 days are deleted when the server starts and when it saves another answer.
 - `block_cloud_on_secret` (`true` by default): blocks a cloud call when a secret is found. If you set it to `false`, the redacted text can be sent, and the block on cloud images is also switched off.
+
+## How programs are found
+
+Fusion Bridge starts every program by its full path. When a program is named without a folder (`git`, `nvidia-smi`, `llama-server`, `ollama`, an adapter's `command`, and so on), it is looked up on `PATH`. These `PATH` entries are skipped: empty or relative ones, any inside the folder the server runs in, and the `node_modules/.bin` of that folder or of a folder above it. So a program that a project brings with it is not run. On Windows, `powershell`, `taskkill` and `tasklist` are taken from the Windows folder, and a `.cmd` or `.bat` file is not picked for a name without that ending.
+
+Your home folder, the root of a drive and the Windows folder do not count as a project, because desktop apps often start the server there. A full path is used as it is, and a relative path with a slash keeps its usual meaning.
 
 ## `llama-server` slot and KV cache options
 
