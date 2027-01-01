@@ -10,6 +10,8 @@ fusion-bridge serve
 # Interactive onboarding wizard (writes ~/.config/fusion-bridge/config.json)
 fusion-bridge init
 fusion-bridge init --non-interactive --preset local-only
+fusion-bridge init --host claude-code         # Print the setup line for Claude Code
+fusion-bridge init --host cursor              # Write ~/.cursor/mcp.json
 fusion-bridge init --host opencode --dry-run  # Preview OpenCode MCP config merge
 fusion-bridge init --host opencode            # Write ~/.config/opencode/opencode.jsonc
 fusion-bridge init --host opencode --project  # Write opencode.jsonc in current working directory
@@ -53,9 +55,9 @@ The `stats` command and the dashboard read only the latest 5,000 records in `led
 | `--non-interactive`, `--yes`, `-y` | `init` | Ask no questions. |
 | `--overwrite` | `init` | Replace custom fields in an existing config. |
 | `--dry-run` | `init`, `services` | Show the result and write no files. |
-| `--host opencode` | `init` | Write the MCP config for OpenCode. |
-| `--project` | `init --host` | Write to the current folder. |
-| `--llama-url <url>` | `init --host` | Set `FUSION_LLAMA_URL` in the host config. |
+| `--host <name>` | `init` | Connect one app: `claude-code`, `cursor`, `codex`, `antigravity`, `gemini-cli`, or `opencode`. See [App setup](#app-setup). |
+| `--project` | `init --host` | Set up only the current folder. |
+| `--llama-url <url>` | `init --host` | Set the address of your `llama-server`, as `FUSION_LLAMA_BASE_URL`. For OpenCode it sets `FUSION_LLAMA_URL`, which the server does not read. |
 | `--allow-cloud` | `services enable` | Change `privacy_mode` from `local-only` to `hybrid` when you enable a cloud service. |
 | `--opt-in-spend` | `services enable` | Allow paid cloud calls when you enable a paid service. |
 | `--max-cost-usd <n>` | `services enable` | Set the spend cap. Needs `--opt-in-spend`. |
@@ -63,6 +65,26 @@ The `stats` command and the dashboard read only the latest 5,000 records in `led
 | `--session`, `--days <n>`, `--all` | `stats` | Choose the time range. The default is all time. |
 
 Service names: `llama-server`, `ollama`, `lm-studio`, `vllm`, `magnitude`, `openrouter-free`, `groq-free`, `nvidia-nim`, `openai`, `anthropic`, `gemini`.
+
+### App setup
+
+`fusion-bridge init --host <name>` connects one app.
+
+| Name | What it does | File, or file with `--project` |
+| :--- | :--- | :--- |
+| `claude-code` | Prints the `claude mcp add` line | `~/.claude.json`, `.mcp.json` |
+| `codex` | Prints the `codex mcp add` line | `~/.codex/config.toml`, `.codex/config.toml` |
+| `antigravity` | Prints the `agy mcp add` line | `~/.gemini/config/mcp_config.json`, `.agents/mcp_config.json` |
+| `gemini-cli` | Prints the `gemini mcp add` line | `~/.gemini/settings.json`, `.gemini/settings.json` |
+| `cursor` | Writes the file | `~/.cursor/mcp.json`, `.cursor/mcp.json` |
+| `opencode` | Writes the file | `~/.config/opencode/opencode.jsonc`, `opencode.jsonc` |
+
+- Where an app has its own command, setup prints that command and changes nothing. It also prints how to check it, how to undo it, and what to paste if the command is not found.
+- With `--project`, Codex and Antigravity have no command, so setup prints only the text to paste.
+- For Cursor, setup keeps your other servers, comments, and spacing. It saves the old file as `mcp.json.bak`. If that name is taken, it leaves that file alone and uses `mcp.json.bak2`. It refuses a file that is read-only or that it cannot read. A second run changes nothing.
+- Setup adds no key. It refuses a `--llama-url` that holds a password, a query, or a known kind of key. OpenCode is the exception: its address is written as you typed it, so leave secrets out.
+- The printed commands put quotes around `"--"`, because PowerShell drops it without them.
+- VS Code has no setup command yet, because its config format is changing. Use the install button in the README.
 
 ## MCP tools
 
@@ -80,6 +102,7 @@ Sends bounded `text` or `image` subtasks with explicit acceptance rules.
 - Required: `task` (string).
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.
 - Common parameters: `content`, `context`, `file_paths` (up to 32 guarded workspace text paths), `continuation_id` (ephemeral RAM-only session handle), `images` (guarded paths or base64 with magic-byte checks), `modality`, `tier` (`"auto" | "fast" | "deep" | "frontier"`), `confidentiality` (`"public" | "internal" | "confidential" | "local_only"`, default `"internal"`; the last two never leave this machine), `accept`, `constraints`, `refuse_if_uncertain`, `escalate` (boolean), `max_escalations` (cannot go above `max_escalations` in `config.json`, which is `2` by default), `max_cost_usd` (can only lower the configured cap), `backend_id`, `model`, `has_json_tools` (boolean, avoids presets that work badly with JSON tool calls).
+- `client_request_id` (also in `fusion_critique`, `fusion_fanout` and `fusion_dispatch`): your own name for a call, up to 128 letters, digits, `.`, `_`, `:` or `-`. If you send the same call with the same id again within 15 minutes, you get the first answer, marked with `idempotent_replay`. A failed, empty or unreadable answer is not kept, and the call runs again if a file that it names has changed. If the file changes while the first call is still running, the second call gets the error below. The same id with other arguments gives the error `IDEMPOTENCY_KEY_PAYLOAD_MISMATCH`. Answers are kept in memory only.
 - File limits: `file_paths` takes text files, not folders. Each file can be up to 512 KiB, and one call can hold up to 32 files and 2 MiB in total. `images` takes up to 16 PNG, JPEG, WebP, or GIF images. An image given as a path can be up to 20 MiB. Base64 `data` can be up to 25,000,000 characters (about 17 MiB of image). Every path must be inside the folder where your host started Fusion Bridge. Other paths in `file_paths` fail with `PATH_GUARD_BLOCKED`. Other paths in `images` fail with `Image path rejected` in the error text. The same `file_paths` limits apply to `fusion_critique`.
 
 ### `fusion_critique`
@@ -90,6 +113,10 @@ Runs cross-family code or spec reviews with JSON arbitration (`VERIFIED`, `VERIF
 - Annotations: `readOnlyHint: true`, `openWorldHint: true`.
 - Common parameters: `content`, `file_paths`, `continuation_id`, `context`, `lenses` (any of `"correctness"`, `"security"`, `"hallucination"`, `"scope_drift"`; default `correctness` and `security`), `target` (`"auto" | "local" | "cloud" | "both"`), `tier` (default `"deep"`), `confidentiality`, `escalate`.
 - Each finding has a `severity` of `P0`, `P1`, or `P2`, plus `location`, `claim`, `evidence`, and `patch_guidance`. A `P0` finding always gives `REFUTED`.
+- `parse_failed: true` means that a model gave an empty or unreadable answer. Run the review again.
+- `mode`: `"standard"` (default) or `"claimcheck"`. ClaimCheck compares a formal rule with the requirement behind it. A first model call turns the rule back into plain words, without seeing the requirement. The rule is the file in `spec_path` if you name one, otherwise `content`. `content` or `file_paths` is needed in both cases. A second call compares those words with `requirement_text`. The result is in `claimcheck`, with a receipt in `proof_receipt`.
+- `requirement_text`: the original requirement in plain words, for ClaimCheck. A secret in it is found only before the second call.
+- `spec_path`: a rule file in the project, for ClaimCheck. It follows the same rules as `file_paths`, and must be committed in git without later changes.
 
 ### `fusion_fanout`
 

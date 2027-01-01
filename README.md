@@ -51,10 +51,10 @@ Without a config file, it detects your GPU and local model servers and stays in 
 
 ## Start in 60 seconds
 
-1. **Connect it.** For Claude Code, run the command below. For other hosts, use an install button above or [copy the host config](#30-second-setup).
+1. **Connect it.** Use the name of your app: `claude-code`, `cursor`, `codex`, `antigravity`, `gemini-cli`, or `opencode`. Setup writes the app's file, or gives you one line to run. It stays local and spends nothing.
 
    ```bash
-   claude mcp add fusion-bridge -- npx -y fusion-bridge@latest
+   npx -y fusion-bridge@latest init --host claude-code
    ```
 
 2. **Check the safety gates.** This runs offline. Look for `ok=true | PASS`.
@@ -172,7 +172,15 @@ Run fusion-bridge services list and show me how to enable Groq ZDR and OpenRoute
 
 ## 30-second setup
 
-### Auto-updating install (recommended)
+### One command (recommended)
+
+```bash
+npx -y fusion-bridge@latest init --host cursor
+```
+
+Use `claude-code`, `cursor`, `codex`, `antigravity`, `gemini-cli`, or `opencode`. When setup changes a file, it keeps your other servers and comments, saves the old file as `.bak`, and refuses a file that it cannot read. Add `--dry-run` to see the result first, or `--project` to set up only the current folder.
+
+### By hand
 
 Add `fusion-bridge` to your MCP host config. Your client pulls the latest release on restart:
 
@@ -187,13 +195,14 @@ Add `fusion-bridge` to your MCP host config. Your client pulls the latest releas
 }
 ```
 
-| MCP host | Where to add it |
+| MCP host | What setup does, and where the config is |
 | :--- | :--- |
-| Antigravity | Add to `mcp_config.json`, or install as a plugin with [plugin.json](plugin.json). |
-| Claude Code | Run `claude mcp add fusion-bridge -- npx -y fusion-bridge@latest`, or install the plugin, which also adds the skills and subagents: run `/plugin marketplace add gordongeraghty/fusion-bridge`, then `/plugin install fusion-bridge@fusion-bridge`. |
-| Cursor (Grok Build) and Windsurf | Paste the JSON above into `~/.cursor/mcp.json` (also reads `.mcp.json` or `~/.grok/config.toml` via `grok mcp add`) or `~/.codeium/windsurf/mcp_config.json`. |
-| Codex | Add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`. |
-| OpenCode | Run `npx -y fusion-bridge@latest init --host opencode`. It writes `~/.config/opencode/opencode.jsonc`. Add `--dry-run` to preview it. OpenCode uses a different format from the JSON above. |
+| Antigravity | `init --host antigravity` prints the `agy mcp add` line. By hand, add the JSON above to `~/.gemini/config/mcp_config.json`, or install as a plugin with [plugin.json](plugin.json). |
+| Claude Code | `init --host claude-code` prints the `claude mcp add` line. You can also install the plugin, which also adds the skills and subagents: run `/plugin marketplace add gordongeraghty/fusion-bridge`, then `/plugin install fusion-bridge@fusion-bridge`. |
+| Cursor (Grok Build) and Windsurf | `init --host cursor` writes `~/.cursor/mcp.json`. By hand, paste the JSON above into `~/.cursor/mcp.json` (or `.cursor/mcp.json` in a project) or `~/.codeium/windsurf/mcp_config.json`. |
+| Codex | `init --host codex` prints the `codex mcp add` line. By hand, add `[mcp_servers.fusion-bridge]` with `command = "npx"` and `args = ["-y", "fusion-bridge@latest"]` to `~/.codex/config.toml`. |
+| Gemini CLI | `init --host gemini-cli` prints the `gemini mcp add` line. By hand, add the JSON above to `~/.gemini/settings.json`. |
+| OpenCode | `init --host opencode` writes `~/.config/opencode/opencode.jsonc`. Add `--dry-run` to preview it. OpenCode uses a different format from the JSON above. |
 
 ### Pinned or offline install
 

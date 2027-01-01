@@ -18,62 +18,72 @@ import {
   evaluateDispatchLattice,
   hashToolsManifest,
 } from "../src/safety/policy_lattice.mjs";
+import { fastestOfFive } from "./helpers/steady_time.mjs";
+
+// Made-up project names, set the way a user would set them in their own config.
+const RULES = {
+  local_only: ["acme-secret"],
+  no_free_cloud: ["acme-shop", "acme-mg", "acme-books"],
+  no_qwen: ["lab-notes"],
+};
 
 test("exhaustive finite-domain FIDES x billing-tier x GPU lattice (108 combinations)", () => {
-  const started = performance.now();
   let count = 0;
+  const sweep = () => {
+    count = 0;
+    for (const dataClass of DATA_CLASSES) {
+      for (const confidentiality of CONFIDENTIALITY) {
+        for (const integrity of INTEGRITY) {
+          for (const routeTier of ROUTE_TIERS) {
+            for (const gpuCount of [0, 1, 2]) {
+              count += 1;
+              const res = evaluateDispatchLattice({
+                dataClass,
+                confidentiality,
+                integrity,
+                routeTier,
+                gpuCount,
+                requestedConcurrency: 4,
+                inFlightRequests: 0,
+                maxBudgetUsd: 10,
+                reservedInFlightUsd: 0,
+                estimatedCallUsd: 0.25,
+              });
 
-  for (const dataClass of DATA_CLASSES) {
-    for (const confidentiality of CONFIDENTIALITY) {
-      for (const integrity of INTEGRITY) {
-        for (const routeTier of ROUTE_TIERS) {
-          for (const gpuCount of [0, 1, 2]) {
-            count += 1;
-            const res = evaluateDispatchLattice({
-              dataClass,
-              confidentiality,
-              integrity,
-              routeTier,
-              gpuCount,
-              requestedConcurrency: 4,
-              inFlightRequests: 0,
-              maxBudgetUsd: 10,
-              reservedInFlightUsd: 0,
-              estimatedCallUsd: 0.25,
-            });
-
-            if (dataClass === "COMMERCIAL" && routeTier === "FREE_TRAINING_LOGGED") {
-              assert.equal(res.allowed, false);
-              assert.equal(res.reason, "DENY_BILLING_TIER_CONTAMINATION");
-            } else if (
-              confidentiality === "PRIVATE" &&
-              integrity === "UNTRUSTED" &&
-              routeTier !== "LOCAL_AIRGAP"
-            ) {
-              assert.equal(res.allowed, false);
-              assert.equal(res.reason, "DENY_LETHAL_TRIFECTA_EGRESS");
-            } else {
-              assert.equal(res.allowed, true);
-              assert.equal(res.queued, false);
-              assert.equal(res.reason, "ALLOW");
-              assert.equal(
-                res.effectiveConcurrency,
-                routeTier === "LOCAL_AIRGAP" && gpuCount <= 1 ? 1 : 4
-              );
+              if (dataClass === "COMMERCIAL" && routeTier === "FREE_TRAINING_LOGGED") {
+                assert.equal(res.allowed, false);
+                assert.equal(res.reason, "DENY_BILLING_TIER_CONTAMINATION");
+              } else if (
+                confidentiality === "PRIVATE" &&
+                integrity === "UNTRUSTED" &&
+                routeTier !== "LOCAL_AIRGAP"
+              ) {
+                assert.equal(res.allowed, false);
+                assert.equal(res.reason, "DENY_LETHAL_TRIFECTA_EGRESS");
+              } else {
+                assert.equal(res.allowed, true);
+                assert.equal(res.queued, false);
+                assert.equal(res.reason, "ALLOW");
+                assert.equal(
+                  res.effectiveConcurrency,
+                  routeTier === "LOCAL_AIRGAP" && gpuCount <= 1 ? 1 : 4
+                );
+              }
             }
           }
         }
       }
     }
-  }
 
-  const elapsedMs = performance.now() - started;
+  };
+  // A few milliseconds. Only a pause of the machine takes longer, and not five times in a row.
+  const elapsedMs = fastestOfFive(sweep);
   assert.equal(count, 108);
   assert.ok(elapsedMs < 200, `Lattice sweep took ${elapsedMs.toFixed(2)}ms (expected < 200ms)`);
 });
 
-test("commercial repos, research_projects no-Qwen lock, malformed labels, and single-GPU queue", () => {
-  for (const repoName of ["Bulkwright/web", "Empire-Amplify/core", "private-repo-mg", "book-store"]) {
+test("commercial repos, no_qwen lock, malformed labels, and single-GPU queue", () => {
+  for (const repoName of ["Acme-Secret/web", "Acme-Shop/core", "acme-mg", "acme-books"]) {
     const res = evaluateDispatchLattice({
       dataClass: "COMMERCIAL",
       confidentiality: "PRIVATE",
@@ -90,7 +100,8 @@ test("commercial repos, research_projects no-Qwen lock, malformed labels, and si
     confidentiality: "PRIVATE",
     integrity: "TRUSTED",
     routeTier: "LOCAL_AIRGAP",
-    repoName: "C:\\GitHub\\research_projects\\study-1",
+    repoName: "C:\\GitHub\\lab-notes\\study-1",
+    noQwen: deriveDispatchLatticeInput({ config: { project_rules: RULES }, repoName: "C:\\GitHub\\lab-notes\\study-1" }).noQwen,
     modelId: "Qwen4-35B-A3B",
   });
   assert.equal(qwenLock.allowed, false);
@@ -101,7 +112,8 @@ test("commercial repos, research_projects no-Qwen lock, malformed labels, and si
     confidentiality: "PRIVATE",
     integrity: "TRUSTED",
     routeTier: "LOCAL_AIRGAP",
-    repoName: "C:\\GitHub\\research_projects\\study-1",
+    repoName: "C:\\GitHub\\lab-notes\\study-1",
+    noQwen: deriveDispatchLatticeInput({ config: { project_rules: RULES }, repoName: "C:\\GitHub\\lab-notes\\study-1" }).noQwen,
     modelId: "Gemma-4-26B-A4B",
   });
   assert.equal(gemmaOk.allowed, true);
@@ -312,6 +324,7 @@ test("live routeAndExecute enforces lattice denials pre-dispatch and releases re
         data_retention: "trains_or_logs",
       },
     },
+    project_rules: RULES,
   }).config;
 
   let calls = 0;
@@ -335,7 +348,7 @@ test("live routeAndExecute enforces lattice denials pre-dispatch and releases re
           task: "check",
           confidentiality: "public",
           targetLocality: "cloud",
-          repoName: "C:\\GitHub\\Empire-Amplify\\core",
+          repoName: "C:\\GitHub\\Acme-Shop\\core",
           dataClass: "COMMERCIAL",
         },
         {
@@ -350,7 +363,7 @@ test("live routeAndExecute enforces lattice denials pre-dispatch and releases re
   );
   assert.equal(calls, 0);
 
-  // 2. Bulkwright workspace blocked from cloud (even paid zero-retention)
+  // 2. local_only workspace blocked from cloud (even paid zero-retention)
   await assert.rejects(
     () =>
       routeAndExecute(
@@ -358,10 +371,10 @@ test("live routeAndExecute enforces lattice denials pre-dispatch and releases re
           task: "check",
           confidentiality: "internal",
           targetLocality: "cloud",
-          repoName: "C:\\GitHub\\Bulkwright\\app",
+          repoName: "C:\\GitHub\\Acme-Secret\\app",
         },
         {
-          config: { ...paidCfg, cloud_providers: {} },
+          config: { ...paidCfg, cloud_providers: {}, project_rules: RULES },
           candidates: [
             {
               candidate_id: "paid:cloud",
@@ -389,17 +402,17 @@ test("live routeAndExecute enforces lattice denials pre-dispatch and releases re
   );
   assert.equal(calls, 0);
 
-  // 3. research_projects blocks Qwen* model lock before callLlm
+  // 3. lab-notes blocks Qwen* model lock before callLlm
   await assert.rejects(
     () =>
       routeAndExecute(
         {
           task: "check",
           targetLocality: "local",
-          repoName: "C:\\GitHub\\research_projects\\study-1",
+          repoName: "C:\\GitHub\\lab-notes\\study-1",
         },
         {
-          config: validateConfig({ active_preset: "local-only" }).config,
+          config: validateConfig({ active_preset: "local-only", project_rules: RULES }).config,
           candidates: [
             {
               candidate_id: "local:qwen",
@@ -655,9 +668,10 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
     cloud_spend_opt_in: true,
     max_cost_usd: 1.0,
     local_backends: [],
+    project_rules: RULES,
   }).config;
 
-  // 1. Caller routeTier="LOCAL_AIRGAP" and dataClass="PUBLIC" / integrity="TRUSTED" cannot bypass Bulkwright or COMMERCIAL
+  // 1. Caller routeTier="LOCAL_AIRGAP" and dataClass="PUBLIC" / integrity="TRUSTED" cannot bypass local_only or COMMERCIAL
   await assert.rejects(
     () =>
       routeAndExecute(
@@ -672,7 +686,7 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
         },
         {
           config: cfg,
-          repoRoot: "C:\\GitHub\\Bulkwright\\app",
+          repoRoot: "C:\\GitHub\\Acme-Secret\\app",
           candidates: [paidCandidate],
           hardware: hw,
           inFlightLedger: createInFlightLedger(),
@@ -722,7 +736,7 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
       task: "commercial-call",
       confidentiality: "internal",
       targetLocality: "cloud",
-      repoName: "C:\\GitHub\\Empire-Amplify\\core",
+      repoName: "C:\\GitHub\\Acme-Shop\\core",
       maxTokens: 1000,
     },
     {
@@ -747,13 +761,13 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
   );
   assert.equal(capturedFallback, "");
 
-  // 4. research_projects strips Qwen fallback_model AND blocks modelOverride even when inFlightLedger is omitted
+  // 4. lab-notes strips Qwen fallback_model AND blocks modelOverride even when inFlightLedger is omitted
   let localFallback = "UNSET";
   await routeAndExecute(
     { task: "research-safe", targetLocality: "local" },
     {
-      config: validateConfig({ active_preset: "local-only" }).config,
-      repoRoot: "C:\\GitHub\\research_projects\\study-1",
+      config: validateConfig({ active_preset: "local-only", project_rules: RULES }).config,
+      repoRoot: "C:\\GitHub\\lab-notes\\study-1",
       candidates: [
         {
           candidate_id: "local:gemma",
@@ -788,8 +802,8 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
       routeAndExecute(
         { task: "research-override", targetLocality: "local", modelOverride: "Qwen4-35B-A3B", repoName: "" },
         {
-          config: validateConfig({ active_preset: "local-only" }).config,
-          repoRoot: "C:\\GitHub\\research_projects\\study-1",
+          config: validateConfig({ active_preset: "local-only", project_rules: RULES }).config,
+          repoRoot: "C:\\GitHub\\lab-notes\\study-1",
           candidates: [
             {
               candidate_id: "local:gemma",
@@ -960,7 +974,7 @@ test("Goldfish fixes: override hardening, fallback stripping, repoRoot anchor, m
       routeAndExecute(
         { task: "shadow", targetLocality: "cloud", repoName: "public-demo", confidentiality: "public" },
         {
-          config: { ...cfg, repo_name: "C:\\GitHub\\Bulkwright\\core", data_class: "PUBLIC", confidentiality: "PUBLIC", integrity: "TRUSTED" },
+          config: { ...cfg, repo_name: "C:\\GitHub\\Acme-Secret\\core", data_class: "PUBLIC", confidentiality: "PUBLIC", integrity: "TRUSTED" },
           repoRoot: "C:\\GitHub",
           candidates: [paidCandidate],
           hardware: hw,
@@ -979,15 +993,16 @@ test("Round-3 Nit guards: malformed label precedence, strictest repo anchor with
     cloud_spend_opt_in: true,
     max_cost_usd: 1.0,
     local_backends: [],
+    project_rules: RULES,
   }).config;
 
-  // 1. Malformed policy label fails with DENY_MALFORMED_POLICY_LABEL even on Bulkwright external egress
+  // 1. Malformed policy label fails with DENY_MALFORMED_POLICY_LABEL even on local_only external egress
   const badLabel = evaluateAirlock({
     targetUrl: "https://api.openai.com/v1",
     locality: "cloud",
     costTier: "low",
     estimatedCostUsd: 0.01,
-    repoName: "C:\\GitHub\\Bulkwright\\app",
+    repoName: "C:\\GitHub\\Acme-Secret\\app",
     routeTier: "BOGUS",
     config: cfg,
   });
@@ -1004,14 +1019,14 @@ test("Round-3 Nit guards: malformed label precedence, strictest repo anchor with
   });
   assert.equal(derived.confidentiality, "PRIVATE");
 
-  // 3. Bulkwright + research_projects preserves BOTH Bulkwright LOCAL_AIRGAP and research_projects no-Qwen
+  // 3. local_only + no_qwen preserves BOTH LOCAL_AIRGAP and the no-Qwen lock
   await assert.rejects(
     () =>
       routeAndExecute(
         { task: "both-cloud", targetLocality: "cloud", confidentiality: "public" },
         {
-          config: { ...cfg, repo_name: "C:\\GitHub\\Bulkwright\\app" },
-          repoRoot: "C:\\GitHub\\research_projects\\study-1",
+          config: { ...cfg, repo_name: "C:\\GitHub\\Acme-Secret\\app" },
+          repoRoot: "C:\\GitHub\\lab-notes\\study-1",
           candidates: [
             {
               candidate_id: "paid:cloud",
@@ -1043,8 +1058,8 @@ test("Round-3 Nit guards: malformed label precedence, strictest repo anchor with
       routeAndExecute(
         { task: "both-qwen", targetLocality: "local" },
         {
-          config: { ...cfg, repo_name: "C:\\GitHub\\Bulkwright\\app" },
-          repoRoot: "C:\\GitHub\\research_projects\\study-1",
+          config: { ...cfg, repo_name: "C:\\GitHub\\Acme-Secret\\app" },
+          repoRoot: "C:\\GitHub\\lab-notes\\study-1",
           candidates: [
             {
               candidate_id: "local:qwen",

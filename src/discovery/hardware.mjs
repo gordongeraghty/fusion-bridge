@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-
-const defaultExecFileAsync = promisify(execFile);
+import { safeExecFileAsync } from "../safety/find_program.mjs";
 
 const MIB = 1024 * 1024;
 const HARDWARE_CACHE_TTL_MS = 7500;
@@ -428,7 +425,7 @@ async function probePowerState({ platform, execFn, fsImpl = fs, timeoutMs = 1500
 
 export async function probeHardware(options = {}) {
   const osMod = options.osMod ?? os;
-  const execFn = options.execImpl ?? defaultExecFileAsync;
+  const execFn = options.execImpl ?? safeExecFileAsync;
   const fsImpl = options.fsImpl ?? fs;
   const timeoutMs = options.timeoutMs ?? 4500;
   const hasCustomMock = Boolean(

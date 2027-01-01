@@ -3,6 +3,7 @@ import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 
@@ -151,7 +152,16 @@ async function openHardware() {
   const state = { now: Date.now(), nvidia: null, rocm: null, starts: 0 };
   const real = { execFile: childProcess.execFile, platform: os.platform, now: Date.now };
   const missing = Object.assign(new Error("not found"), { code: "ENOENT" });
-  childProcess.execFile = (cmd, _args, _options, done) => {
+  // The GPU tools are looked up on PATH and started by their full path, so stand-ins are put there.
+  const tools = fs.mkdtempSync(path.join(os.tmpdir(), "fb-gpu-tools-"));
+  for (const name of ["nvidia-smi", "rocm-smi"]) {
+    const file = path.join(tools, process.platform === "win32" ? `${name}.exe` : name);
+    fs.writeFileSync(file, "", { mode: 0o755 });
+  }
+  const oldPath = process.env.PATH;
+  process.env.PATH = [tools, oldPath].join(path.delimiter);
+  childProcess.execFile = (file, _args, _options, done) => {
+    const cmd = path.parse(file).name;
     if (cmd === "rocm-smi" && state.rocm) return done(null, state.rocm);
     if (cmd !== "nvidia-smi") return done(missing);
     state.starts += 1;
@@ -169,6 +179,8 @@ async function openHardware() {
     probeHardware,
     restore() {
       childProcess.execFile = real.execFile;
+      process.env.PATH = oldPath;
+      fs.rmSync(tools, { recursive: true, force: true });
       os.platform = real.platform;
       Date.now = real.now;
       syncBuiltinESMExports();

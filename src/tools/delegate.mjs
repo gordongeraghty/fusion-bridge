@@ -1,6 +1,7 @@
 import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
 import { routeAndExecute } from "../router/capability_router.mjs";
 import { loadGuardedFilePaths } from "../safety/path_guard.mjs";
+import { imageFilePaths, loadedFilePaths } from "../safety/project_scope.mjs";
 
 const UNCERTAIN_REFUSAL_MARKER = "[UNCERTAIN_REFUSAL]";
 
@@ -82,6 +83,11 @@ export async function runDelegateTool(args = {}, runtime = {}) {
 
   const offloaded = loadGuardedFilePaths(file_paths, runtime.pathGuardOptions);
   const effectiveContent = [content, offloaded.mergedText].filter(Boolean).join("\n\n");
+  const projectFiles = [
+    ...(contTurn?.inheritedProjectFiles ?? []),
+    ...loadedFilePaths(offloaded.loadedFiles, runtime.pathGuardOptions),
+    ...imageFilePaths(images, runtime.pathGuardOptions),
+  ];
 
   const systemPrompt = buildDelegateSystemPrompt({
     accept,
@@ -113,6 +119,7 @@ export async function runDelegateTool(args = {}, runtime = {}) {
       modelOverride: model,
       filePathsCount: offloaded.loadedFiles.length,
       filePaths: file_paths,
+      projectFiles,
       offloadedFileBytes: offloaded.totalBytes,
       taskLabel,
       accept,
@@ -149,6 +156,7 @@ export async function runDelegateTool(args = {}, runtime = {}) {
         responseText: routed.text,
         effectiveConfidentiality,
         secretDetected: Boolean(routed.secret_detected || contTurn.inheritedSecretDetected),
+        projectFiles,
       })
     : undefined;
 

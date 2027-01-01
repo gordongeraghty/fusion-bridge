@@ -50,6 +50,22 @@ export function computePayloadHash(toolName, args = {}) {
   return crypto.createHash("sha256").update(digest, "utf8").digest("hex");
 }
 
+const isBlank = (value) => typeof value === "string" && value.trim() === "";
+
+/**
+ * Whether an answer may be given again for the same id. A failed, empty or unreadable one may not: the
+ * problem can be gone by the next try.
+ */
+export function isReusableResult(result) {
+  if (!result || typeof result !== "object") {
+    return Boolean(result);
+  }
+  if (result.ok === false || result.isError === true || result.parse_failed === true || Number(result.failed) > 0 || isBlank(result.output)) {
+    return false;
+  }
+  return !Array.isArray(result.items) || result.items.every((item) => item?.ok !== false && item?.parse_failed !== true && !isBlank(item?.output));
+}
+
 function tagReplayResult(value, replayTag) {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     return { ...value, idempotent_replay: replayTag };
@@ -159,7 +175,7 @@ export function createRequestIdempotencyStore(options = {}) {
     });
   }
 
-  async function run({ clientRequestId, toolName, args = {}, executeFn, callerSignal = null }) {
+  async function run({ clientRequestId, toolName, args = {}, contentHash = "", executeFn, callerSignal = null }) {
     if (typeof clientRequestId !== "string" || !CLIENT_REQUEST_ID_RE.test(clientRequestId)) {
       throw new TypeError("clientRequestId must match ^[A-Za-z0-9._:-]{1,128}$.");
     }
@@ -178,7 +194,12 @@ export function createRequestIdempotencyStore(options = {}) {
           await existing.promise.catch(() => {});
           continue;
         }
-        if (existing.payloadHash !== payloadHash) {
+        if (existing.status === "settled" && existing.payloadHash === payloadHash && existing.contentHash !== contentHash) {
+          // A named file has changed since, so the old answer is out of date.
+          entries.delete(clientRequestId);
+          continue;
+        }
+        if (existing.payloadHash !== payloadHash || existing.contentHash !== contentHash) {
           return {
             status: "mismatch",
             isError: true,
@@ -215,6 +236,7 @@ export function createRequestIdempotencyStore(options = {}) {
       const controller = new AbortController();
       const entry = {
         payloadHash,
+        contentHash,
         status: "in_flight",
         cancelling: false,
         activeWaiters: 0,
@@ -247,7 +269,7 @@ export function createRequestIdempotencyStore(options = {}) {
             entry.settledAtMs = nowFn();
             if (entries.get(clientRequestId) === entry) {
               entries.delete(clientRequestId);
-              entries.set(clientRequestId, entry);
+              if (isReusableResult(res)) entries.set(clientRequestId, entry);
             }
             return res;
           },

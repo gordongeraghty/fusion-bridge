@@ -1,9 +1,8 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { getConfigDir } from "../contracts/config_schema.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
+import { safeExecFileAsync, safeExecFileSync, safeSpawn } from "../safety/find_program.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 import { createDaemonLedger, isLoopbackHost } from "./daemon_ledger.mjs";
 import { acquireStartLock } from "./start_lock.mjs";
@@ -15,7 +14,6 @@ const ALLOWED_ACTIVE_SPEC_TYPES = new Set([
   "draft-dflash2",
 ]);
 
-const execFileAsync = promisify(execFile);
 const EXCLUDED_LOCAL_MODEL_RE = /embed|mmproj|rerank|whisper|tts/i;
 const NEGATIVE_CACHE_TTL_MS = 30_000;
 
@@ -261,7 +259,8 @@ function resolveOllamaExecutable(env = process.env, fsImpl = fs, platform = proc
   if (env.FUSION_OLLAMA_EXE) return env.FUSION_OLLAMA_EXE;
   if (platform === "win32") {
     const candidate = path.join(env.LOCALAPPDATA || "", "Programs", "Ollama", "ollama.exe");
-    if (fsImpl.existsSync(candidate)) return candidate;
+    // Without LOCALAPPDATA this would be a path inside the current folder.
+    if (path.isAbsolute(candidate) && fsImpl.existsSync(candidate)) return candidate;
   }
   return "ollama";
 }
@@ -344,9 +343,9 @@ const positiveMs = (v, fallback) =>
  * Supports dependency injection for deterministic unit testing with zero real processes.
  */
 export function createLocalManager(deps = {}) {
-  const spawnImpl = deps.spawn || spawn;
-  const execFileSyncImpl = deps.execFileSync || execFileSync;
-  const execFileAsyncImpl = deps.execFileAsync || execFileAsync;
+  const spawnImpl = deps.spawn || safeSpawn;
+  const execFileSyncImpl = deps.execFileSync || safeExecFileSync;
+  const execFileAsyncImpl = deps.execFileAsync || safeExecFileAsync;
   const fsImpl = deps.fs || fs;
   const safeFetchImpl = deps.safeFetch || safeFetch;
   const validateBaseUrlImpl = deps.validateBaseUrl || validateBaseUrl;

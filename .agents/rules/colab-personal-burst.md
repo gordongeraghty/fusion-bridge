@@ -16,7 +16,7 @@ This rule governs personal paid Google Colab usage alongside `c:\GitHub\fusion-b
 
 ## 3. Mandatory Pre-Flight Airlock & Secret Redaction
 
-- Enforce Layer-1 secret redaction (`FUSION_COLAB_REQUIRE_LAYER1_REDACTION=true`) and `CLIENT_RESTRICTED` repo airlocks (`FUSION_COLAB_BLOCK_RESTRICTED_REPOS=private-repo-mg,03_Client_Strategies,06_Finance`) **before** any benchmark script or personal burst harness sends a git diff off `127.0.0.1`.
+- Enforce Layer-1 secret redaction (`FUSION_COLAB_REQUIRE_LAYER1_REDACTION=true`) and `CLIENT_RESTRICTED` repo airlocks (`FUSION_COLAB_BLOCK_RESTRICTED_REPOS`, a comma-separated list of folder names that you keep in `.agents/rules/*.local.md`, which git ignores) **before** any benchmark script or personal burst harness sends a git diff off `127.0.0.1`.
 
 ## 4. Local Benchmark Harness Notes (`BENCHMARKS.md`)
 

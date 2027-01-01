@@ -40,7 +40,7 @@ export function evaluateDispatchLattice({
   confidentiality = "PRIVATE",
   integrity = "UNTRUSTED",
   routeTier = "LOCAL_AIRGAP",
-  repoName = "",
+  noQwen = false,
   modelId = "",
   gpuCount = 1,
   requestedConcurrency = 1,
@@ -59,7 +59,8 @@ export function evaluateDispatchLattice({
     !isNonNegativeFinite(estimatedCallUsd) ||
     !isNonNegativeFiniteInt(gpuCount) ||
     !isPositiveFiniteInt(requestedConcurrency) ||
-    !isNonNegativeFiniteInt(inFlightRequests)
+    !isNonNegativeFiniteInt(inFlightRequests) ||
+    typeof noQwen !== "boolean"
   ) {
     return { allowed: false, reason: "DENY_MALFORMED_POLICY_LABEL" };
   }
@@ -69,11 +70,8 @@ export function evaluateDispatchLattice({
     return { allowed: false, reason: "DENY_BILLING_TIER_CONTAMINATION" };
   }
 
-  // 2. research_projects no-Qwen local model lock.
-  if (
-    String(repoName || "").toLowerCase().includes("research_projects") &&
-    String(modelId || "").toLowerCase().includes("qwen")
-  ) {
+  // 2. no_qwen model lock, set by the caller from the user's project_rules.
+  if (noQwen && String(modelId || "").toLowerCase().includes("qwen")) {
     return { allowed: false, reason: "DENY_REPO_MODEL_POLICY_LOCK" };
   }
 

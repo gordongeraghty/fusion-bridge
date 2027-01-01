@@ -1,8 +1,10 @@
 import { DEFAULT_ROUTING_POLICY } from "./routing_policy.mjs";
 
 const DIFF_FILE_LINE_RE = /^diff --git\s+/gm;
-const JS_STACK_FRAME_RE = /^\s*at\s+\S+\s+\(/gm;
-const PY_STACK_FRAME_RE = /^\s*File ".+", line \d+/gm;
+// Only spaces and tabs in front. \s also takes line breaks, so every blank line starts a match that runs
+// over all the others, which takes minutes on a text of blank lines.
+const JS_STACK_FRAME_RE = /^[ \t]*at[ \t]+\S+[ \t]+\(/gm;
+const PY_STACK_FRAME_RE = /^[ \t]*File ".+", line \d+/gm;
 
 /**
  * Pure, deterministic structural + ledger-telemetry difficulty grader.

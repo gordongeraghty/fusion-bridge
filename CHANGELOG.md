@@ -2,6 +2,26 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.6.1] - 2027-01-02
+
+**This is a security update. Please update from 2.6.0 and older.**
+
+### Security
+- Secrets are found in many more forms before text goes to a cloud model or an adapter: names in any case, short values, headers, cookies, connection strings, command lines, private keys that were cut off, and characters written as escapes such as `\u0022`. Text that was JSON stays valid JSON.
+- Programs such as `git`, `nvidia-smi` and `llama-server` are started by their full path, and never from the project folder.
+- `spec_path` follows the same rules as `file_paths`.
+- Known kinds of secret are also hidden in every reply, in saved answers, and in the names that the local ledger keeps.
+- Long runs of blank lines or spaces no longer block the server.
+
+### Added
+- **Setup for more apps:** `fusion-bridge init --host <app>` for Claude Code, Codex, Antigravity, Gemini CLI, Cursor and OpenCode ([quick start](docs/quick-start.md)).
+- **`project_rules` in config:** Replace hardcoded repository rules with user-configured rules for projects that stay local, avoid free cloud models, or avoid Qwen models ([configuration](docs/configuration.md)).
+- **Saved answer cleanup and scope:** The 8,000-byte inline reply limit now applies to Antigravity (other clients receive the full answer unless `max_inline_reply_bytes` is set), and saved spillover files are deleted after 7 days ([PRIVACY.md](PRIVACY.md)).
+
+### Fixed
+- `client_request_id` idempotency no longer keeps failed, empty, or unreadable answers, and re-runs when referenced files change.
+- Speed tests compare relative performance on the same machine (`test/helpers/steady_time.mjs`) instead of fixed millisecond thresholds that flake on busy CI runners.
+
 ## [2.6.0] - 2026-12-31
 
 ### Added

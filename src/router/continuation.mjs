@@ -94,6 +94,7 @@ export function createContinuationStore({
         isNew: false,
         effectiveConfidentiality: effectiveConf,
         inheritedSecretDetected: existing.secretDetected,
+        inheritedProjectFiles: existing.projectFiles,
         priorContext,
       };
     }
@@ -105,6 +106,7 @@ export function createContinuationStore({
       isNew: true,
       effectiveConfidentiality: initialConf,
       inheritedSecretDetected: false,
+      inheritedProjectFiles: [],
       priorContext: "",
     };
   }
@@ -116,6 +118,7 @@ export function createContinuationStore({
     responseText = "",
     effectiveConfidentiality = "internal",
     secretDetected = false,
+    projectFiles = [],
   } = {}) {
     if (!continuationId) return null;
     const now = nowFn();
@@ -163,6 +166,8 @@ export function createContinuationStore({
       id: continuationId,
       confidentiality: ratchetedConf,
       secretDetected: anySecret,
+      // Later turns quote earlier ones, so the files behind them still count for project_rules.
+      projectFiles: [...new Set([...(existing?.projectFiles ?? []), ...projectFiles])],
       turns,
       updatedAt: now,
     });

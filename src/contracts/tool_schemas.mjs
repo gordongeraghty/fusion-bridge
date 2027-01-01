@@ -434,6 +434,7 @@ export const TOOLS = deepFreeze([
       },
       truncated: { type: "boolean", description: "True if a critic model stopped at the output token limit (finish_reason=length)." },
       mode: { type: "string", enum: [...CRITIQUE_MODES], description: "Critique mode executed (standard or claimcheck)." },
+      parse_failed: { type: "boolean", description: "True if a model gave an empty or unreadable answer, so nothing was checked by it. Run the review again." },
       claimcheck: { type: "object", description: "Two-call blind ClaimCheck back-translation and semantic judge result." },
       proof_receipt: { type: "object", description: "Tamper-evident vericoding-receipt.v1 proof receipt." },
       per_critic: {

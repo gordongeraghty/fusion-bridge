@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -237,4 +238,102 @@ test("cold-tarball npm pack E2E validates archive contents, CLI commands, stdio 
 
   const writtenConfig = JSON.parse(fs.readFileSync(expectedConfigPath, "utf8"));
   assert.equal(writtenConfig.active_preset, "budget-hybrid");
+});
+
+// Runs a command line in a shell, as an app or a person would, and returns what it printed.
+function runShell(line, { cwd, env, input = "" }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(line, { cwd, env, shell: true, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+// The server settings inside a printed or written setup.
+function readServer(text) {
+  if (text.startsWith("{")) {
+    const config = JSON.parse(text);
+    if (config.mcpServers) return config.mcpServers["fusion-bridge"];
+    const { command, environment } = config.mcp.servers["fusion-bridge"];
+    return { command: command[0], args: command.slice(1), env: environment };
+  }
+  const field = (name) => new RegExp(`^${name} = (.*)$`, "m").exec(text)?.[1];
+  const env = [...(field("env") ?? "").matchAll(/(\w+) = ("[^"]*")/g)].map(([, name, value]) => [name, JSON.parse(value)]);
+  return { command: JSON.parse(field("command")), args: JSON.parse(field("args")), env: Object.fromEntries(env) };
+}
+
+test("a new user can go from npx to a listed tool in every app, from the packed package", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "fusion bridge first use "));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+  const [work, home, config] = ["work", "home", "config"].map((name) => path.join(root, name));
+  for (const dir of [work, home, config]) fs.mkdirSync(dir);
+
+  const packed = await runShell("npm pack --silent", {
+    cwd: REPO_ROOT,
+    env: { ...process.env, npm_config_pack_destination: root },
+  });
+  assert.equal(packed.code, 0, packed.stderr);
+  const tarball = fs.readFileSync(path.join(root, fs.readdirSync(root).find((name) => name.endsWith(".tgz"))));
+
+  // A tiny npm registry on this computer, so that "fusion-bridge@latest" is this checkout.
+  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  const requests = [];
+  const registry = http.createServer((request, response) => {
+    requests.push(request.url);
+    if (request.url.endsWith(".tgz")) return response.end(tarball);
+    if (request.url !== "/fusion-bridge") return response.writeHead(404).end("{}");
+    const { port } = registry.address();
+    const dist = { tarball: `http://127.0.0.1:${port}/fusion-bridge.tgz` };
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({
+      name: "fusion-bridge",
+      "dist-tags": { latest: PKG_VERSION },
+      versions: { [PKG_VERSION]: { ...manifest, dist } },
+    }));
+  });
+  await new Promise((resolve) => registry.listen(0, "127.0.0.1", resolve));
+  t.after(() => registry.close());
+
+  const env = {
+    ...createIsolatedEnv(config),
+    HOME: home,
+    USERPROFILE: home,
+    npm_config_registry: `http://127.0.0.1:${registry.address().port}/`,
+    npm_config_cache: path.join(root, "npm-cache"),
+    npm_config_userconfig: path.join(root, "npmrc"),
+    npm_config_update_notifier: "false",
+  };
+  const messages = ["initialize", "tools/list"]
+    .map((method, index) => JSON.stringify({ jsonrpc: "2.0", id: index + 1, method, params: {} }))
+    .join("\n");
+
+  for (const app of ["cursor", "claude-code", "codex", "antigravity", "gemini-cli", "opencode"]) {
+    const init = await runShell(`npx -y fusion-bridge@latest init --host ${app} --offline --json`, { cwd: work, env });
+    assert.equal(init.code, 0, `${app}: ${init.stderr}`);
+    const setup = JSON.parse(init.stdout);
+    const server = readServer(setup.paste?.text ?? fs.readFileSync(setup.target_path, "utf8"));
+    if (setup.command) {
+      assert.equal(setup.command.replaceAll('"--" ', "").endsWith([server.command, ...server.args].join(" ")), true, app);
+    }
+
+    const started = await runShell([server.command, ...server.args].join(" "), {
+      cwd: work,
+      env: { ...env, ...server.env },
+      input: `${messages}\n`,
+    });
+    assert.equal(started.code, 0, `${app}: ${started.stderr}`);
+    const [hello, list] = started.stdout.trim().split(/\r?\n/).map((line) => JSON.parse(line));
+    assert.equal(hello.result.serverInfo.version, PKG_VERSION, app);
+    const names = list.result.tools.map((tool) => tool.name);
+    assert.deepEqual(names, ["fusion_status", "fusion_delegate", "fusion_critique", "fusion_fanout"], app);
+  }
+  assert.ok(requests.some((url) => url.endsWith(".tgz")), "npx must have used the local registry");
+  assert.deepEqual(fs.readdirSync(work), [], "nothing is left in the user's folder");
+  assert.deepEqual(fs.readdirSync(path.join(home, ".cursor")), ["mcp.json"]);
 });
