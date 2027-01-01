@@ -2,7 +2,7 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
-## [2.6.0] - 2026-12-31
+## [2.6.0] - 2027-01-02
 
 **This is a security update. Please update from 2.5.1 and older.**
 
