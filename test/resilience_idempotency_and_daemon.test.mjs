@@ -993,6 +993,133 @@ describe("Cycle-2 EGM audit regressions", () => {
       (err) => err?.name === "AbortError" && err?.clientRequestCancelled === true
     );
   });
+
+  it("guards orphaned ledger server termination via canSafelyTerminate and integrates with withMagnitudeLease", async (t) => {
+    const dir = makeTempDir(t);
+    const ledgerPath = path.join(dir, "orphan-ledger.json");
+    const ledger = createDaemonLedger({ ledgerPath, pidAliveFn: () => true });
+
+    // 1. No entry -> no_entry
+    const killed = [];
+    const emptyManager = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      env: { FUSION_CONFIG_DIR: dir },
+      ledgerPath,
+      pidAliveFn: () => true,
+      killPid: (pid) => killed.push(pid),
+      safeFetch: async () => ({ ok: false, status: 404 }),
+    });
+    assert.deepEqual(await emptyManager.stopOrphanedLedgerServer(8080), {
+      stopped: false,
+      pruned: false,
+      reason: "no_entry",
+    });
+    assert.deepEqual(killed, []);
+
+    // 2. Dead PID -> pruned without killPid
+    ledger.record({ pid: 999111, host: "127.0.0.1", port: 8080, model_alias: "stale" });
+    const deadManager = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      env: { FUSION_CONFIG_DIR: dir },
+      ledgerPath,
+      pidAliveFn: () => false,
+      killPid: (pid) => killed.push(pid),
+      safeFetch: async () => {
+        throw new Error("should not probe dead PID");
+      },
+    });
+    assert.deepEqual(await deadManager.stopOrphanedLedgerServer(8080), {
+      stopped: false,
+      pruned: true,
+      reason: "dead_pid",
+    });
+    assert.equal("8080" in readDaemonLedger(ledgerPath).entries, false);
+    assert.deepEqual(killed, []);
+
+    // 3. Alive PID but /health and /props fail -> pid_reuse_guard_blocked, no kill
+    ledger.record({ pid: 6060, host: "127.0.0.1", port: 8080, model_alias: "recycled" });
+    const blockedManager = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      env: { FUSION_CONFIG_DIR: dir },
+      ledgerPath,
+      pidAliveFn: (pid) => pid === 6060,
+      killPid: (pid) => killed.push(pid),
+      safeFetch: async () => ({ ok: false, status: 404 }),
+    });
+    assert.deepEqual(await blockedManager.stopOrphanedLedgerServer(8080), {
+      stopped: false,
+      pruned: false,
+      reason: "pid_reuse_guard_blocked",
+    });
+    assert.deepEqual(killed, []);
+    assert.equal(readDaemonLedger(ledgerPath).entries["8080"].pid, 6060);
+
+    // 4. Alive PID and /health confirms llama-server -> kills exact PID and removes entry
+    const safeManager = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      env: { FUSION_CONFIG_DIR: dir },
+      ledgerPath,
+      pidAliveFn: (pid) => pid === 6060,
+      killPid: (pid) => killed.push(pid),
+      safeFetch: async (url) => ({
+        ok: url.endsWith("/health"),
+        status: url.endsWith("/health") ? 200 : 404,
+        json: async () => (url.endsWith("/health") ? { status: "ok" } : {}),
+      }),
+    });
+    assert.deepEqual(await safeManager.stopOrphanedLedgerServer(8080), {
+      stopped: true,
+      pruned: true,
+      pid: 6060,
+    });
+    assert.deepEqual(killed, [6060]);
+    assert.equal("8080" in readDaemonLedger(ledgerPath).entries, false);
+
+    // 5. withMagnitudeLease stops idle orphaned server when guard passes, blocks when guard fails
+    ledger.record({ pid: 7070, host: "127.0.0.1", port: 8080, model_alias: "gemma4-26b" });
+    const backend = backendFor(dir, 8080);
+    const leaseKilledBlocked = [];
+    let healthPhase = "reuse";
+    const orphanLeaseMgr = createLocalManager({
+      registerProcessHooks: false,
+      platform: "linux",
+      pollIntervalMs: 5,
+      vramDrainPollMs: 5,
+      env: { FUSION_CONFIG_DIR: dir },
+      ledgerPath,
+      pidAliveFn: (pid) => pid === 7070,
+      killPid: (pid) => leaseKilledBlocked.push(pid),
+      execFileAsync: async () => ({ stdout: "", stderr: "" }),
+      probeHardware: async () => ({ accelerator: "cpu-only" }),
+      safeFetch: async (url) => {
+        if (url.endsWith("/models")) {
+          return healthPhase === "reuse"
+            ? { ok: false, status: 503 }
+            : { ok: true, status: 200, json: async () => ({ data: [] }) };
+        }
+        if (url.endsWith("/health")) {
+          return healthPhase === "reuse" || healthPhase === "stop_ok"
+            ? { ok: true, status: 200, json: async () => ({ status: "ok" }) }
+            : { ok: false, status: 404 };
+        }
+        return { ok: false, status: 404 };
+      },
+    });
+    assert.deepEqual(await orphanLeaseMgr.ensureRunning(backend), { startedByUs: false });
+    healthPhase = "stop_blocked";
+    await orphanLeaseMgr.withMagnitudeLease({ magnitude_exe: "magnitude" }, async () => "ok");
+    assert.deepEqual(leaseKilledBlocked, []);
+    assert.equal(readDaemonLedger(ledgerPath).entries["8080"].pid, 7070);
+
+    healthPhase = "stop_ok";
+    await orphanLeaseMgr.withMagnitudeLease({ magnitude_exe: "magnitude" }, async () => "ok");
+    assert.deepEqual(leaseKilledBlocked, [7070]);
+    assert.equal("8080" in readDaemonLedger(ledgerPath).entries, false);
+  });
 });
 
 describe("inFlightLedger, single-GPU FIFO cancellation, and static manifest hash", () => {
