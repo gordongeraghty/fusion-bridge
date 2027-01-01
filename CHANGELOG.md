@@ -2,6 +2,20 @@
 
 All notable changes to `fusion-bridge` are documented in this file.
 
+## [2.6.0] - 2026-12-31
+
+### Added
+- Clean-room vericoding sanitizer (`src/safety/vericoding_sanitizer.mjs`), Two-Call Blind `ClaimCheck` mode on `fusion_critique` (`mode: "claimcheck"`, `spec_path`, `requirement_text`), tamper-evident HMAC-SHA256 `vericoding-receipt.v1` proof receipts (`src/observability/proof_receipt.mjs`), and the bundled `skills/clean-room-vericoding/` skill and Surface A/B checker.
+- FIDES pre-dispatch policy lattice (`src/safety/policy_lattice.mjs`) with synchronous request-time budget and concurrency reservations (`createInFlightLedger`), strictest repository anchor resolution (`selectStrictestPolicyRepo`), strict local airgap rules for `Bulkwright`, zero free-tier fallback for `COMMERCIAL` repos, `research_projects` `no-Qwen` policy locks, single-GPU FIFO turn serialization (`acquireSingleGpuTurn`), and order-invariant tools manifest hashing (`hashToolsManifest`).
+- Antigravity 8,000-byte inline MCP payload budget guard (`src/mcp/payload_budget.mjs`) enforcing `Buffer.byteLength <= 8000` UTF-8 bytes on inline tool responses with redacted atomic spillover files, UTF-8 boundary-safe `preview_text`, `full_output_sha256`, `spillover_file_path` / `spillover_path`, and unmodified `proof_receipt` preservation so `verifyProofReceipt()` passes inline.
+- Bounded 1,000-slot request idempotency ring buffer and synchronous non-blocking cancel lane (`src/router/request_idempotency.mjs`) supporting optional flat `client_request_id` on `fusion_delegate`, `fusion_critique`, `fusion_fanout`, and `fusion_dispatch` (with coalesced in-flight execution, 15-minute settled TTL replay, payload-hash mismatch rejection, and `notifications/cancelled` fast abort that releases `inFlightLedger` and advances the single-GPU queue).
+- Managed loopback daemon PID/port ledger (`src/providers/daemon_ledger.mjs`, schema `daemon-ledger.v1`) wired into `local_manager.mjs` with dead-PID pruning, `/health` verification, and PID-reuse termination guards.
+- Cumulative-vs-delta adapter token usage normalization (`normalizeTurnUsage` in `src/providers/adapter_client.mjs`) preventing double-counting from persistent session adapters with `usage_accounting_mode: "cumulative"`.
+
+### Fixed
+- Fast-tier text-only routing (including `claimcheck:informalizer` Call 1) now ranks local Qwen4 / Qwen3 MoE models (`qwen4-35b-a3b`, `thinkingcap-qwen4`, `qwen3-30b`/`35b`/`a3b`) ahead of `gemma4-26b` on non-`no-Qwen` repositories, avoiding alphabetical selection timeouts while keeping `gemma4-26b` primary for image/vision requests and `research_projects` `no-Qwen` repos, and keeping `muse-glimmer-30b-iq2_s` primary for Call 2 (`claimcheck:judge`). Cold `llama-server` preset INI sections are also inspected when discovery returns no live models.
+- `fusion_critique` Call 2 local Muse Glimmer candidate shortcut now excludes `call1Res.model_used` so Call 1 and Call 2 remain distinct models.
+
 ## [2.5.1] - 2026-12-30
 
 ### Changed
