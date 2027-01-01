@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { getConfigDir } from "../contracts/config_schema.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { isLoopbackUrl, safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
-import { createDaemonLedger, isLoopbackHost } from "./daemon_ledger.mjs";
+import { createDaemonLedger, isLoopbackHost, isPidAlive } from "./daemon_ledger.mjs";
 import { acquireStartLock } from "./start_lock.mjs";
 
 const ALLOWED_ACTIVE_SPEC_TYPES = new Set([
@@ -360,11 +360,12 @@ export function createLocalManager(deps = {}) {
   const vramDrainTimeoutMs = positiveMs(deps.vramDrainTimeoutMs, 15000);
   const reapTimeoutMs = deps.reapTimeoutMs ?? (deps.execFileSync ? 0 : 4000);
   const ledgerPath = deps.ledgerPath || path.join(getConfigDir(env), "daemon-ledger.json");
+  const pidAliveFn = typeof deps.pidAliveFn === "function" ? deps.pidAliveFn : isPidAlive;
   const daemonLedger = createDaemonLedger({
     ledgerPath,
     fsImpl,
     fetchFn: safeFetchImpl,
-    ...(typeof deps.pidAliveFn === "function" ? { pidAliveFn: deps.pidAliveFn } : {}),
+    pidAliveFn,
   });
 
   function computeMagnitudeLeaseTtlMs(startupTimeoutMs, requestTimeoutMs) {
@@ -662,10 +663,69 @@ export function createLocalManager(deps = {}) {
     }
   }
 
+  async function stopOrphanedLedgerServer(port, { host = "127.0.0.1", timeoutMs = 1500 } = {}) {
+    let entry = null;
+    try {
+      entry = daemonLedger.read().entries[String(port)] ?? null;
+    } catch {
+      return { stopped: false, pruned: false, reason: "no_entry" };
+    }
+    if (!entry || !Number.isInteger(entry.pid) || entry.pid <= 0) {
+      return { stopped: false, pruned: false, reason: "no_entry" };
+    }
+    if (!pidAliveFn(entry.pid)) {
+      try {
+        daemonLedger.remove(port);
+      } catch {
+        // Best-effort cleanup.
+      }
+      return { stopped: false, pruned: true, reason: "dead_pid" };
+    }
+    const safeToTerminate = await daemonLedger.canSafelyTerminate({
+      host: entry.host || host,
+      port,
+      timeoutMs,
+    });
+    if (!safeToTerminate) {
+      return { stopped: false, pruned: false, reason: "pid_reuse_guard_blocked" };
+    }
+    if (typeof deps.killPid === "function") {
+      await deps.killPid(entry.pid);
+    } else if (platform === "win32") {
+      await killTreeAsync(entry.pid, new Set([entry.pid]));
+    } else {
+      try {
+        process.kill(entry.pid, "SIGTERM");
+      } catch (err) {
+        if (err?.code !== "ESRCH") {
+          throw err;
+        }
+      }
+    }
+    try {
+      daemonLedger.remove(port);
+    } catch {
+      // Best-effort cleanup.
+    }
+    return { stopped: true, pruned: true, pid: entry.pid };
+  }
+
   async function stopIdleLlamaServersAsync() {
     for (const entry of managed.values()) {
       if (!entry?.isLlamaRouter) continue;
-      if (!entry.proc && !entry.readyPromise) continue;
+      if (!entry.proc && !entry.readyPromise) {
+        if (entry.port) {
+          if (await isServerExternallyBusy(entry)) {
+            const err = new Error(
+              `Cannot hand GPU 0 to magnitude: llama-server (${entry.backendId}) is currently busy.`
+            );
+            err.code = "GPU_LEASE_BUSY";
+            throw err;
+          }
+          await stopOrphanedLedgerServer(entry.port);
+        }
+        continue;
+      }
       const busy =
         entry.activeCalls > 0 ||
         Boolean(entry.readyPromise) ||
@@ -869,6 +929,7 @@ export function createLocalManager(deps = {}) {
           : "127.0.0.1";
         entry.port = port;
         entry.host = ledgerHost;
+        entry.isLlamaRouter = true;
         try {
           const reconciled = await daemonLedger.reconcile(port, 1500);
           if (reconciled?.alive) {
@@ -1151,6 +1212,7 @@ export function createLocalManager(deps = {}) {
     clearNegativeCache,
     stopAllSync,
     stopAllAsync,
+    stopOrphanedLedgerServer,
     getManagedState,
   };
 }
