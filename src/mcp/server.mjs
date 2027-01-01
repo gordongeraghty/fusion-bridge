@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -22,14 +21,16 @@ import {
   CLIENT_REQUEST_ID_RE,
   createRequestIdempotencyStore,
 } from "../router/request_idempotency.mjs";
+import { runGit } from "../safety/find_program.mjs";
 import { createInFlightLedger, hashToolsManifest } from "../safety/policy_lattice.mjs";
-import { redactSensitiveContent } from "../safety/redact.mjs";
+import { loadGuardedFilePaths, validateLocalFilePath } from "../safety/path_guard.mjs";
+import { redactSensitiveContent, scanJsonValue } from "../safety/redact.mjs";
 import { runCritiqueTool } from "../tools/critique.mjs";
 import { runDelegateTool } from "../tools/delegate.mjs";
 import { runDispatchTool } from "../tools/dispatch.mjs";
 import { runFanoutTool } from "../tools/fanout.mjs";
 import { runStatusTool } from "../tools/status.mjs";
-import { enforceInlinePayloadBudget, MAX_INLINE_MCP_BYTES } from "./payload_budget.mjs";
+import { enforceInlinePayloadBudget, deleteOldSpillFiles, inlineReplyLimit } from "./payload_budget.mjs";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = Object.freeze([
   "2025-11-25",
@@ -94,6 +95,45 @@ function sanitizeClientInfo(raw) {
   };
 }
 
+// What the files named in a request hold now. A repeated request gets the earlier answer only if they are
+// still the same. A file that may not be read counts by its refusal.
+function hashNamedFiles(args, pathGuardOptions) {
+  const texts = [...(Array.isArray(args.file_paths) ? args.file_paths : []), args.spec_path];
+  const images = [args, ...(Array.isArray(args.items) ? args.items : [])].flatMap((part) =>
+    Array.isArray(part?.images) ? part.images.map((image) => image?.path) : []
+  );
+  const isPath = (value) => typeof value === "string" && value.trim() !== "";
+  const states = [];
+  for (const file of texts.filter(isPath)) {
+    try {
+      states.push(loadGuardedFilePaths([file], pathGuardOptions).mergedText);
+    } catch (err) {
+      states.push(`refused ${err?.code ?? ""}`);
+    }
+  }
+  for (const file of images.filter(isPath)) {
+    const baseDir = pathGuardOptions?.baseDir ?? process.cwd();
+    const check = validateLocalFilePath(file, {
+      allowedRoots: pathGuardOptions?.allowedRoots ?? [baseDir],
+      baseDir,
+      allowImagesOnly: true,
+      mustExist: true,
+    });
+    const stat = check.ok && check.resolvedPath ? fs.statSync(check.resolvedPath, { throwIfNoEntry: false }) : null;
+    states.push(stat ? `${stat.size} ${stat.mtimeMs}` : "refused");
+  }
+  return states.length === 0 ? "" : crypto.createHash("sha256").update(JSON.stringify(states)).digest("hex");
+}
+
+// Hides secrets in each field of an answer before it becomes one JSON text. There a line break is written
+// as "\n", and rules that need the start of a line miss a password in a YAML file, for example. A proof
+// receipt stays as it is, or its checksum would no longer match.
+function redactFields(payload) {
+  const { proof_receipt: receipt, ...fields } = JSON.parse(JSON.stringify(payload));
+  const { value } = scanJsonValue(fields, redactSensitiveContent);
+  return receipt === undefined ? value : { ...value, proof_receipt: receipt };
+}
+
 function redactObjectStrings(value, redactFn, seen = new WeakSet()) {
   if (typeof value === "string") {
     return String(redactFn(value));
@@ -131,9 +171,8 @@ function resolveImmutableGitHead(repoRoot) {
     return "UNRESOLVED";
   }
   try {
-    const res = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
+    const res = runGit(["rev-parse", "--verify", "HEAD"], {
       cwd: repoRoot,
-      shell: false,
       encoding: "utf8",
       timeout: 2000,
     });
@@ -280,19 +319,21 @@ export function createMcpServer(options = {}) {
     };
   }
 
-  function formatToolResponse(payload, isError = false, toolName = "tool") {
-    const withProvenance =
+  function formatToolResponse(payload, isError = false, toolName = "tool", callClientInfo = null) {
+    const withProvenance = redactFields(
       payload && typeof payload === "object" && payload.provenance
         ? payload
         : {
             ...(payload && typeof payload === "object" ? payload : { value: payload }),
             provenance: buildProvenanceEnvelope({}),
-          };
+          }
+    );
+    const maxBytes = options.maxInlineBytes ?? inlineReplyLimit(resolveConfig(), callClientInfo ?? clientInfo);
 
     const errorFlag = Boolean(isError);
     const redactText = (s) => redactSensitiveContent(s).text;
     const budgeted = enforceInlinePayloadBudget(withProvenance, {
-      maxBytes: options.maxInlineBytes ?? MAX_INLINE_MCP_BYTES,
+      maxBytes: maxBytes || Infinity,
       spillDir: options.spillDir || path.join(getConfigDir(env), "spillover"),
       toolName,
       redactFn: redactText,
@@ -324,7 +365,7 @@ export function createMcpServer(options = {}) {
     ) {
       const clonedReceipt = JSON.parse(JSON.stringify(originalProofReceipt));
       const repaired = JSON.stringify({ ...parsedInline, proof_receipt: clonedReceipt });
-      if (Buffer.byteLength(repaired, "utf8") <= (options.maxInlineBytes ?? MAX_INLINE_MCP_BYTES)) {
+      if (!maxBytes || Buffer.byteLength(repaired, "utf8") <= maxBytes) {
         parsedInline.proof_receipt = clonedReceipt;
         inlineText = repaired;
       }
@@ -410,6 +451,7 @@ export function createMcpServer(options = {}) {
           clientRequestId,
           toolName,
           args: toolArgs,
+          contentHash: hashNamedFiles(toolArgs, pathGuardOptions ?? undefined),
           callerSignal: callCtx.signal,
           executeFn: (signal) =>
             requestQueue.enqueue(
@@ -436,7 +478,8 @@ export function createMcpServer(options = {}) {
                 provenance: buildProvenanceEnvelope({}),
               },
               true,
-              toolName
+              toolName,
+              callClientInfo
             ),
           };
         }
@@ -458,7 +501,7 @@ export function createMcpServer(options = {}) {
       if (callCtx.signal.aborted) {
         return { aborted: true };
       }
-      return { result: formatToolResponse(toolOutput, toolOutput?.ok === false, toolName) };
+      return { result: formatToolResponse(toolOutput, toolOutput?.ok === false, toolName, callClientInfo) };
     } catch (err) {
       if (callCtx.signal.aborted || err?.clientRequestCancelled === true) {
         return { aborted: true };
@@ -483,7 +526,7 @@ export function createMcpServer(options = {}) {
           latency_ms: Date.now() - startedAt,
         }),
       };
-      return { result: formatToolResponse(errorPayload, true, toolName) };
+      return { result: formatToolResponse(errorPayload, true, toolName, callClientInfo) };
     }
   });
 
@@ -730,6 +773,10 @@ export function startMcpServer(options = {}) {
     ...options,
     send,
   });
+
+  deleteOldSpillFiles(
+    options.spillDir || path.join(options.configDir || getConfigDir(options.env || process.env), "spillover")
+  );
 
   const rl = readline.createInterface({ input, terminal: false });
 

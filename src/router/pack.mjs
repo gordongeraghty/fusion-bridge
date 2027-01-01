@@ -32,7 +32,7 @@ const TEST_OR_DOC_RE =
   /(?:^|\/)(?:tests?|__tests__|specs?|docs?)\/|\.(?:test|spec)\.[a-z0-9]+$|\.(?:md|txt|json|ya?ml|toml|ini)$/i;
 
 const SECURITY_CONTENT_RE =
-  /\b(?:eval\(|new Function|execFile|spawn\(|child_process|SELECT\s+.+\s+FROM|INSERT\s+INTO|password|secret|token|authorization|bearer|redirect|ssrf|airlock|sanitize|redact|jwt|crypto|hmac|verify|chmod|sql)\b/i;
+  /\b(?:eval\(|new Function|execFile|spawn\(|child_process|SELECT\s+\S.{0,300}?\sFROM|INSERT\s+INTO|password|secret|token|authorization|bearer|redirect|ssrf|airlock|sanitize|redact|jwt|crypto|hmac|verify|chmod|sql)\b/i;
 
 export const MAGNITUDE_MAX_INPUT_TOKENS = 30_000;
 

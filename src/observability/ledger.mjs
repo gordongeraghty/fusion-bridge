@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getConfigDir } from "../contracts/config_schema.mjs";
+import { redactSensitiveContent } from "../safety/redact.mjs";
 
 export const CIRCUIT_BREAKER_THRESHOLD = 3;
 export const DEFAULT_CIRCUIT_COOLDOWN_MS = 60_000;
@@ -24,6 +25,11 @@ function estimateFrontierBaselineUsd(
     return Number(cost.toFixed(6));
   }
   return FRONTIER_BASELINE_COST_PER_CALL_USD;
+}
+
+// A caller can put a key into "backend_id" or "model" by mistake.
+function cleanName(value) {
+  return value ? redactSensitiveContent(String(value)).text : "unknown";
 }
 
 function sanitizeTaskLabel(rawLabel) {
@@ -185,8 +191,8 @@ export function createLedger(options = {}) {
       ts: new Date(now).toISOString(),
       ...(sessionId ? { session_id: sessionId } : {}),
       tool: event.tool || "unknown",
-      backend_id: event.backend_id || event.backendId || "unknown",
-      model: event.model || "unknown",
+      backend_id: cleanName(event.backend_id || event.backendId),
+      model: cleanName(event.model),
       locality,
       tier: event.tier || "fast",
       ok,

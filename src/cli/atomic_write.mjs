@@ -32,6 +32,35 @@ function chmodBestEffort(fsImpl, filePath, mode) {
   }
 }
 
+// Makes `.bak` only if there is none, in one step, so two runs at once cannot both take it for theirs.
+function copyIfAbsent(fsImpl, sourcePath, backupPath, mode) {
+  try {
+    fsImpl.copyFileSync(sourcePath, backupPath, fs.constants.COPYFILE_EXCL);
+  } catch (err) {
+    if (err?.code === "EEXIST") {
+      return false;
+    }
+    throw err;
+  }
+  chmodBestEffort(fsImpl, backupPath, mode);
+  return true;
+}
+
+// Windows refuses a rename for a moment while another run has the file open.
+function renameWhenFree(fsImpl, from, to) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      fsImpl.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (process.platform !== "win32" || !["EPERM", "EACCES", "EBUSY"].includes(err?.code) || attempt >= 20) {
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt);
+    }
+  }
+}
+
 function writeExclusiveTemp(fsImpl, tempPath, data, writeOpts, mode) {
   try {
     fsImpl.writeFileSync(tempPath, data, writeOpts);
@@ -47,17 +76,22 @@ function writeExclusiveTemp(fsImpl, tempPath, data, writeOpts, mode) {
 /**
  * Writes content to targetPath via a same-directory temp file and atomic rename.
  * Creates `${targetPath}.bak` only when targetPath already exists, preserving file mode where feasible.
+ * With `keepFirstBackup`, an existing `.bak` stays as it is, and `.bak2` holds the version before this one.
+ * In that mode `.bak` is created in one step that fails if it exists, and no backup is removed after a failed write.
+ * For the settings files of other apps: the first `.bak` is the user's original, or a backup of their own.
  * Refuses symbolic links at targetPath or `${targetPath}.bak` and rolls back backup state on failure.
  * @param {string} targetPath
  * @param {string | Buffer} content
- * @param {{ encoding?: BufferEncoding, fsImpl?: typeof fs }} [options]
+ * @param {{ encoding?: BufferEncoding, fsImpl?: typeof fs, keepFirstBackup?: boolean }} [options]
  * @returns {{ targetPath: string, backupPath: string | null }}
  */
 export function writeFileAtomicWithBackup(targetPath, content, options = {}) {
   const encoding = options.encoding ?? "utf8";
   const fsImpl = options.fsImpl ?? fs;
   const resolvedTarget = path.resolve(targetPath);
-  const backupCandidate = `${resolvedTarget}.bak`;
+  const keepFirst = Boolean(options.keepFirstBackup);
+  // With keepFirstBackup, everything below the exclusive copy of `.bak` writes `.bak2`.
+  const backupCandidate = `${resolvedTarget}${keepFirst ? ".bak2" : ".bak"}`;
   const dir = path.dirname(resolvedTarget);
   fsImpl.mkdirSync(dir, { recursive: true });
 
@@ -99,7 +133,10 @@ export function writeFileAtomicWithBackup(targetPath, content, options = {}) {
     writeExclusiveTemp(fsImpl, tmpPath, content, writeOpts, mode);
     createdTmp = true;
 
-    if (existed) {
+    const madeFirst = existed && keepFirst && copyIfAbsent(fsImpl, resolvedTarget, `${resolvedTarget}.bak`, mode);
+    if (madeFirst) {
+      backupPath = `${resolvedTarget}.bak`;
+    } else if (existed) {
       if (priorBackupExisted) {
         const priorBackupWriteOpts = {
           flag: "wx",
@@ -128,18 +165,18 @@ export function writeFileAtomicWithBackup(targetPath, content, options = {}) {
       );
       createdBackupTmp = true;
 
-      fsImpl.renameSync(backupTmpPath, backupCandidate);
+      renameWhenFree(fsImpl, backupTmpPath, backupCandidate);
       createdBackupTmp = false;
       backupSwapped = true;
       backupPath = backupCandidate;
     }
 
-    fsImpl.renameSync(tmpPath, resolvedTarget);
+    renameWhenFree(fsImpl, tmpPath, resolvedTarget);
     createdTmp = false;
     committed = true;
     return { targetPath: resolvedTarget, backupPath };
   } catch (err) {
-    if (!committed && backupSwapped) {
+    if (!committed && backupSwapped && !keepFirst) {
       if (priorBackupExisted && createdPrevBackupTmp) {
         try {
           fsImpl.renameSync(prevBackupTmpPath, backupCandidate);

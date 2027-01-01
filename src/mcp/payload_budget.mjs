@@ -1,9 +1,51 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { writeFileAtomicWithBackup } from "../cli/atomic_write.mjs";
 import { validateLocalFilePath } from "../safety/path_guard.mjs";
 
 export const MAX_INLINE_MCP_BYTES = 8000;
+export const SPILL_FILE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * How many bytes of a reply this app gets in one piece, or 0 for no limit. Antigravity saves a tool reply
+ * above about 10 KB to a file of its own. Other apps get the whole answer unless the user sets a limit.
+ * @param {{ max_inline_reply_bytes?: number | null }} config
+ * @param {{ name?: string, title?: string } | null} clientInfo
+ */
+export function inlineReplyLimit(config, clientInfo) {
+  const configured = config?.max_inline_reply_bytes;
+  if (Number.isInteger(configured)) {
+    return configured;
+  }
+  return /antigravity/i.test(`${clientInfo?.name ?? ""} ${clientInfo?.title ?? ""}`) ? MAX_INLINE_MCP_BYTES : 0;
+}
+
+/**
+ * The saved form of a long answer: the fields as indented JSON, and each long text below it with its own
+ * line breaks. As one line of JSON, many tools would cut it.
+ * @param {string} serialized
+ * @returns {string}
+ */
+export function formatSpillBody(serialized) {
+  let parsed;
+  try {
+    parsed = JSON.parse(serialized);
+  } catch {
+    return serialized;
+  }
+  const texts = [];
+  const fields = JSON.stringify(
+    parsed,
+    (key, value) => {
+      if (typeof value !== "string" || value.length < 500) return value;
+      texts.push(`===== text ${texts.length + 1}: ${key || "value"} =====\n${value}`);
+      return `[text ${texts.length} below]`;
+    },
+    2
+  );
+  return `${[fields, ...texts].join("\n\n")}\n`;
+}
 
 function sanitizeToolName(toolName) {
   const raw = typeof toolName === "string" && toolName.trim().length > 0 ? toolName.trim() : "tool";
@@ -61,6 +103,29 @@ export function utf8SafeSlice(str, maxBytes) {
 }
 
 /**
+ * Deletes saved answers older than 7 days. Only files with the name form that Fusion Bridge gives them.
+ * @param {string} spillDir
+ */
+export function deleteOldSpillFiles(spillDir) {
+  let names;
+  try {
+    names = fs.readdirSync(spillDir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!/^[A-Za-z0-9_-]+-[0-9a-f]{16}\.txt(?:\.bak)?$/.test(name)) continue;
+    const file = path.join(spillDir, name);
+    try {
+      const stat = fs.lstatSync(file);
+      if (stat.isFile() && Date.now() - stat.mtimeMs > SPILL_FILE_MAX_AGE_MS) fs.unlinkSync(file);
+    } catch {
+      // In use, or another run deleted it first. The next start or save tries again.
+    }
+  }
+}
+
+/**
  * Validates the target path inside spillDir and atomically writes redacted spillover content.
  * Returns { path: null, error } on validation or disk failure instead of throwing.
  * @param {string} spillDir
@@ -86,7 +151,10 @@ export function writeRedactedSpillover(spillDir, fileName, body) {
     if (!check.ok || !check.resolvedPath) {
       return { path: null, error: check.reason || "Spillover path failed validation." };
     }
+    // Answers can quote private code, so other users of the computer may not open the folder.
+    fs.mkdirSync(absDir, { recursive: true, mode: 0o700 });
     writeFileAtomicWithBackup(check.resolvedPath, body, { encoding: "utf8" });
+    deleteOldSpillFiles(absDir);
     return { path: check.resolvedPath };
   } catch (err) {
     return {
@@ -132,6 +200,7 @@ function buildControlEnvelope(rawPayload, meta, redactFn) {
   const safeProvider = sanitizeControlPrimitive(rawProvider, redactFn);
   const safeModel = sanitizeControlPrimitive(rawModel, redactFn);
   const safeRouteTier = sanitizeControlPrimitive(rawRouteTier, redactFn);
+  const safeContinuationId = sanitizeControlPrimitive(src.continuation_id, redactFn);
   const safeReceiptId = sanitizeControlPrimitive(src.receipt_id, redactFn);
   const safeIdempotentReplay =
     typeof src.idempotent_replay === "string"
@@ -197,6 +266,7 @@ function buildControlEnvelope(rawPayload, meta, redactFn) {
     ...(safeProvider !== undefined ? { provider: safeProvider } : {}),
     ...(safeModel !== undefined ? { model: safeModel } : {}),
     ...(safeRouteTier !== undefined ? { route_tier: safeRouteTier } : {}),
+    ...(safeContinuationId !== undefined ? { continuation_id: safeContinuationId } : {}),
     ...(safeReceiptId !== undefined ? { receipt_id: safeReceiptId } : {}),
     ...(safeIdempotentReplay !== undefined ? { idempotent_replay: safeIdempotentReplay } : {}),
     ...(clonedProofReceipt !== undefined ? { proof_receipt: clonedProofReceipt } : {}),
@@ -291,7 +361,8 @@ function shrinkEnvelopeToFit(envelope, maxBytes) {
 /**
  * Enforces an inline UTF-8 byte budget on serialized MCP tool outputs.
  * Redacts content before measuring or spilling, passes small payloads through with
- * zero disk writes, and returns a compact valid JSON envelope when spilling.
+ * zero disk writes, and returns a compact valid JSON envelope when spilling. When the file
+ * cannot be written, the whole answer is returned: a preview alone would lose the rest.
  * @param {object | string} rawPayload
  * @param {{
  *   maxBytes?: number,
@@ -304,8 +375,8 @@ function shrinkEnvelopeToFit(envelope, maxBytes) {
  */
 export function enforceInlinePayloadBudget(rawPayload, options = {}) {
   const maxBytes = options.maxBytes === undefined ? MAX_INLINE_MCP_BYTES : options.maxBytes;
-  if (!Number.isInteger(maxBytes) || maxBytes < 1024 || maxBytes > 9500) {
-    throw new RangeError("maxBytes must be an integer between 1024 and 9500.");
+  if (maxBytes !== Infinity && (!Number.isInteger(maxBytes) || maxBytes < 1024 || maxBytes > 9500)) {
+    throw new RangeError("maxBytes must be an integer between 1024 and 9500, or Infinity for no limit.");
   }
   const redactFn = options.redactFn;
   if (typeof redactFn !== "function") {
@@ -326,8 +397,9 @@ export function enforceInlinePayloadBudget(rawPayload, options = {}) {
     };
   }
 
-  const sha256 = crypto.createHash("sha256").update(serialized, "utf8").digest("hex");
-  const fileName = `${sanitizeToolName(options.toolName)}-${sha256.slice(0, 16)}.json`;
+  const body = formatSpillBody(serialized);
+  const sha256 = crypto.createHash("sha256").update(body, "utf8").digest("hex");
+  const fileName = `${sanitizeToolName(options.toolName)}-${sha256.slice(0, 16)}.txt`;
   const writer =
     typeof options.writeSpillFileFn === "function"
       ? options.writeSpillFileFn
@@ -336,7 +408,7 @@ export function enforceInlinePayloadBudget(rawPayload, options = {}) {
   let spillPath = null;
   let spillError = null;
   try {
-    const result = writer(options.spillDir, fileName, serialized);
+    const result = writer(options.spillDir, fileName, body);
     if (result && typeof result.path === "string" && result.path.length > 0) {
       spillPath = result.path;
     } else if (result && typeof result.error === "string" && result.error.length > 0) {
@@ -349,18 +421,22 @@ export function enforceInlinePayloadBudget(rawPayload, options = {}) {
     spillError = err instanceof Error ? err.message : String(err);
   }
 
+  if (spillPath === null) {
+    let whole = serialized;
+    try {
+      const note = utf8SafeSlice(String(redactFn(String(spillError))), 240);
+      whole = JSON.stringify({ ...JSON.parse(serialized), spillover_write_error: note });
+    } catch {
+      // Not a JSON object: the answer goes out as it is.
+    }
+    return { text: whole, truncated: false, originalBytes, sha256: null, spillPath: null };
+  }
+
   const envelope = buildControlEnvelope(
     rawPayload,
     { maxBytes, originalBytes, sha256, spillPath, spillError },
     redactFn
   );
-
-  if (
-    Buffer.byteLength(JSON.stringify(envelope), "utf8") > maxBytes &&
-    typeof envelope.spillover_write_error === "string"
-  ) {
-    envelope.spillover_write_error = utf8SafeSlice(envelope.spillover_write_error, 64);
-  }
 
   let lo = 0;
   let hi = Math.min(serialized.length, maxBytes);
@@ -390,7 +466,12 @@ export function enforceInlinePayloadBudget(rawPayload, options = {}) {
 
   let text = JSON.stringify(envelope);
   if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    const hadReceipt = "proof_receipt" in envelope;
     text = shrinkEnvelopeToFit(envelope, maxBytes);
+    if (envelope.spillover_path === null || (hadReceipt && !("proof_receipt" in envelope))) {
+      // Too little room for the path or the receipt. Without them the answer is lost, so it goes out whole.
+      return { text: serialized, truncated: false, originalBytes, sha256: null, spillPath: null };
+    }
   }
   JSON.parse(text);
 

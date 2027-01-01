@@ -680,7 +680,7 @@ test("createMcpServer without runtime.candidates selects Muse Glimmer judge even
   assert.equal(payload.proof_receipt.models.judge, "muse-glimmer-30b-iq2_s");
 });
 
-test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outside no-Qwen repos, blocks Qwen for research_projects, and keeps gemma4 for images", async () => {
+test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outside no-Qwen repos, blocks Qwen for a no_qwen project, and keeps gemma4 for images", async () => {
   const cfg = validateConfig({
     active_preset: "local-only",
     local_backends: [
@@ -758,7 +758,7 @@ test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outs
   assert.equal(normalRes.claimcheck.informalizer_model, "qwen4-35b-a3b");
   assert.equal(normalRes.claimcheck.judge_model, "muse-glimmer-30b-iq2_s");
 
-  // (b) research_projects repo: Qwen blocked via lattice/policy -> gemma4-26b then muse-glimmer-30b-iq2_s
+  // (b) a project under the no_qwen rule: Qwen blocked -> gemma4-26b then muse-glimmer-30b-iq2_s
   const researchCalls = [];
   const researchRes = await runCritiqueTool(
     {
@@ -770,8 +770,8 @@ test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outs
       confidentiality: "local_only",
     },
     {
-      config: cfg,
-      repoRoot: "C:/GitHub/research_projects",
+      config: { ...cfg, project_rules: { no_qwen: ["acme-study"] } },
+      repoRoot: "C:/GitHub/acme-study",
       discoveredEndpoints,
       hardware,
       deps: {
@@ -843,4 +843,112 @@ test("ClaimCheck fast-tier Call 1 selects qwen4-35b-a3b ahead of gemma4-26b outs
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("spec_path follows the same file rules as file_paths", async (t) => {
+  const cfg = validateConfig({ active_preset: "local-only" }).config;
+  for (const name of [".env", "config/.env.local", "id_rsa", "certs/server.pem", ".ssh/config", ".npmrc", ".aws/credentials"]) {
+    const { repoRoot } = initTempGitRepo(t, name, "made-up text\n");
+    const check = verifyFrozenSpecHash(repoRoot, name);
+    assert.deepEqual(check, { ok: false, error_code: "SPEC_PATH_INVALID" }, name);
+
+    let calls = 0;
+    for (const mode of ["claimcheck", "standard"]) {
+      const result = await runCritiqueTool(
+        { mode, content: "x", requirement_text: "Must hold.", spec_path: name, target: "local" },
+        {
+          config: cfg,
+          repoRoot,
+          candidates: makeCandidates(),
+          deps: { callLlm: async () => { calls += 1; return { ok: true, model: "x", text: "y" }; } },
+        }
+      );
+      assert.equal(result.code, "SPEC_PATH_INVALID", name);
+      assert.ok(!JSON.stringify(result).includes("made-up text"), name);
+    }
+    assert.equal(calls, 0, `${name} must not reach a model`);
+  }
+
+  // Ordinary names still work, with spaces and in folders.
+  for (const name of ["specs/spec lock.json", "docs/environment.md"]) {
+    const { repoRoot } = initTempGitRepo(t, name, "post: a == b\n");
+    assert.equal(verifyFrozenSpecHash(repoRoot, name).ok, true, name);
+  }
+});
+
+test("spec_path has the same size limit and binary check as file_paths", async (t) => {
+  const atLimit = "a".repeat(512 * 1024);
+  const { repoRoot } = initTempGitRepo(t, "spec.txt", atLimit);
+  assert.equal(verifyFrozenSpecHash(repoRoot, "spec.txt").ok, true);
+
+  const cases = [
+    ["over.txt", `${atLimit}b`, "SPEC_FILE_TOO_LARGE"],
+    ["big.txt", "a".repeat(2 * 1024 * 1024), "SPEC_FILE_TOO_LARGE"],
+    ["blob.txt", "made-up\u0000text\n", "BINARY_FILE_REJECTED"],
+    ["shot.png", "made-up text\n", "BINARY_FILE_REJECTED"],
+  ];
+  for (const [name, text, code] of cases) {
+    const repo = initTempGitRepo(t, name, text).repoRoot;
+    assert.equal(verifyFrozenSpecHash(repo, name).error_code, code, name);
+    let calls = 0;
+    const result = await runCritiqueTool(
+      { mode: "claimcheck", content: "x", requirement_text: "Must hold.", spec_path: name, target: "local" },
+      {
+        config: validateConfig({ active_preset: "local-only" }).config,
+        repoRoot: repo,
+        candidates: makeCandidates(),
+        deps: { callLlm: async () => { calls += 1; return { ok: true, model: "x", text: "y" }; } },
+      }
+    );
+    assert.equal(result.code, code, name);
+    assert.equal(calls, 0, name);
+  }
+});
+
+test("spec_path uses the allowed roots and base folder of the path guard", async (t) => {
+  const { repoRoot } = initTempGitRepo(t, "specs/spec.txt", "post: a == b\n");
+  const elsewhere = makeTempDir(t);
+  const options = (extra) => ({ pathGuardOptions: extra });
+  const run = async (specPath, extra) => {
+    let calls = 0;
+    const result = await runCritiqueTool(
+      { content: "x", spec_path: specPath, target: "local" },
+      {
+        config: validateConfig({ active_preset: "local-only" }).config,
+        repoRoot,
+        candidates: makeCandidates(),
+        deps: { callLlm: async () => { calls += 1; return { ok: true, model: "x", text: "y" }; } },
+        ...options(extra),
+      }
+    );
+    return { result, calls };
+  };
+  const outside = await run("specs/spec.txt", { baseDir: repoRoot, allowedRoots: [elsewhere] });
+  assert.equal(outside.result.code, "SPEC_PATH_INVALID");
+  assert.equal(outside.calls, 0);
+  const base = await run("spec.txt", { baseDir: path.join(repoRoot, "specs"), allowedRoots: [repoRoot] });
+  assert.equal(base.result.ok, true);
+  const small = await run("specs/spec.txt", { baseDir: repoRoot, maxFileBytes: 4 });
+  assert.equal(small.result.code, "SPEC_FILE_TOO_LARGE");
+});
+
+test("spec_path compares the committed file of the server's folder, not one at the top of the repo", (t) => {
+  const { repoRoot } = initTempGitRepo(t, "spec.txt", "top of the repo\n");
+  const sub = path.join(repoRoot, "pkg");
+  fs.mkdirSync(sub);
+  fs.writeFileSync(path.join(sub, "spec.txt"), "inside the package\n");
+  fs.writeFileSync(path.join(sub, "new.txt"), "top of the repo\n");
+  for (const args of [["add", "pkg/spec.txt"], ["commit", "-m", "chore: package spec"]]) {
+    assert.equal(spawnSync("git", args, { cwd: repoRoot }).status, 0);
+  }
+  const check = verifyFrozenSpecHash(sub, "spec.txt");
+  assert.equal(check.ok, true);
+  assert.equal(check.specText, "inside the package\n");
+  // Untracked here, although a file of the same content sits at the top.
+  fs.writeFileSync(path.join(repoRoot, "new.txt"), "top of the repo\n");
+  for (const args of [["add", "new.txt"], ["commit", "-m", "chore: top file"]]) {
+    assert.equal(spawnSync("git", args, { cwd: repoRoot }).status, 0);
+  }
+  assert.equal(verifyFrozenSpecHash(sub, "new.txt").error_code, "SPEC_NOT_COMMITTED_AT_HEAD");
+  assert.equal(verifyFrozenSpecHash(sub, "../spec.txt").error_code, "SPEC_PATH_INVALID");
 });

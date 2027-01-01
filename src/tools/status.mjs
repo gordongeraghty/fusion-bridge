@@ -3,6 +3,7 @@ import { readPackageVersion } from "../contracts/version.mjs";
 import { detectCloudEnvKeys, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { checkHardwareHeadroom, probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
+import { resolveProjectName } from "../safety/project_scope.mjs";
 import { isOpenRouterEndpoint } from "../providers/llm_client.mjs";
 import { defaultLocalManager } from "../providers/local_manager.mjs";
 import { isOfflineMode } from "../safety/offline.mjs";
@@ -100,6 +101,7 @@ export async function runStatusTool(args = {}, runtime = {}) {
             payload: {},
             confidentialityTier: "internal",
             timeoutMs: Math.min(adapter.timeout_ms || 10000, 10000),
+            repoName: resolveProjectName({ config, runtime }),
             config,
             env,
             signal,

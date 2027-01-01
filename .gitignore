@@ -31,3 +31,6 @@ website/test-results/
 
 # Local bug log written by editor tools
 .wolf/buglog.json
+
+# Local names for the agent rules
+.agents/rules/*.local.md

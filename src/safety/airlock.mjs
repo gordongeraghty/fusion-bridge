@@ -1,16 +1,13 @@
 import { DEFAULT_CONFIG } from "../contracts/config_schema.mjs";
 import { isOfflineMode } from "./offline.mjs";
 import { evaluateDispatchLattice, ROUTE_TIERS } from "./policy_lattice.mjs";
+import { matchesProjectRule } from "./project_rules.mjs";
 import { isLoopbackUrl, validateBaseUrl } from "./ssrf.mjs";
 
 // Only these privacy modes permit non-loopback egress; anything else (including typos) fails closed.
 const EGRESS_PRIVACY_MODES = new Set(["hybrid", "cloud"]);
 // Only these confidentiality tiers permit non-loopback egress; anything else fails closed.
 const EGRESS_CONFIDENTIALITY_TIERS = new Set(["public", "internal"]);
-const BULKWRIGHT_REPO_RE = /(?:^|[\\/|])bulkwright(?:$|[\\/|])/i;
-const COMMERCIAL_REPO_RE =
-  /(?:^|[\\/|])(?:bulkwright|empire-amplify|private-repo-mg|book-store|ea-[a-z0-9-]+|meta-ads[a-z0-9-]*|google-ads[a-z0-9-]*)(?:$|[\\/|])/i;
-const RESEARCH_NO_QWEN_REPO_RE = /research_projects/i;
 const LATTICE_PRECHECK_DENIES = new Set([
   "DENY_MALFORMED_POLICY_LABEL",
   "DENY_BILLING_TIER_CONTAMINATION",
@@ -18,38 +15,38 @@ const LATTICE_PRECHECK_DENIES = new Set([
   "DENY_LETHAL_TRIFECTA_EGRESS",
 ]);
 
-function policyRepoStrictness(repoName) {
-  const s = String(repoName || "");
-  if (BULKWRIGHT_REPO_RE.test(s)) return 3;
-  if (COMMERCIAL_REPO_RE.test(s)) return 2;
-  if (RESEARCH_NO_QWEN_REPO_RE.test(s)) return 1;
+function policyRepoStrictness(repoName, rules) {
+  if (matchesProjectRule(repoName, rules?.local_only)) return 3;
+  if (matchesProjectRule(repoName, rules?.no_free_cloud)) return 2;
+  if (matchesProjectRule(repoName, rules?.no_qwen)) return 1;
   return 0;
 }
 
-export function selectStrictestPolicyRepo(anchors = []) {
+export function selectStrictestPolicyRepo(anchors = [], rules) {
   const nonEmpty = anchors
     .map((v) => (typeof v === "string" ? v.trim() : ""))
     .filter(Boolean);
   let best = "";
   let bestRank = 0;
-  let hasResearch = false;
+  let noQwenAnchor = "";
   for (const anchor of nonEmpty) {
-    if (RESEARCH_NO_QWEN_REPO_RE.test(anchor)) hasResearch = true;
-    const rank = policyRepoStrictness(anchor);
+    if (!noQwenAnchor && matchesProjectRule(anchor, rules?.no_qwen)) noQwenAnchor = anchor;
+    const rank = policyRepoStrictness(anchor, rules);
     if (rank > bestRank) {
       bestRank = rank;
       best = anchor;
     }
   }
   if (!best) return "";
-  if (hasResearch && !RESEARCH_NO_QWEN_REPO_RE.test(best)) {
-    return `${best}|research_projects`;
+  // no_qwen is a separate rule, so keep the folder that set it alongside the strictest one.
+  if (noQwenAnchor && !matchesProjectRule(best, rules?.no_qwen)) {
+    return `${best}|${noQwenAnchor}`;
   }
   return best;
 }
 
-export function isRestrictedPolicyRepo(repoName) {
-  return policyRepoStrictness(repoName) > 0;
+export function isRestrictedPolicyRepo(repoName, rules) {
+  return policyRepoStrictness(repoName, rules) > 0;
 }
 
 function normalizeLatticeConfidentiality(value) {
@@ -67,10 +64,6 @@ function normalizeModeToken(value) {
     return "";
   }
   return value.trim().toLowerCase().replace(/-/g, "_");
-}
-
-function isBulkwrightRepo(repoName) {
-  return BULKWRIGHT_REPO_RE.test(String(repoName || ""));
 }
 
 /**
@@ -100,8 +93,9 @@ export function deriveDispatchLatticeInput({
   maxBudgetUsd,
 } = {}) {
   const resolvedRepo = String(repoName ?? config?.repo_name ?? "");
-  const isBulkwright = isBulkwrightRepo(resolvedRepo);
-  const isCommercialRepo = isBulkwright || COMMERCIAL_REPO_RE.test(resolvedRepo);
+  const rules = config?.project_rules;
+  const isLocalOnly = matchesProjectRule(resolvedRepo, rules?.local_only);
+  const isCommercialRepo = isLocalOnly || matchesProjectRule(resolvedRepo, rules?.no_free_cloud);
   const hasUrl = typeof targetUrl === "string" && targetUrl.trim().length > 0;
   const urlIsLoopback = hasUrl ? isLoopbackUrl(targetUrl) : false;
   const effectiveLocality = locality || (urlIsLoopback ? "local" : "cloud");
@@ -152,7 +146,7 @@ export function deriveDispatchLatticeInput({
         : dataClass;
 
   const cfgLatticeConf = normalizeLatticeConfidentiality(config?.confidentiality);
-  const baselineConfidentiality = isBulkwright || confTier !== "public"
+  const baselineConfidentiality = isLocalOnly || confTier !== "public"
     ? "PRIVATE"
     : cfgLatticeConf !== undefined
       ? cfgLatticeConf
@@ -166,7 +160,7 @@ export function deriveDispatchLatticeInput({
         : normalizedCallerConf;
 
   const cfgIntegrity = config?.integrity;
-  const baselineIntegrity = isBulkwright
+  const baselineIntegrity = isLocalOnly
     ? "UNTRUSTED"
     : cfgIntegrity !== undefined
       ? cfgIntegrity
@@ -199,6 +193,7 @@ export function deriveDispatchLatticeInput({
     integrity: derivedIntegrity,
     routeTier: derivedRouteTier,
     repoName: resolvedRepo,
+    noQwen: matchesProjectRule(resolvedRepo, rules?.no_qwen),
     modelId: String(modelId || ""),
     gpuCount,
     requestedConcurrency,
@@ -264,6 +259,7 @@ export function evaluateAirlock({
   inFlightRequests = 0,
   reservedInFlightUsd = 0,
   maxBudgetUsd,
+  adapter = false,
 } = {}) {
   const cfg = config ?? DEFAULT_CONFIG;
   const privacyMode = normalizeModeToken(cfg.privacy_mode ?? DEFAULT_CONFIG.privacy_mode);
@@ -332,18 +328,20 @@ export function evaluateAirlock({
     };
   }
 
-  // Bulkwright repos are strictly 127.0.0.1 LOCAL_AIRGAP with zero cloud egress.
-  if (isBulkwrightRepo(latticeInput.repoName) && isExternalEgress) {
+  // local_only projects stay on 127.0.0.1 LOCAL_AIRGAP with zero cloud egress.
+  // A compute adapter is another program and can send what it gets anywhere, wherever it says it runs.
+  if (matchesProjectRule(latticeInput.repoName, cfg.project_rules?.local_only) && (isExternalEgress || adapter)) {
     const code =
       latticeInput.routeTier === "FREE_TRAINING_LOGGED"
         ? "DENY_BILLING_TIER_CONTAMINATION"
         : "DENY_LETHAL_TRIFECTA_EGRESS";
     return {
       allowed: false,
-      reason:
-        code === "DENY_BILLING_TIER_CONTAMINATION"
-          ? "Bulkwright workspace blocked from FREE_TRAINING_LOGGED cloud tier; use 127.0.0.1 LOCAL_AIRGAP."
-          : 'Bulkwright workspace is restricted to 127.0.0.1 LOCAL_AIRGAP ("local-only", zero cloud egress).',
+      reason: adapter
+        ? "This project is set to local_only in project_rules, so no compute adapter runs: an adapter can send data anywhere."
+        : code === "DENY_BILLING_TIER_CONTAMINATION"
+          ? "This project is set to local_only in project_rules, so it cannot use a FREE_TRAINING_LOGGED cloud tier; use 127.0.0.1 LOCAL_AIRGAP."
+          : "This project is set to local_only in project_rules, so nothing leaves this computer (127.0.0.1 LOCAL_AIRGAP only).",
       code,
     };
   }

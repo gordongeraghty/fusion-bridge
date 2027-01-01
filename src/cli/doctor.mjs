@@ -11,6 +11,7 @@ import { readPackageVersion } from "../contracts/version.mjs";
 import { detectCloudEnvKeys, parseLlamaModelsPreset, probeLocalEndpoints } from "../discovery/endpoints.mjs";
 import { probeHardware } from "../discovery/hardware.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
+import { resolveProjectName } from "../safety/project_scope.mjs";
 import { isLlamaServerBackend } from "../providers/local_manager.mjs";
 import { isCloudKeyPresent } from "../router/capability_router.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
@@ -527,6 +528,7 @@ async function runLiveEndpointsAndAdaptersCheck({ config, env, offline, deps }) 
             payload: {},
             confidentialityTier: "internal",
             timeoutMs: Math.min(adapter.timeout_ms || 5000, 5000),
+            repoName: resolveProjectName({ config, runtime: { repoRoot: process.cwd() } }),
             config,
           },
           deps

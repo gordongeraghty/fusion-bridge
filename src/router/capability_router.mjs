@@ -1,3 +1,4 @@
+import { matchesProjectRule } from "../safety/project_rules.mjs";
 import crypto from "node:crypto";
 import { DEFAULT_CONFIG, getConfigSkippedFreeSlots } from "../contracts/config_schema.mjs";
 import {
@@ -16,10 +17,10 @@ import {
 import {
   deriveDispatchLatticeInput,
   evaluateAirlock,
-  selectStrictestPolicyRepo,
 } from "../safety/airlock.mjs";
 import { wrapUntrustedContent } from "../safety/fence.mjs";
 import { evaluateDispatchLattice } from "../safety/policy_lattice.mjs";
+import { imageFilePaths, resolveProjectName } from "../safety/project_scope.mjs";
 import { redactSensitiveContent } from "../safety/redact.mjs";
 import { isLoopbackUrl } from "../safety/ssrf.mjs";
 import { gradeRequestDifficulty } from "./difficulty.mjs";
@@ -47,19 +48,6 @@ function resolveGpuCount(hardware) {
     return raw;
   }
   return Array.isArray(hardware?.gpus) ? hardware.gpus.length : 1;
-}
-
-function resolveEffectiveRepoName({ reqRepoName, runtimeRepoName, configRepoName, serverRoot }) {
-  const clean = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
-  const strictestAnchor = selectStrictestPolicyRepo([serverRoot, runtimeRepoName, configRepoName]);
-  const caller = clean(reqRepoName);
-  if (strictestAnchor) {
-    if (caller) {
-      return selectStrictestPolicyRepo([strictestAnchor, caller]) || strictestAnchor;
-    }
-    return strictestAnchor;
-  }
-  return caller || clean(serverRoot) || clean(runtimeRepoName) || clean(configRepoName);
 }
 
 async function acquireSingleGpuTurn(inFlightLedger, signal) {
@@ -1083,6 +1071,7 @@ export async function routeAndExecute(request, runtime = {}) {
     noQwen: reqNoQwen,
     disallowModelFamilies: reqDisallowFamilies,
     repoName: reqRepoName,
+    projectFiles = [],
     dataClass: reqDataClass,
     integrity: reqIntegrity,
     routeTier: reqRouteTier,
@@ -1115,17 +1104,17 @@ export async function routeAndExecute(request, runtime = {}) {
     deps = {},
   } = runtime;
 
-  const effectiveRepoName = resolveEffectiveRepoName({
-    reqRepoName,
-    runtimeRepoName: runtime.repoName,
-    configRepoName: config.repo_name,
-    serverRoot: runtime.repoRoot ?? runtime.pathGuardOptions?.baseDir ?? "",
+  const effectiveRepoName = resolveProjectName({
+    config,
+    runtime,
+    requestName: reqRepoName,
+    filePaths: [...projectFiles, ...imageFilePaths(images, deps.pathGuardOptions ?? runtime.pathGuardOptions)],
   });
 
   const effectiveNoQwen =
     reqNoQwen !== undefined ? Boolean(reqNoQwen) : Boolean(config.no_qwen);
   const rankNoQwen =
-    effectiveNoQwen || /research_projects/i.test(effectiveRepoName);
+    effectiveNoQwen || matchesProjectRule(effectiveRepoName, config.project_rules?.no_qwen);
 
   const activeSessionId = sessionId ?? runtime.sessionId ?? null;
   const redactImpl = deps.redactSensitiveContent || redactSensitiveContent;

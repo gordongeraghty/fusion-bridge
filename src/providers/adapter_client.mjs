@@ -1,4 +1,3 @@
-import { execFileSync, spawn } from "node:child_process";
 import {
   buildAdapterRequest,
   validateAdapterDefinition,
@@ -6,8 +5,9 @@ import {
   validateAdapterResponse,
 } from "../contracts/adapter_contract.mjs";
 import { evaluateAirlock } from "../safety/airlock.mjs";
+import { safeExecFileSync, safeSpawn } from "../safety/find_program.mjs";
 import { formatUpstreamServerError, sanitizeErrorBody, sanitizeModelOutput } from "../safety/fence.mjs";
-import { redactSensitiveContent } from "../safety/redact.mjs";
+import { UNSAFE_OBJECT_KEYS, scanJsonValue, redactSensitiveContent } from "../safety/redact.mjs";
 import { safeFetch, validateBaseUrl } from "../safety/ssrf.mjs";
 
 const MAX_ADAPTER_OUTPUT_BYTES = 10 * 1024 * 1024;
@@ -42,8 +42,8 @@ function killChildTree(proc, platform, execFileSyncImpl) {
 }
 
 async function runCliAdapter(adapter, requestEnvelope, timeoutMs, signal, deps) {
-  const spawnImpl = deps.spawn || spawn;
-  const execFileSyncImpl = deps.execFileSync || execFileSync;
+  const spawnImpl = deps.spawn || safeSpawn;
+  const execFileSyncImpl = deps.execFileSync || safeExecFileSync;
   const platform = deps.platform || process.platform;
   const sanitizeErrFn = deps.sanitizeErrorBody || sanitizeErrorBody;
 
@@ -240,7 +240,6 @@ async function runHttpAdapter(adapter, requestEnvelope, timeoutMs, signal, deps)
   }
 }
 
-const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const COST_PAYLOAD_KEYS = ["max_cost_usd", "estimated_cost_usd", "budget_usd"];
 
 function isPlainObject(value) {
@@ -320,58 +319,7 @@ export function scanAndRedactAdapterPayload(payload, redactImpl = redactSensitiv
   const jsonText = JSON.stringify(payload ?? {});
   const originalPayload = jsonText === undefined ? {} : JSON.parse(jsonText);
 
-  let redactionsApplied = 0;
-  let secretDetected = false;
-
-  const walk = (node) => {
-    if (typeof node === "string") {
-      const scan = redactImpl(node) || { text: node, redactionsApplied: 0, secretDetected: false };
-      if (scan.redactionsApplied) {
-        redactionsApplied += scan.redactionsApplied;
-      }
-      if (scan.secretDetected) {
-        secretDetected = true;
-      }
-      return typeof scan.text === "string" ? scan.text : node;
-    }
-    if (Array.isArray(node)) {
-      return node.map((item) => walk(item));
-    }
-    if (node && typeof node === "object") {
-      const out = {};
-      for (const [key, val] of Object.entries(node)) {
-        if (UNSAFE_OBJECT_KEYS.has(key)) continue;
-        const keyScan = redactImpl(key) || { text: key, redactionsApplied: 0, secretDetected: false };
-        if (keyScan.redactionsApplied) {
-          redactionsApplied += keyScan.redactionsApplied;
-        }
-        if (keyScan.secretDetected) {
-          secretDetected = true;
-        }
-        const safeKey = typeof keyScan.text === "string" && keyScan.text.length > 0 ? keyScan.text : key;
-        if (UNSAFE_OBJECT_KEYS.has(safeKey)) continue;
-
-        let redactedVal = walk(val);
-        if (typeof val === "string") {
-          const kvScan =
-            redactImpl(`${JSON.stringify(key)}:${JSON.stringify(redactedVal)}`) || {
-              redactionsApplied: 0,
-              secretDetected: false,
-            };
-          if (kvScan.secretDetected || (kvScan.redactionsApplied || 0) > 0) {
-            secretDetected = true;
-            redactionsApplied += kvScan.redactionsApplied || 1;
-            redactedVal = "[REDACTED_SECRET]";
-          }
-        }
-        out[safeKey] = redactedVal;
-      }
-      return out;
-    }
-    return node;
-  };
-
-  const redactedPayload = walk(originalPayload);
+  const { value: redactedPayload, redactionsApplied, secretDetected } = scanJsonValue(originalPayload, redactImpl);
   return { originalPayload, redactedPayload, redactionsApplied, secretDetected };
 }
 
@@ -479,6 +427,7 @@ export async function executeAdapter(
     confidentialityTier = "internal",
     timeoutMs,
     requestId,
+    repoName,
     config = {},
     env = process.env,
     signal = null,
@@ -516,6 +465,8 @@ export async function executeAdapter(
     secretDetected: Boolean(scanResult.secretDetected),
     config,
     env,
+    repoName,
+    adapter: true,
   });
 
   if (!airlock?.allowed) {

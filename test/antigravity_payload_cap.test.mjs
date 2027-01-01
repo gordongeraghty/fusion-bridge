@@ -9,13 +9,17 @@ import { validateConfig } from "../src/contracts/config_schema.mjs";
 import { validateToolOutput } from "../src/contracts/tool_schemas.mjs";
 import {
   MAX_INLINE_MCP_BYTES,
+  deleteOldSpillFiles,
   enforceInlinePayloadBudget,
+  formatSpillBody,
+  inlineReplyLimit,
   utf8SafeSlice,
   writeRedactedSpillover,
 } from "../src/mcp/payload_budget.mjs";
 import { createMcpServer } from "../src/mcp/server.mjs";
 import { verifyProofReceipt } from "../src/observability/proof_receipt.mjs";
 import { redactSensitiveContent } from "../src/safety/redact.mjs";
+import { assertCostNear, assertEvenGrowth, assertUnder, codeText } from "./helpers/steady_time.mjs";
 
 function makeTempDir(prefix = "fusion-payload-cap-") {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
@@ -156,7 +160,8 @@ describe("enforceInlinePayloadBudget (Track T02 / S01)", () => {
     try {
       const payload = makeExactByteJson(8001);
       const fullSerialized = JSON.stringify(payload);
-      const expectedSha = crypto.createHash("sha256").update(fullSerialized, "utf8").digest("hex");
+      const body = formatSpillBody(fullSerialized);
+      const expectedSha = crypto.createHash("sha256").update(body, "utf8").digest("hex");
 
       const res = enforceInlinePayloadBudget(payload, {
         maxBytes: 8000,
@@ -168,9 +173,10 @@ describe("enforceInlinePayloadBudget (Track T02 / S01)", () => {
       assert.equal(res.originalBytes, 8001);
       assert.equal(res.sha256, expectedSha);
       assert.ok(typeof res.spillPath === "string" && fs.existsSync(res.spillPath));
-      assert.ok(path.basename(res.spillPath).startsWith(`fusion_delegate-${expectedSha.slice(0, 16)}.json`));
+      assert.ok(path.basename(res.spillPath).startsWith(`fusion_delegate-${expectedSha.slice(0, 16)}.txt`));
       assert.ok(Buffer.byteLength(res.text, "utf8") <= 8000);
-      assert.equal(fs.readFileSync(res.spillPath, "utf8"), fullSerialized);
+      assert.equal(fs.readFileSync(res.spillPath, "utf8"), body);
+      assert.ok(body.endsWith(`\n\n===== text 1: output =====\n${payload.output}\n`));
 
       const parsed = JSON.parse(res.text);
       assert.equal(parsed.truncated_for_inline_cap, true);
@@ -272,7 +278,7 @@ describe("enforceInlinePayloadBudget (Track T02 / S01)", () => {
     }
   });
 
-  it("handles failing writeSpillFileFn without throwing and preserves <= 8000-byte JSON envelope", () => {
+  it("returns the whole answer when the file cannot be written", () => {
     const dir = makeTempDir();
     try {
       const payload = {
@@ -295,11 +301,10 @@ describe("enforceInlinePayloadBudget (Track T02 / S01)", () => {
         redactFn: (s) => redactSensitiveContent(s).text,
         writeSpillFileFn: () => ({ path: null, error: "EROFS: read-only file system" }),
       });
-      assert.equal(res.truncated, true);
+      assert.equal(res.truncated, false);
       assert.equal(res.spillPath, null);
-      assert.ok(Buffer.byteLength(res.text, "utf8") <= 8000);
       const parsed = JSON.parse(res.text);
-      assert.equal(parsed.spillover_path, null);
+      assert.equal(parsed.output, payload.output);
       assert.equal(parsed.spillover_write_error, "EROFS: read-only file system");
       assert.equal(parsed.ok, false);
       assert.equal(parsed.isError, true);
@@ -403,6 +408,7 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
       const hugeText = `BEGIN ${openAiKey} ${"\u4E2D\uD83D\uDE80abc\\\"".repeat(2000)} END`;
       const cfg = validateConfig({ active_preset: "local-only" }).config;
       const server = createMcpServer({
+        maxInlineBytes: 8000,
         config: cfg,
         configDir: dir,
         spillDir,
@@ -468,11 +474,12 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
     }
   });
 
-  it("omits null spillover_path from structuredContent while keeping null in content[0].text on write failure", async () => {
+  it("gives the app the whole answer when the file cannot be written", async () => {
     const dir = makeTempDir("fusion-mcp-cap-fail-");
     try {
       const cfg = validateConfig({ active_preset: "local-only" }).config;
       const server = createMcpServer({
+        maxInlineBytes: 8000,
         config: cfg,
         configDir: dir,
         spillDir: path.join(dir, "spillover"),
@@ -505,10 +512,9 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
         { emit: false }
       );
       assert.equal(reply.result.isError, false);
-      const inlineText = reply.result.content[0].text;
-      assert.ok(Buffer.byteLength(inlineText, "utf8") <= 8000);
-      const parsed = JSON.parse(inlineText);
-      assert.equal(parsed.spillover_path, null);
+      const parsed = JSON.parse(reply.result.content[0].text);
+      assert.equal(parsed.output, "y".repeat(12000));
+      assert.equal(reply.result.structuredContent.output, parsed.output);
       assert.equal(parsed.spillover_write_error, "ENOSPC: no space left on device");
       assert.equal("spillover_path" in reply.result.structuredContent, false);
       assert.deepEqual(validateToolOutput("fusion_delegate", reply.result.structuredContent).errors, []);
@@ -524,6 +530,7 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
       const cfg = validateConfig({ active_preset: "local-only" }).config;
       let callCount = 0;
       const server = createMcpServer({
+        maxInlineBytes: 8000,
         config: cfg,
         env: { FUSION_RECEIPT_HMAC_SECRET: hmacSecret },
         spillDir: dir,
@@ -615,6 +622,7 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
     try {
       const cfg = validateConfig({ active_preset: "local-only" }).config;
       const server = createMcpServer({
+        maxInlineBytes: 8000,
         config: cfg,
         spillDir: dir,
         candidates: makeMockCandidates(),
@@ -694,6 +702,224 @@ describe("MCP server integration for 8,000-byte inline cap", () => {
         validateToolOutput("fusion_fanout", fanReply.result.structuredContent).errors,
         []
       );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("long answers", () => {
+  const PASSWORD = ["Summer", "2026", "!x"].join("");
+  // A long Kubernetes file: a name and its value stand on two lines, so the rules need real line breaks.
+  const KUBERNETES = [
+    "apiVersion: v1",
+    "kind: Deployment",
+    ...Array.from({ length: 400 }, (_, i) => `# line ${i} of a long answer`),
+    "env:",
+    "  - name: DB_PASSWORD",
+    `    value: ${PASSWORD}`,
+    "passwords:",
+    `  - ${PASSWORD}`,
+    "headers: |",
+    `  Cookie: session=${PASSWORD}; theme=dark`,
+  ].join("\n");
+
+  function makeServer(dir, { text = KUBERNETES, config = {}, ...options } = {}) {
+    return createMcpServer({
+      config: validateConfig({ active_preset: "local-only", ...config }).config,
+      repoRoot: dir,
+      pathGuardOptions: { baseDir: dir, allowedRoots: [dir] },
+      spillDir: path.join(dir, "spillover"),
+      candidates: makeMockCandidates(),
+      hardware: { gpuVendor: "cpu-only", gpuCount: 0, gpus: [] },
+      send: () => {},
+      deps: { callLlm: async (req) => ({ ok: true, model: req.model, text: typeof text === "function" ? text() : text, usage: {} }) },
+      ...options,
+    });
+  }
+  const call = async (server, args = {}, clientInfo, name = "fusion_delegate") => {
+    const reply = await server.handleMessage(
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: name === "fusion_delegate" ? { task: "Rewrite the file", ...args } : args,
+          ...(clientInfo ? { _meta: { "modelcontextprotocol/clientInfo": clientInfo } } : {}),
+        },
+      },
+      { emit: false }
+    );
+    return { reply, answer: JSON.parse(reply.result.content[0].text) };
+  };
+  const withDir = (run) => async () => {
+    const dir = makeTempDir("fusion-long-");
+    try {
+      await run(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const ANTIGRAVITY = { name: "antigravity-client", version: "1.0" };
+
+  it("reach an ordinary app whole, with the secrets hidden", withDir(async (dir) => {
+    const { reply, answer } = await call(makeServer(dir), {}, { name: "claude-code", version: "1.0" });
+    assert.ok(answer.output.length > 8000);
+    assert.ok(!JSON.stringify(reply).includes(PASSWORD));
+    assert.equal("truncated_for_inline_cap" in answer, false);
+    assert.equal(fs.existsSync(path.join(dir, "spillover")), false);
+  }));
+
+  it("are cut for Antigravity: the file has line breaks and no secret, and the session can go on", withDir(async (dir) => {
+    const { reply, answer } = await call(makeServer(dir), {}, ANTIGRAVITY);
+    assert.ok(Buffer.byteLength(reply.result.content[0].text, "utf8") <= 8000);
+    assert.equal(answer.truncated_for_inline_cap, true);
+    assert.equal(typeof answer.continuation_id, "string");
+    const saved = fs.readFileSync(answer.spillover_path, "utf8");
+    assert.ok(!saved.includes(PASSWORD) && !JSON.stringify(reply).includes(PASSWORD));
+    assert.ok(saved.split("\n").includes("# line 399 of a long answer"));
+  }));
+
+  it("follow the user's own limit, and 0 turns it off", withDir(async (dir) => {
+    const limited = await call(makeServer(dir, { config: { max_inline_reply_bytes: 2048 } }));
+    assert.ok(Buffer.byteLength(limited.reply.result.content[0].text, "utf8") <= 2048);
+    const whole = await call(makeServer(dir, { config: { max_inline_reply_bytes: 0 } }), {}, ANTIGRAVITY);
+    assert.ok(whole.answer.output.length > 8000);
+    assert.equal(inlineReplyLimit({}, null), 0);
+    for (const bad of [100, 9501, 2048.5, "2048", -1]) {
+      assert.ok(validateConfig({ active_preset: "local-only", max_inline_reply_bytes: bad }).errors.length > 0, String(bad));
+    }
+  }));
+
+  it("keep the path and the receipt, or go out whole when a small limit has no room for both", withDir(async (dir) => {
+    const proof_receipt = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`field_${i}`, "a".repeat(64)]));
+    for (const maxBytes of [1024, 1500, 2048, 8000]) {
+      const { text, truncated } = enforceInlinePayloadBudget(
+        { ok: true, output: "y".repeat(20_000), proof_receipt },
+        { maxBytes, spillDir: dir, toolName: "fusion_critique", redactFn: (s) => s }
+      );
+      const answer = JSON.parse(text);
+      assert.deepEqual(answer.proof_receipt, proof_receipt);
+      assert.ok(truncated ? fs.existsSync(answer.spillover_path) : answer.output.length === 20_000, String(maxBytes));
+    }
+  }));
+
+  it("a repeated id does not bring back a failed, empty or outdated answer", withDir(async (dir) => {
+    const file = path.join(dir, "note.md");
+    fs.writeFileSync(file, "one\n");
+    let calls = 0;
+    let next = "first";
+    const server = makeServer(dir, { text: () => ((calls += 1), next) });
+    const ask = (id) => call(server, { file_paths: ["note.md"], client_request_id: id });
+
+    assert.equal((await ask("a")).answer.output, "first");
+    next = "second";
+    assert.equal((await ask("a")).answer.output, "first");
+    assert.equal(calls, 1);
+    fs.writeFileSync(file, "two\n");
+    assert.equal((await ask("a")).answer.output, "second");
+    assert.equal(calls, 2);
+
+    next = "   ";
+    await ask("b");
+    next = "third";
+    assert.equal((await ask("b")).answer.output, "third");
+
+    const missing = { task: "Read it", file_paths: ["later.md"], client_request_id: "c" };
+    assert.equal((await call(server, missing)).reply.result.isError, true);
+    fs.writeFileSync(path.join(dir, "later.md"), "now here\n");
+    assert.equal((await call(server, missing)).answer.output, "third");
+  }));
+
+  const REVIEW = JSON.stringify({ verdict: "VERIFIED", summary: "Looks right.", findings: [] });
+  const JUDGE = JSON.stringify({ verdict: "CONFIRMED", defect_class: "NONE", discrepancy: "" });
+  for (const [name, tool, args, good] of [
+    ["critique", "fusion_critique", { content: "const a = 1;" }, REVIEW],
+    ["ClaimCheck", "fusion_critique", { mode: "claimcheck", content: "a > 0", requirement_text: "a is positive" }, JUDGE],
+    ["critique fan-out", "fusion_fanout", { mode: "critique", items: [{ id: "x", content: "const a = 1;", lens: "correctness" }] }, REVIEW],
+  ]) {
+    it(`a repeated ${name} runs again after an empty or unreadable answer`, withDir(async (dir) => {
+      let text;
+      let calls = 0;
+      const server = makeServer(dir, { text: () => ((calls += 1), text) });
+      for (const bad of ["", "not json"]) {
+        const ask = () => call(server, { ...args, client_request_id: `id-${bad.length}` }, null, tool);
+        const failed = ({ answer }) => (answer.items ? answer.items[0] : answer).parse_failed;
+        text = bad;
+        assert.equal(failed(await ask()), true);
+        text = good;
+        const again = await ask();
+        assert.equal(failed(again), undefined);
+        assert.equal("idempotent_replay" in again.answer, false);
+        const before = calls;
+        assert.equal((await ask()).answer.idempotent_replay !== undefined, true);
+        assert.equal(calls, before);
+      }
+    }));
+  }
+
+  it("a repeated fan-out runs again when an item failed", withDir(async (dir) => {
+    let fail = true;
+    const server = makeServer(dir, {
+      text: () => {
+        if (fail) throw new Error("the model is down");
+        return "fine";
+      },
+    });
+    const ask = () => call(server, { items: [{ id: "x", task: "one" }], client_request_id: "f" }, null, "fusion_fanout");
+    await ask();
+    fail = false;
+    assert.equal((await ask()).answer.items[0].output, "fine");
+  }));
+
+  it("long runs of blank lines, spaces and open blocks take no noticeable time", withDir(async (dir) => {
+    const fillers = [
+      (size) => `x${"\n".repeat(size)}`,
+      (size) => `import ${" ".repeat(size)}`,
+      (size) => `all${"\n".repeat(size)}`,
+      (size) => `\`\`\`${"\n".repeat(size)}`,
+      (size) => "at\n".repeat(size / 3),
+    ];
+    let answer = "ok";
+    const server = makeServer(dir, { text: () => answer });
+    for (const build of fillers) {
+      for (const [name, args] of [
+        ["fusion_delegate", { task: "x", tier: "auto" }],
+        ["fusion_critique", {}],
+        ["fusion_critique", { mode: "claimcheck", requirement_text: "Must hold." }],
+      ]) {
+        const run = async (text) => {
+          assert.equal((await call(server, { ...args, content: text }, null, name)).reply.result.isError, false);
+          answer = text;
+          await call(server, name === "fusion_delegate" ? {} : { ...args, content: "a" }, null, name);
+          answer = "ok";
+        };
+        const label = `${args.mode ?? name} with ${JSON.stringify(build(8))}`;
+        await assertEvenGrowth(run, build, 200_000, label);
+        const [hard, usual] = [build(200_000), codeText(200_000)];
+        await assertCostNear(() => run(hard), () => run(usual), 20, label);
+        // A tool that is slow on every long text. This takes about 40 ms on a fast laptop.
+        if (build === fillers[0]) await assertUnder(4000, () => run(usual), args.mode ?? name);
+      }
+    }
+  }));
+});
+
+describe("saved answers", () => {
+  it("are deleted after 7 days, and nothing else in the folder is", () => {
+    const dir = makeTempDir("fusion-old-");
+    try {
+      const id = "0123456789abcdef";
+      const days = { [`fusion_delegate-${id}.txt`]: 8, [`fusion_delegate-${id}.txt.bak`]: 8, [`fusion_critique-${id}.txt`]: 6, "my-notes.txt": 30 };
+      for (const [name, age] of Object.entries(days)) {
+        const when = new Date(Date.now() - age * 24 * 60 * 60 * 1000);
+        fs.writeFileSync(path.join(dir, name), "x");
+        fs.utimesSync(path.join(dir, name), when, when);
+      }
+      deleteOldSpillFiles(dir);
+      assert.deepEqual(fs.readdirSync(dir).sort(), [`fusion_critique-${id}.txt`, "my-notes.txt"]);
+      deleteOldSpillFiles(path.join(dir, "missing"));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

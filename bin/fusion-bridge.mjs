@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor } from "../src/cli/doctor.mjs";
+import { SUPPORTED_HOSTS } from "../src/cli/hosts.mjs";
 import { runInit } from "../src/cli/init.mjs";
 import { runServices } from "../src/cli/services.mjs";
 import { runStats } from "../src/cli/stats.mjs";
@@ -13,6 +14,13 @@ import { startMcpServer } from "../src/mcp/server.mjs";
 import { checkForUpdates } from "../src/observability/update_check.mjs";
 import { isOfflineMode } from "../src/safety/offline.mjs";
 import { runStatusTool } from "../src/tools/status.mjs";
+
+// The current folder is the user's project. Without this, Windows looks there before PATH for every program
+// that is started by name. Node 22 and newer obey it, 18 and 20 do not. So it is only a second guard:
+// src/safety/find_program.mjs looks up every program named without a folder, and starts it by its full path.
+if (process.platform === "win32") {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
+}
 
 const SUPPORTED_COMMANDS = new Set(["serve", "init", "services", "doctor", "status", "stats"]);
 
@@ -35,13 +43,13 @@ export function formatHelpText() {
     "",
     "Options:",
     "  --config <path>      Override path to config.json",
-    "  --host <name>        Generate MCP config for a host client (opencode)",
-    "  --llama-url <url>    Override FUSION_LLAMA_URL for generated host config",
+    "  --host <name>        Connect one app: claude-code, cursor, codex, antigravity, gemini-cli, opencode",
+    "  --llama-url <url>    Set the llama-server address in the app setup",
     "  --dry-run            Print host/services config output without writing files",
     "  --allow-cloud        Allow services enable to switch privacy_mode from local-only to hybrid",
     "  --opt-in-spend       Allow services enable on paid cloud bricks to set cloud_spend_opt_in=true",
     "  --max-cost-usd <n>   Optional spend cap override when enabling paid cloud bricks",
-    "  --project            Write host config to current working directory",
+    "  --project            Set up only the current folder, with --host",
     "  --preset <name>      Preset name for init (local-only, budget-hybrid, cloud-multi-model, research-multicloud)",
     "  --non-interactive    Run init without interactive prompts (alias: -y, --yes)",
     "  --overwrite          Allow init to overwrite existing custom config fields",
@@ -281,7 +289,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
   if (missingValueFlags.length > 0) {
     writeCliError(
-      `Missing value for option(s): ${missingValueFlags.join(", ")}. Run "fusion-bridge --help" for usage.`
+      `Missing value for option(s): ${missingValueFlags.join(", ")}.${
+        missingValueFlags.includes("--host") ? ` --host takes one of: ${SUPPORTED_HOSTS.join(", ")}.` : ""
+      } Run "fusion-bridge --help" for usage.`
     );
     return 1;
   }
@@ -405,7 +415,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
 
     const statusPayload = await runStatusTool(
       { refresh: flags.refresh, include_hints: true, verbose: true, offline },
-      { config: activeConfig, env, deps: statusDeps }
+      { config: activeConfig, env, repoRoot: process.cwd(), deps: statusDeps }
     );
 
     const summary = {

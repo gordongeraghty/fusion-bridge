@@ -9,6 +9,8 @@ description: Main CLI commands, the 5 MCP tools, annotations, and provenance env
 fusion-bridge                  # Start the stdio MCP server (default)
 fusion-bridge serve            # Explicit stdio MCP server mode
 fusion-bridge init             # Interactive onboarding wizard
+fusion-bridge init --host claude-code        # Print the setup line (also codex, antigravity, gemini-cli)
+fusion-bridge init --host cursor             # Write ~/.cursor/mcp.json
 fusion-bridge init --host opencode --dry-run # Preview OpenCode MCP config merge
 fusion-bridge init --host opencode           # Write ~/.config/opencode/opencode.jsonc
 fusion-bridge init --host opencode --project # Write opencode.jsonc in current working directory
@@ -33,9 +35,11 @@ Run `fusion-bridge --help` for every option. The [full CLI and MCP reference](ht
 | :--- | :--- | :--- |
 | `fusion_status` | `readOnlyHint: true`, `idempotentHint: true` | Hardware headroom, local servers, telemetry, and `ui://fusion-bridge/dashboard.html`. Circuit breakers and up to 25 recent runs need `verbose: true`. |
 | `fusion_delegate` | `readOnlyHint: true`, `openWorldHint: true` | Bounded `text` or `image` offload with guarded `file_paths`, `continuation_id`, `accept`, `constraints`, and `escalate`. |
-| `fusion_critique` | `readOnlyHint: true`, `openWorldHint: true` | Adversarial review across `correctness`, `security`, `hallucination`, and `scope_drift` returning `VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`. |
+| `fusion_critique` | `readOnlyHint: true`, `openWorldHint: true` | Adversarial review across `correctness`, `security`, `hallucination`, and `scope_drift` returning `VERIFIED`, `VERIFIED_WITH_CAVEATS`, or `REFUTED`. With `mode: "claimcheck"` it checks a formal rule (`content` or `spec_path`) against the plain `requirement_text`. |
 | `fusion_fanout` | `readOnlyHint: true`, `openWorldHint: true` | Batch delegate or multi-lens critique. Items run in parallel when `privacy_mode` is `"cloud"` or the host has several GPUs. Otherwise they run one by one (`effective_concurrency: 1`). Each item accepts only `id`, `task`, `content`, `lens`, `tier`, and `images`, not `file_paths`. Items accept `images` in `delegate` mode, up to 16 per item, and calls with images run at the local concurrency limit. |
 | `fusion_dispatch` | `readOnlyHint: false`, Adapter-activated | Registered in `tools/list` only when an enabled CLI or HTTP compute adapter exists in `config.json`. |
+
+`fusion_delegate`, `fusion_critique`, `fusion_fanout` and `fusion_dispatch` also take a `client_request_id`: the same call with the same id within 15 minutes gives the first answer again. Failed, empty and unreadable answers are not kept, and a changed file makes the call run again.
 
 ## Provenance envelope
 

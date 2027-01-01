@@ -1,5 +1,6 @@
 import { buildProvenanceEnvelope } from "../contracts/tool_schemas.mjs";
 import { executeAdapter } from "../providers/adapter_client.mjs";
+import { resolveProjectName } from "../safety/project_scope.mjs";
 
 export async function runDispatchTool(args = {}, runtime = {}) {
   const {
@@ -57,6 +58,7 @@ export async function runDispatchTool(args = {}, runtime = {}) {
         payload,
         confidentialityTier: confidentiality,
         timeoutMs: timeout_ms,
+        repoName: resolveProjectName({ config, runtime }),
         config,
         env,
         signal,
